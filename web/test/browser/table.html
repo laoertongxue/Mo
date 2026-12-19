@@ -5,22 +5,30 @@
 <div id="host"></div>
 <script type="module">
 import {
+  htmlTableInfos,
   isHtmlTable,
   isTable,
   tableAddRow,
   tableAlign,
+  tableCaretCell,
   tableCellStart,
   tableCellStartAtIndex,
   tableColIndex,
   tableColWidths,
+  tableDataIndex,
   tableDeleteRowAt,
+  tableIndexAt,
+  tableInsertCol,
   tableInsertColAt,
   tableInsertColTarget,
   tableMerge,
   tableNav,
   tableRowCount,
   tableSetColWidth,
+  tableTargetAt,
 } from '/src/markup-edit.ts'
+import { annotateHtmlTables, applyTableWidths, cellAt, tableCellGridPos, tableEmptyCellRect } from '/src/table-dom.ts'
+import { caretRect, domToSource, pointToSource, sourceToDom } from '/src/caret.ts'
 
 const results = []
 const ok = (name, cond, detail = '') => results.push({ name, ok: !!cond, detail: String(detail) })
@@ -179,9 +187,266 @@ async function main() {
   ok('F-11 addRow inserts directly after last table row (before blank/comment)', blankAdded === '| a | b |\n| --- | --- |\n| 1 | 2 |\n|  |  |\n\n<!-- mo-cols: 100,0 -->' && tableRowCount(blankAdded) === 3, JSON.stringify(blankAdded))
   ok('F-11 table+blank+comment widths remain readable', tableColWidths(blank).join(',') === '100,0' && tableColWidths(blankAdded).join(',') === '100,0')
 
-  // 8) F-12：嵌套表拒绝；外层块操作不触碰内层表
+  // 8) F-12：多顶层/任意嵌套 raw HTML 表：按目标表操作；外层加行/插列/列宽不动内层，内层反之。
   const nested = '<table>\n<thead><tr><th>A</th><th>B</th></tr></thead>\n<tbody>\n<tr><td><table><tr><td>inner</td></tr></table></td><td>x</td></tr>\n<tr><td>y</td><td>z</td></tr>\n</tbody>\n</table>'
-  ok('F-12 nested table rejected and operations are no-ops', !isHtmlTable(nested) && tableAddRow(nested) === nested && tableInsertColAt(nested, 0) === nested && tableDeleteRowAt(nested, 1) === nested && tableRowCount(nested) === 0)
+  ok('F-12 nested table supported: 2 tables parsed with parent link', isHtmlTable(nested) && htmlTableInfos(nested).length === 2 && htmlTableInfos(nested)[1].parent === 0 && tableRowCount(nested, 0) === 3 && tableRowCount(nested, 1) === 1, JSON.stringify(htmlTableInfos(nested).map((t) => [t.index, t.parent, t.rows.length])))
+  // 真实 DOM + data-src 标注：点击/光标/选区映射到目标格
+  host.innerHTML = nested
+  annotateHtmlTables(host, nested)
+  let domTables = [...host.querySelectorAll('table')]
+  const outerT = domTables[0], innerT = domTables[1]
+  const innerTd = innerT.querySelector('td')
+  const xTd = outerT.rows[1].cells[1]
+  const yTd = outerT.rows[2].cells[0]
+  const innerInfo = htmlTableInfos(nested)[1]
+  const innerAt = nested.indexOf('inner')
+  ok('F-12 nested: DOM cells annotated with source ranges (inner/outer + table roots)', innerTd.getAttribute('data-src') === `${innerAt}:${innerAt + 5}` && xTd.getAttribute('data-src') === `${nested.indexOf('>x<') + 1}:${nested.indexOf('>x<') + 2}`, `${innerTd.getAttribute('data-src')} / ${xTd.getAttribute('data-src')}`)
+  ok('F-12 nested: outer table data-src covers whole outer span', outerT.getAttribute('data-src') === `0:${nested.length}` && innerT.getAttribute('data-src') === `${htmlTableInfos(nested)[1].openStart}:${htmlTableInfos(nested)[1].closeEnd}`, `${outerT.getAttribute('data-src')} / ${innerT.getAttribute('data-src')}`)
+  ok('F-12 nested: DOM text in inner cell maps back to inner source offset', domToSource(host, nested, innerTd.firstChild, 0) === innerAt, String(domToSource(host, nested, innerTd.firstChild, 0)))
+  const innerPos = sourceToDom(host, nested, innerAt)
+  ok('F-12 nested: source offset resolves into inner cell text node', innerPos && innerTd.contains(innerPos.node) && innerPos.off === 0, String(innerPos && innerPos.node && innerPos.node.parentElement && innerPos.node.parentElement.tagName))
+  const innerBox = innerTd.getBoundingClientRect()
+  const innerCaret = caretRect(host, nested, innerAt)
+  ok('F-12 nested: caret rect for inner offset sits inside inner cell (real geometry)', innerCaret && innerCaret.left >= innerBox.left - 1 && innerCaret.left <= innerBox.right + 1 && innerCaret.top >= innerBox.top - 1 && innerCaret.top <= innerBox.bottom + 1, `caret=${innerCaret && innerCaret.left.toFixed(1)},${innerCaret && innerCaret.top.toFixed(1)} box=${innerBox.left.toFixed(1)}..${innerBox.right.toFixed(1)}`)
+  const innerRange = document.createRange()
+  innerRange.selectNodeContents(innerTd.firstChild)
+  const ir = innerRange.getBoundingClientRect()
+  const clickInner = pointToSource(host, nested, ir.left + ir.width / 2, ir.top + ir.height / 2)
+  ok('F-12 nested: clicking text inside inner cell maps to inner cell range (not outer/blocks)', clickInner != null && clickInner >= innerAt && clickInner <= innerAt + 5, `click=${clickInner} expect≈${innerAt}`)
+  // 右键目标解析：closest('table') 是最内层表；块内 DOM 序号=目标表索引；cellAt 不跨表
+  const hitInner = document.elementFromPoint(ir.left + ir.width / 2, ir.top + ir.height / 2)
+  const hitCell = hitInner && hitInner.closest('td,th')
+  const hitTable = hitCell && hitCell.closest('table')
+  const targetIdx = domTables.indexOf(hitTable)
+  ok('F-12 nested: right-click target resolves to inner table (DOM index 1) and inner cell', targetIdx === 1 && hitTable === innerT && cellAt(innerT, hitCell).r === 0 && cellAt(innerT, hitCell).c === 0, `idx=${targetIdx} cell=${JSON.stringify(hitCell && cellAt(innerT, hitCell))}`)
+  ok('F-12 nested: outer table cellAt rejects inner cells; accepts own x/y cells', cellAt(outerT, innerTd) === null && cellAt(outerT, xTd).r === 1 && cellAt(outerT, xTd).c === 1 && cellAt(outerT, yTd).r === 2, JSON.stringify([cellAt(outerT, innerTd), cellAt(outerT, xTd), cellAt(outerT, yTd)]))
+  ok('F-12 nested: tableIndexAt/tableTargetAt pick inner for inner caret, outer for outer carets', tableIndexAt(nested, innerAt) === 1 && tableTargetAt(nested, innerAt) === 1 && tableIndexAt(nested, nested.indexOf('>x<') + 1) === 0 && tableTargetAt(nested, nested.indexOf('>x<') + 1) === 0)
+  // 外层加行：只加外层行，内层表原样（真实 DOM）
+  const outerAdded = tableAddRow(nested, 0)
+  host.innerHTML = outerAdded
+  annotateHtmlTables(host, outerAdded)
+  domTables = [...host.querySelectorAll('table')]
+  ok('F-12 outer addRow (real DOM): outer 4 rows, inner still 1 row with inner text', domTables[0].rows.length === 4 && domTables[1].rows.length === 1 && domTables[1].textContent.trim() === 'inner' && domTables[0].rows[1].cells[1].textContent === 'x' && domTables[0].rows[2].cells[1].textContent === 'z', `outer=${domTables[0].rows.length} inner=${domTables[1].rows.length}`)
+  // 内层加行：只加内层行，外层行数不变（真实 DOM）
+  const innerAdded = tableAddRow(nested, 1)
+  host.innerHTML = innerAdded
+  annotateHtmlTables(host, innerAdded)
+  domTables = [...host.querySelectorAll('table')]
+  ok('F-12 inner addRow (real DOM): inner 2 rows, outer still 3 rows/2 cells each', domTables[0].rows.length === 3 && domTables[0].rows[1].cells.length === 2 && domTables[1].rows.length === 2 && domTables[1].textContent.trim() === 'inner' && domTables[1].rows[1].cells[0].textContent === '', `outer=${domTables[0].rows.length} inner=${domTables[1].rows.length}`)
+  // 外层插列：外层 3 列，内层仍 1 列；内层插列反之
+  const outerIns = tableInsertColAt(nested, 0, 0)
+  host.innerHTML = outerIns
+  domTables = [...host.querySelectorAll('table')]
+  ok('F-12 outer insertCol (real DOM): outer rows 3 cells, inner still 1 cell', domTables[0].rows[0].cells.length === 3 && domTables[0].rows[1].cells.length === 3 && domTables[0].rows[2].cells.length === 3 && domTables[1].rows[0].cells.length === 1 && domTables[1].textContent.trim() === 'inner', `${domTables[0].rows[1].cells.length}/${domTables[1].rows[0].cells.length}`)
+  const innerIns = tableInsertColAt(nested, 0, 1)
+  host.innerHTML = innerIns
+  domTables = [...host.querySelectorAll('table')]
+  ok('F-12 inner insertCol (real DOM): inner 2 cells, outer rows still 2 cells', domTables[0].rows[1].cells.length === 2 && domTables[1].rows[0].cells.length === 2 && domTables[1].textContent.trim() === 'inner', `${domTables[0].rows[1].cells.length}/${domTables[1].rows[0].cells.length}`)
+  // 内层加列后的光标落点：Tab/输入映射到内层新格而不是外层
+  const innerInsNewCell = tableCellStart(innerIns, 0, 1, 1)
+  ok('F-12 inner insertCol caret lands in inner new td', innerInsNewCell != null && innerIns.slice(innerInsNewCell, innerInsNewCell + 5) === '</td>', `at=${innerInsNewCell}`)
+  // 外层/内层列宽：各写自己 colgroup，applyTableWidths 后真实几何只影响目标表
+  const innerSized = tableSetColWidth(nested, 0, 120, 1)
+  host.innerHTML = innerSized
+  annotateHtmlTables(host, innerSized)
+  applyTableWidths(host, innerSized)
+  domTables = [...host.querySelectorAll('table')]
+  const innerCols = [...domTables[1].children].filter((c) => c.tagName === 'COLGROUP').flatMap((cg) => [...cg.children])
+  ok('F-12 inner width: inner table has own colgroup 120px, outer has none', innerCols.length === 1 && innerCols[0].style.width === '120px' && [...domTables[0].children].every((c) => c.tagName !== 'COLGROUP'), innerCols.map((c) => c.style.width).join(','))
+  ok('F-12 inner width: real geometry inner cell ≈120px', Math.abs(domTables[1].rows[0].cells[0].getBoundingClientRect().width - 120) <= 2, `w=${domTables[1].rows[0].cells[0].getBoundingClientRect().width.toFixed(1)}`)
+  const outerSized = tableSetColWidth(nested, 1, 180, 0)
+  host.innerHTML = outerSized
+  annotateHtmlTables(host, outerSized)
+  applyTableWidths(host, outerSized)
+  domTables = [...host.querySelectorAll('table')]
+  ok('F-12 outer width: outer own colgroup [0,180], inner untouched', domTables[0].rows[0].cells[1].getBoundingClientRect().width > 170 && domTables[1].rows[0].cells[0].getBoundingClientRect().width < 170, `outer col1 w=${domTables[0].rows[0].cells[1].getBoundingClientRect().width.toFixed(1)} inner w=${domTables[1].rows[0].cells[0].getBoundingClientRect().width.toFixed(1)}`)
+  // 删行：外层删 y/z 不动内层；内层删自己的行不动外层
+  const nested2 = '<table>\n<thead><tr><th>A</th><th>B</th></tr></thead>\n<tbody>\n<tr><td><table>\n<tr><td>i1</td></tr>\n<tr><td>i2</td></tr>\n</table></td><td>x</td></tr>\n<tr><td>y</td><td>z</td></tr>\n</tbody>\n</table>'
+  const innerDel = tableDeleteRowAt(nested2, 1, 1)
+  host.innerHTML = innerDel
+  domTables = [...host.querySelectorAll('table')]
+  ok('F-12 inner deleteRow (real DOM): inner 1 row i1, outer 3 rows intact', domTables[0].rows.length === 3 && domTables[1].rows.length === 1 && domTables[1].textContent.trim() === 'i1' && domTables[0].rows[1].cells[1].textContent === 'x', `${domTables[0].rows.length}/${domTables[1].rows.length}`)
+  const outerDel = tableDeleteRowAt(nested2, 2, 0)
+  host.innerHTML = outerDel
+  domTables = [...host.querySelectorAll('table')]
+  ok('F-12 outer deleteRow (real DOM): outer 2 rows, inner 2 rows intact', domTables[0].rows.length === 2 && domTables[1].rows.length === 2 && domTables[1].rows[0].cells[0].textContent === 'i1' && domTables[1].rows[1].cells[0].textContent === 'i2', `${domTables[0].rows.length}/${domTables[1].rows.length}`)
+
+  // 多顶层 <table>（同一 HTML 块）：各自接线/标注/宽度/加行互不影响；真实几何各自 colgroup 生效
+  const multi = '<table><tr><td>a1</td><td>a2</td></tr></table>\n<table><tr><td>b1</td><td>b2</td></tr></table>'
+  host.innerHTML = multi
+  annotateHtmlTables(host, multi)
+  domTables = [...host.querySelectorAll('table')]
+  ok('F-12 multi: two tables annotated to own source ranges', domTables.length === 2 && domTables[1].rows[0].cells[0].getAttribute('data-src') === `${multi.indexOf('b1')}:${multi.indexOf('b1') + 2}` && domTables[0].rows[0].cells[0].getAttribute('data-src') === `${multi.indexOf('a1')}:${multi.indexOf('a1') + 2}`, `${domTables[0].rows[0].cells[0].getAttribute('data-src')} / ${domTables[1].rows[0].cells[0].getAttribute('data-src')}`)
+  const b2 = domTables[1].rows[0].cells[1]
+  const b2Range = document.createRange()
+  b2Range.selectNodeContents(b2.firstChild)
+  const b2r = b2Range.getBoundingClientRect()
+  const clickB2 = pointToSource(host, multi, b2r.left + b2r.width / 2, b2r.top + b2r.height / 2)
+  ok('F-12 multi: clicking second table cell maps to second table source offset', clickB2 != null && clickB2 >= multi.indexOf('b2') && clickB2 <= multi.indexOf('b2') + 2, `click=${clickB2} expect≈${multi.indexOf('b2')}`)
+  ok('F-12 multi: target index for second table = 1; cellAt does not cross tables', cellAt(domTables[0], b2) === null && cellAt(domTables[1], b2).c === 1 && tableIndexAt(multi, multi.indexOf('b2')) === 1 && tableTargetAt(multi, multi.indexOf('b2')) === 1)
+  const multiSized = tableSetColWidth(tableSetColWidth(multi, 0, 100, 0), 1, 180, 1)
+  host.innerHTML = multiSized
+  annotateHtmlTables(host, multiSized)
+  applyTableWidths(host, multiSized)
+  domTables = [...host.querySelectorAll('table')]
+  ok('F-12 multi width (real geometry): table0 col0 ≈100px, table1 col1 ≈180px independently', Math.abs(domTables[0].rows[0].cells[0].getBoundingClientRect().width - 100) <= 2 && Math.abs(domTables[1].rows[0].cells[1].getBoundingClientRect().width - 180) <= 2, `t0.col0=${domTables[0].rows[0].cells[0].getBoundingClientRect().width.toFixed(1)} t1.col1=${domTables[1].rows[0].cells[1].getBoundingClientRect().width.toFixed(1)}`)
+  // tableCellGridPos：目标表自己的视觉网格（colspan/rowspan 会移位；嵌套内表/多表互不串）
+  const mergedGeom = tableMerge('| a | b | c |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |', 0, 0, 1, 1)
+  host.innerHTML = mergedGeom
+  const mgT = host.querySelector('table')
+  const mgTop = mgT.rows[0].cells[0]
+  const mgLeftover = mgT.rows[1].cells[0]
+  const mgHeaderB = mgT.rows[0].cells[1]
+  const mgPos = tableCellGridPos(mgT, mgTop)
+  const mgLeftPos = tableCellGridPos(mgT, mgLeftover)
+  const mgBPos = tableCellGridPos(mgT, mgHeaderB)
+  ok('tableCellGridPos merged: spanning header at (0,0) colspan2 rowspan2; leftover lands col2; C at (0,2)', mgPos.row === 0 && mgPos.col === 0 && mgPos.colspan === 2 && mgPos.rowspan === 2 && mgLeftPos.row === 1 && mgLeftPos.col === 2 && mgBPos.row === 0 && mgBPos.col === 2, `${JSON.stringify(mgPos)} ${JSON.stringify(mgLeftPos)} ${JSON.stringify(mgBPos)}`)
+  host.innerHTML = nested
+  annotateHtmlTables(host, nested)
+  const nTs = [...host.querySelectorAll('table')]
+  ok('tableCellGridPos nested: inner cell (0,0); outer x cell (1,1); outer y cell (2,0)', tableCellGridPos(nTs[1], nTs[1].rows[0].cells[0]).row === 0 && tableCellGridPos(nTs[1], nTs[1].rows[0].cells[0]).col === 0 && tableCellGridPos(nTs[0], nTs[0].rows[1].cells[1]).row === 1 && tableCellGridPos(nTs[0], nTs[0].rows[1].cells[1]).col === 1 && tableCellGridPos(nTs[0], nTs[0].rows[2].cells[0]).row === 2 && tableCellGridPos(nTs[0], nTs[0].rows[2].cells[0]).col === 0, 'nested grid pos')
+  host.innerHTML = multi
+  annotateHtmlTables(host, multi)
+  const mTs = [...host.querySelectorAll('table')]
+  ok('tableCellGridPos multi: second table b2 at (0,1), independent of first table', tableCellGridPos(mTs[1], mTs[1].rows[0].cells[1]).row === 0 && tableCellGridPos(mTs[1], mTs[1].rows[0].cells[1]).col === 1, JSON.stringify(tableCellGridPos(mTs[1], mTs[1].rows[0].cells[1])))
+  const multiAdd1 = tableAddRow(multi, 1)
+  host.innerHTML = multiAdd1
+  domTables = [...host.querySelectorAll('table')]
+  ok('F-12 multi addRow targets second table only (real DOM)', domTables[0].rows.length === 1 && domTables[1].rows.length === 2 && domTables[1].rows[1].cells.length === 2 && domTables[0].textContent === 'a1a2', `${domTables[0].rows.length}/${domTables[1].rows.length}`)
+  const multiDel1 = tableDeleteRowAt('<table><tr><td>a1</td></tr><tr><td>a2</td></tr></table>\n<table><tr><td>b1</td></tr><tr><td>b2</td></tr></table>', 1, 1)
+  host.innerHTML = multiDel1
+  domTables = [...host.querySelectorAll('table')]
+  ok('F-12 multi deleteRow targets second table only (real DOM)', domTables[0].rows.length === 2 && domTables[1].rows.length === 1 && domTables[1].textContent === 'b1', `${domTables[0].rows.length}/${domTables[1].rows.length}`)
+
+  // 9) F-06：容器内 Markdown 表（引用/列表）真实 DOM 几何：加行/插列/删行/列宽/合并
+  const qsrc = '> | a | b |\n> | --- | --- |\n> | 1 | 2 |'
+  const lsrc = '- | a | b |\n  | --- | --- |\n  | 1 | 2 |'
+  const stripPrefix = (md) => md.split('\n').map((l) => l.replace(/^> ?/, '').replace(/^ {2}/, '')).join('\n')
+  // 把容器内 Markdown 表（去掉容器前缀）渲染成 Rust 会生成的表格 DOM，再套回 blockquote / list
+  const mdTableHtml = (src) => {
+    const body = src.replace(/^> ?/gm, '').replace(/^ {2}/gm, '')
+    return tableMerge(body, 0, 0, 0, 0)
+  }
+  const renderContainerMd = (src, kind) => {
+    const tbl = mdTableHtml(src)
+    host.innerHTML = kind === 'quote' ? `<blockquote class="md-quote">${tbl}</blockquote>` : `<ul class="md-list"><li>${tbl}</li></ul>`
+    return host.querySelector('table')
+  }
+  const qAddedT = renderContainerMd(tableAddRow(qsrc), 'quote')
+  ok('F-06 quote md addRow (real DOM): still inside blockquote, 3 rows / 2 cells', host.querySelector('blockquote table') === qAddedT && qAddedT.rows.length === 3 && qAddedT.rows[2].cells.length === 2 && [...qAddedT.rows[2].cells].every((c) => c.textContent === ''), `rows=${qAddedT.rows.length}`)
+  const qInsT = renderContainerMd(tableInsertColAt(qsrc, 0), 'quote')
+  ok('F-06 quote md insertCol (real DOM): 3 cells each row inside blockquote', host.querySelector('blockquote table') === qInsT && qInsT.rows.length === 2 && [...qInsT.rows].every((r) => r.cells.length === 3) && texts(qInsT.rows[0]).join('|') === 'a||b' && texts(qInsT.rows[1]).join('|') === '1||2', `${texts(qInsT.rows[0]).join('|')} / ${texts(qInsT.rows[1]).join('|')}`)
+  const lInsT = renderContainerMd(tableInsertColAt(lsrc, 0), 'list')
+  ok('F-06 list md insertCol (real DOM): stays inside li, 3 cells', host.querySelector('li table') === lInsT && lInsT.rows.length === 2 && [...lInsT.rows].every((r) => r.cells.length === 3), `rows=${lInsT.rows.length} cells=${lInsT.rows[0] && lInsT.rows[0].cells.length}`)
+  const qDelT = renderContainerMd(tableDeleteRowAt(qsrc, 1), 'quote')
+  ok('F-06 quote md deleteRow (real DOM): 1 header row remains inside blockquote', host.querySelector('blockquote table') === qDelT && qDelT.rows.length === 1 && texts(qDelT.rows[0]).join('|') === 'a|b', `rows=${qDelT.rows.length}`)
+  // 列宽真实几何：引用表设 col1=200px（Mo-cols 在容器内），applyTableWidths 后列真正变宽
+  const qSized = tableSetColWidth(qsrc, 1, 200)
+  const qSizedT = renderContainerMd(qSized, 'quote')
+  applyTableWidths(host, qSized)
+  qSizedT.style.width = '800px'
+  const qCol0W = qSizedT.rows[0].cells[0].getBoundingClientRect().width
+  const qCol1W = qSizedT.rows[0].cells[1].getBoundingClientRect().width
+  const qBodyCol1W = qSizedT.rows[1].cells[1].getBoundingClientRect().width
+  ok('F-06 quote md col width (real geometry): col1=200px, col0 wider, header/body aligned', Math.abs(qCol1W - 200) <= 2 && Math.abs(qCol1W - qBodyCol1W) <= 1.5 && qCol0W > 200, `col0=${qCol0W.toFixed(1)} col1=${qCol1W.toFixed(1)} bodyCol1=${qBodyCol1W.toFixed(1)}`)
+  const lSized = tableSetColWidth(lsrc, 0, 220)
+  const lSizedT = renderContainerMd(lSized, 'list')
+  applyTableWidths(host, lSized)
+  ok('F-06 list md col width (real geometry): col0=220px inside list table', Math.abs(lSizedT.rows[0].cells[0].getBoundingClientRect().width - 220) <= 2 && Math.abs(lSizedT.rows[1].cells[0].getBoundingClientRect().width - 220) <= 2, `w=${lSizedT.rows[0].cells[0].getBoundingClientRect().width.toFixed(1)}`)
+  // 合并后容器表：blockquote 内仍是可编辑表；合并格 colspan 生效、加行落新行
+  const qMergedSrc = tableMerge(qsrc, 1, 0, 1, 1)
+  const qMergedT = (host.innerHTML = `<blockquote class="md-quote">${qMergedSrc.replace(/^> ?/gm, '')}</blockquote>`, host.querySelector('table'))
+  ok('F-06 quote md merge (real DOM): colspan=2 body cell inside blockquote, addRow keeps 3 rows', qMergedT.rows[1].cells.length === 1 && qMergedT.rows[1].cells[0].colSpan === 2 && (() => { host.innerHTML = `<blockquote class="md-quote">${tableAddRow(qMergedSrc).replace(/^> ?/gm, '')}</blockquote>`; return host.querySelector('table').rows.length === 3 })())
+
+  // 10) F-06：容器内 raw HTML 表：onMount 标注 data-src → 点击/光标/选区映射到格内；加行/插列/删行/列宽保留容器
+  const qh = '> <table>\n> <thead><tr><th>A</th><th>B</th></tr></thead>\n> <tbody><tr><td>1</td><td>2</td></tr></tbody>\n> </table>\n> <!-- mo-cols: 150,80 -->'
+  const lh = '- <table>\n  <thead><tr><th>A</th><th>B</th></tr></thead>\n  <tbody><tr><td>1</td><td>2</td></tr></tbody>\n  </table>\n  <!-- mo-cols: 150,80 -->'
+  host.innerHTML = `<blockquote class="md-quote">${qh.replace(/^> ?/gm, '')}</blockquote>`
+  annotateHtmlTables(host, qh)
+  const qhTable = host.querySelector('table')
+  const qhTds = [...qhTable.rows[1].cells]
+  const qhInfo = htmlTableInfos(qh)[0]
+  ok('F-06 quote HTML: raw cells annotated with prefixed-source ranges', qhTds[0].getAttribute('data-src') === `${qhInfo.rows[1].cells[0].contentStart}:${qhInfo.rows[1].cells[0].contentEnd}` && qhTds[1].getAttribute('data-src') === `${qhInfo.rows[1].cells[1].contentStart}:${qhInfo.rows[1].cells[1].contentEnd}` && qhTable.getAttribute('data-src') === `${qhInfo.openStart}:${qhInfo.closeEnd}`, `${qhTds[0].getAttribute('data-src')} ${qhTds[1].getAttribute('data-src')}`)
+  const qhOne = qhInfo.rows[1].cells[0].contentStart
+  ok('F-06 quote HTML: domToSource on cell text → raw offset inside quote table cell', domToSource(host, qh, qhTds[0].firstChild, 0) === qhOne, `${domToSource(host, qh, qhTds[0].firstChild, 0)} vs ${qhOne}`)
+  const qhPos = sourceToDom(host, qh, qhOne)
+  ok('F-06 quote HTML: sourceToDom resolves to text node inside raw cell (not block root)', qhPos && qhTds[0].contains(qhPos.node), String(qhPos && qhPos.node && qhPos.node.parentElement && qhPos.node.parentElement.tagName))
+  const qhBox = qhTds[0].getBoundingClientRect()
+  const qhCaret = caretRect(host, qh, qhOne)
+  ok('F-06 quote HTML: caret rect for cell offset sits inside the cell', qhCaret && qhCaret.left >= qhBox.left - 1 && qhCaret.left <= qhBox.right + 1 && qhCaret.top >= qhBox.top - 1 && qhCaret.top <= qhBox.bottom + 1, `caret=${qhCaret && qhCaret.left.toFixed(1)} box=${qhBox.left.toFixed(1)}..${qhBox.right.toFixed(1)}`)
+  const qhTextRange = document.createRange()
+  qhTextRange.selectNodeContents(qhTds[1].firstChild)
+  const qhr = qhTextRange.getBoundingClientRect()
+  const qhClick = pointToSource(host, qh, qhr.left + qhr.width / 2, qhr.top + qhr.height / 2)
+  ok('F-06 quote HTML: click on cell 2 maps inside cell 2 source range', qhClick != null && qhClick >= qhInfo.rows[1].cells[1].contentStart && qhClick <= qhInfo.rows[1].cells[1].contentEnd, `click=${qhClick} range=${qhInfo.rows[1].cells[1].contentStart}:${qhInfo.rows[1].cells[1].contentEnd}`)
+  const qhAddedSrc = tableAddRow(qh)
+  host.innerHTML = `<blockquote class="md-quote">${qhAddedSrc.replace(/^> ?/gm, '')}</blockquote>`
+  const qhAddedT = host.querySelector('table')
+  ok('F-06 quote HTML addRow (real DOM): new row 2 cells inside same table, view stays inside blockquote', qhAddedT.rows.length === 3 && qhAddedT.rows[2].cells.length === 2 && qhAddedT.rows[2].cells[0].textContent === '', `rows=${qhAddedT.rows.length}`)
+  const lhAddedSrc = tableAddRow(lh)
+  host.innerHTML = `<ul class="md-list"><li>${lhAddedSrc.replace(/^ {2}/gm, '')}</li></ul>`
+  const lhAddedT = host.querySelector('li table')
+  ok('F-06 list HTML addRow (real DOM): new row inside li table', lhAddedT && lhAddedT.rows.length === 3 && lhAddedT.rows[2].cells.length === 2, `rows=${lhAddedT && lhAddedT.rows.length}`)
+  // 列宽真实几何：容器 raw HTML 表 colgroup + 表尾注释；applyTableWidths 生效且注释仍在容器
+  const qhSizedSrc = tableSetColWidth(qh, 1, 200)
+  host.innerHTML = `<blockquote class="md-quote">${qhSizedSrc.replace(/^> ?/gm, '')}</blockquote>`
+  annotateHtmlTables(host, qhSizedSrc)
+  applyTableWidths(host, qhSizedSrc)
+  const qhSizedT = host.querySelector('table')
+  const qhH0 = qhSizedT.rows[0].cells[0].getBoundingClientRect().width
+  const qhH1 = qhSizedT.rows[0].cells[1].getBoundingClientRect().width
+  const qhB1 = qhSizedT.rows[1].cells[1].getBoundingClientRect().width
+  ok('F-06 quote HTML col width (real geometry): col0≈150px, col1≈200px, header/body aligned', Math.abs(qhH0 - 150) <= 2 && Math.abs(qhH1 - 200) <= 2 && Math.abs(qhH1 - qhB1) <= 1.5, `h0=${qhH0.toFixed(1)} h1=${qhH1.toFixed(1)} b1=${qhB1.toFixed(1)} comment=${qhSizedSrc.includes('> <!-- mo-cols: 150,200 -->')}`)
+  const qhInsSrc = tableInsertColAt(qh, 0)
+  const qhInsT = (host.innerHTML = `<blockquote class="md-quote">${qhInsSrc.replace(/^> ?/gm, '')}</blockquote>`, host.querySelector('table'))
+  ok('F-06 quote HTML insertCol (real DOM): 3 cells per row, header th + body td', qhInsT.rows.length === 2 && [...qhInsT.rows].every((r) => r.cells.length === 3) && qhInsT.rows[0].cells[1].tagName === 'TH' && qhInsT.rows[1].cells[1].tagName === 'TD', `${qhInsT.rows[0].cells.length}/${qhInsT.rows[1].cells.length}`)
+  const qhDelSrc = tableDeleteRowAt(qh, 1)
+  const qhDelT = (host.innerHTML = `<blockquote class="md-quote">${qhDelSrc.replace(/^> ?/gm, '')}</blockquote>`, host.querySelector('table'))
+  ok('F-06 quote HTML deleteRow (real DOM): body row removed, header intact', qhDelT.rows.length === 1 && texts(qhDelT.rows[0]).join('|') === 'A|B', `rows=${qhDelT.rows.length}`)
+  // 容器 HTML + 嵌套表：注释标注与目标表解析
+  const qNested = '> <table>\n> <tr><td><table><tr><td>in</td></tr></table></td><td>x</td></tr>\n> </table>'
+  host.innerHTML = `<blockquote class="md-quote">${qNested.replace(/^> ?/gm, '')}</blockquote>`
+  annotateHtmlTables(host, qNested)
+  domTables = [...host.querySelectorAll('table')]
+  const qInTd = domTables[1].querySelector('td')
+  const qInAt = qNested.indexOf('>in<') + 1
+  const qInPos = sourceToDom(host, qNested, qInAt)
+  ok('F-06 container+nested: inner raw cell annotated & source maps into inner td inside blockquote', qInTd.getAttribute('data-src') === `${qInAt}:${qInAt + 2}` && qInPos && qInTd.contains(qInPos.node) && domToSource(host, qNested, qInTd.firstChild, 0) === qInAt && tableIndexAt(qNested, qInAt) === 1, `${qInTd.getAttribute('data-src')} map=${domToSource(host, qNested, qInTd.firstChild, 0)} idx=${tableIndexAt(qNested, qInAt)}`)
+  const qNestedOuterAdd = tableAddRow(qNested, 0)
+  host.innerHTML = `<blockquote class="md-quote">${qNestedOuterAdd.replace(/^> ?/gm, '')}</blockquote>`
+  domTables = [...host.querySelectorAll('table')]
+  ok('F-06 container+nested outer addRow (real DOM): outer 2 rows, inner still 1 row', domTables[0].rows.length === 2 && domTables[1].rows.length === 1 && domTables[1].textContent === 'in', `${domTables[0].rows.length}/${domTables[1].rows.length}`)
+  const qNestedInnerAdd = tableAddRow(qNested, 1)
+  host.innerHTML = `<blockquote class="md-quote">${qNestedInnerAdd.replace(/^> ?/gm, '')}</blockquote>`
+  domTables = [...host.querySelectorAll('table')]
+  ok('F-06 container+nested inner addRow (real DOM): inner 2 rows, outer still 1 row', domTables[0].rows.length === 1 && domTables[1].rows.length === 2, `${domTables[0].rows.length}/${domTables[1].rows.length}`)
+
+  // 11) 空新格（加行后）的 caret/点击映射：新行第一格 `<td></td>` 仍要能定位光标/点击
+  host.innerHTML = `<blockquote class="md-quote">${qhAddedSrc.replace(/^> ?/gm, '')}</blockquote>`
+  annotateHtmlTables(host, qhAddedSrc)
+  const qhNewTd = host.querySelector('table').rows[2].cells[0]
+  const qhNewStart = tableCellStart(qhAddedSrc, 2, 0)
+  const qhNewRange = (qhNewTd.getAttribute('data-src') || '').split(':').map(Number)
+  ok('F-06 empty new HTML cell: annotated with its own opening-tag range (r.e = content start)', qhNewRange.length === 2 && qhAddedSrc.slice(qhNewRange[0], qhNewRange[1]) === '<td>' && qhNewRange[1] === qhNewStart, `${qhNewTd.getAttribute('data-src')} slice=${JSON.stringify(qhAddedSrc.slice(qhNewRange[0], qhNewRange[1]))} start=${qhNewStart}`)
+  const qhNewRect = qhNewTd.getBoundingClientRect()
+  const qhNewClick = pointToSource(host, qhAddedSrc, qhNewRect.left + 2, qhNewRect.top + qhNewRect.height / 2)
+  ok('F-06 empty new HTML cell: clicking it maps to its cell content offset (input lands in td)', qhNewClick != null && qhNewClick >= qhNewStart && qhNewClick <= qhNewStart + 1, `click=${qhNewClick} start=${qhNewStart}`)
+  const qhNewEmptyRect = tableEmptyCellRect(host, qhAddedSrc, qhNewStart)
+  ok('F-06 empty new HTML cell: tableEmptyCellRect gives caret rect inside the new cell (not previous row)', qhNewEmptyRect != null && qhNewEmptyRect.left >= qhNewRect.left - 1 && qhNewEmptyRect.left <= qhNewRect.right + 1 && qhNewEmptyRect.top >= qhNewRect.top - 1 && qhNewEmptyRect.top <= qhNewRect.bottom + 1, `rect=${qhNewEmptyRect && qhNewEmptyRect.left.toFixed(1)},${qhNewEmptyRect && qhNewEmptyRect.top.toFixed(1)} cell=${qhNewRect.left.toFixed(1)},${qhNewRect.top.toFixed(1)}..${qhNewRect.right.toFixed(1)},${qhNewRect.bottom.toFixed(1)}`)
+  ok('F-06 empty new HTML cell: non-empty cell offsets do not hit the empty-cell override', tableEmptyCellRect(host, qhAddedSrc, qhOne) === null)
+
+  // Markdown 容器表加行后的新空格：Rust 渲染 data-src 覆盖格内空格（如 43:45），内容起点=格尾 45；
+  // caret/点击都要落到新行空格，不能映射到上一行旧格文字。
+  const mdEmptySrc = '> | a | b |\n> | --- | --- |\n> | 1 | 2 |\n> |  |  |'
+  host.innerHTML = '<blockquote data-src="0:49"><table data-src="2:49"><thead><tr data-src="2:11"><th data-src="3:6">a</th><th data-src="7:10">b</th></tr></thead><tbody><tr data-src="30:39"><td data-src="31:34">1</td><td data-src="35:38">2</td></tr><tr data-src="42:49"><td data-src="43:45"></td><td data-src="46:48"></td></tr></tbody></table></blockquote>'
+  const mdEmptyTd = host.querySelector('table').rows[2].cells[0]
+  const mdEmptyStart = tableCellStart(mdEmptySrc, 2, 0)
+  const mdEmptyRect = tableEmptyCellRect(host, mdEmptySrc, mdEmptyStart)
+  const mdEmptyBox = mdEmptyTd.getBoundingClientRect()
+  ok('F-06 md container empty new cell: caret rect lands inside the new empty td (not old row text)', mdEmptyRect != null && mdEmptyRect.left >= mdEmptyBox.left - 1 && mdEmptyRect.left <= mdEmptyBox.right + 1 && mdEmptyRect.top >= mdEmptyBox.top - 1 && mdEmptyRect.top <= mdEmptyBox.bottom + 1, `rect=${mdEmptyRect && mdEmptyRect.left.toFixed(1)},${mdEmptyRect && mdEmptyRect.top.toFixed(1)} box=${mdEmptyBox.left.toFixed(1)},${mdEmptyBox.top.toFixed(1)}..${mdEmptyBox.right.toFixed(1)},${mdEmptyBox.bottom.toFixed(1)}`)
+  const mdEmptyClick = pointToSource(host, mdEmptySrc, mdEmptyBox.left + 2, mdEmptyBox.top + mdEmptyBox.height / 2)
+  ok('F-06 md container empty new cell: click maps to the new cell content start (45), input stays in first cell', mdEmptyStart === 45 && mdEmptyClick === mdEmptyStart, `click=${mdEmptyClick} start=${mdEmptyStart}`)
+  ok('F-06 md non-empty cell offsets do not hit empty-cell override', tableEmptyCellRect(host, mdEmptySrc, mdEmptySrc.indexOf('a')) === null)
 }
 
 // 单独拆一个函数只是为了让 “no-op” 断言读起来明确

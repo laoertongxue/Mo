@@ -38,6 +38,7 @@ import { shortcutLabel } from './shortcuts'
 import { roughPlain, stripPlaceholderZwsp } from './text-out'
 import { htmlToMarkdown, MAX_HTML } from './paste-html'
 import {
+  htmlTableInfos,
   isHtmlTable,
   isTable,
   imageWidths,
@@ -47,12 +48,13 @@ import {
   tableCaretCell,
   tableCellStart,
   tableCellStartAtIndex,
-  tableColWidths,
   tableDataIndex,
   tableDeleteRowAt,
   tableInsertColAt,
   tableInsertColTarget,
+  tableIndexAt,
   tableMerge,
+  tableTargetAt,
   tableNav,
   tableRowCount,
   tableSetColWidth,
@@ -61,6 +63,7 @@ import {
   withImageAlt,
   withImageWidth,
 } from './markup-edit'
+import { annotateHtmlTables, applyTableWidths, cellAt, tableCellGridPos, tableEmptyCellRect } from './table-dom'
 import { foldEqIn } from './eq-fold'
 import { enhanceWikilinks, finalizeExportStage } from './render-post'
 import { planBlockMove } from './block-move'
@@ -836,6 +839,7 @@ async function main() {
         if (src) {
           applyImageWidths(el, src)
           if (isTable(src) || isHtmlTable(src)) {
+            annotateHtmlTables(el, src)
             applyTableWidths(el, src)
             wireTable(el, i, src)
           }
@@ -2541,7 +2545,7 @@ function wireInput() {
           // 右键保留已框选的单元格（合并要用）：点在选区内保留；点在未选区/表外重置或清空。
           const cell = t.closest?.('td,th') as HTMLTableCellElement | null
           const table = cell?.closest('table') as HTMLTableElement | null
-          // 只对顶层可编辑表维护框选：容器表（引用/列表）、嵌套表、只读不画高亮/不留陈旧 cellRange（F-06/F-12/只读）。
+          // 只对可编辑表维护框选：容器表/多表/嵌套表均按实际命中的表；只读不画高亮/不留陈旧 cellRange。
           const tableEditable = !!table && !readOnly && (isTable(activeRaw) || isHtmlTable(activeRaw))
           if (table && Number.isFinite(index) && tableEditable) {
             const hit = cellAt(table, cell!)
@@ -3896,7 +3900,7 @@ async function moveToBlock(index: number, dir: -1 | 1, x: number, shift: boolean
 
 async function crossVertical(dir: -1 | 1, shift: boolean) {
   const blk = v.nodeAt(activeBlock)
-  const rect = blk ? caretRect(blk, activeRaw, caretRaw) : null
+  const rect = blk ? (tableEmptyCellRect(blk, activeRaw, caretRaw) ?? caretRect(blk, activeRaw, caretRaw)) : null
   if (blk && rect) {
     const x = rect.left + 1
     const y = dir < 0 ? rect.top - 8 : rect.bottom + 8
@@ -4144,16 +4148,32 @@ function handleEnter(shift: boolean): boolean {
   return handled
 }
 
-/** 表格单元格内 Enter：插入 GFM 单元格可用的 `<br>`，避免把表格行拆成残行/整表降级为段落。 */
+/**
+ * 表格单元格内 Enter：插入 `<br>`，避免把表格行拆成残行/整表降级为段落。
+ * 容器（引用/列表）内表、多/嵌套 HTML 表同样：只要光标在格内就插 `<br>`；
+ * 在表格结构行（分隔行/标签/前缀）上吞掉 Enter；表外文本交回列表续写/段落逻辑。
+ */
 function applyTableEnter(): boolean {
   if (viewMode === 'source' || readOnly || wholeDoc || activeBlock < 0) return false
-  if (blockMeta(curId, activeBlock)?.kind !== KIND.TABLE || !isTable(activeRaw)) return false
+  const md = isTable(activeRaw)
+  const html = !md && isHtmlTable(activeRaw)
+  if (!md && !html) return false
   const startRaw = normToRaw(activeRaw, proxy.ta.selectionStart ?? 0)
-  const endRaw = normToRaw(activeRaw, proxy.ta.selectionEnd ?? proxy.ta.selectionStart ?? 0)
-  // 不在任何数据格内（例如行尾竖线外）就什么也不做，绝不让默认换行破坏表格。
-  if (tableDataIndex(activeRaw, Math.min(startRaw, activeRaw.length)) < 0) return true
-  const value = proxy.ta.value.slice(0, proxy.ta.selectionStart ?? 0) + '<br>' + proxy.ta.value.slice(proxy.ta.selectionEnd ?? proxy.ta.selectionStart ?? 0)
-  return commitBlockValue(value, (proxy.ta.selectionStart ?? 0) + 4)
+  const at = Math.min(startRaw, activeRaw.length)
+  const insideCell = tableDataIndex(activeRaw, at) >= 0
+  let insideTable = insideCell
+  if (!insideTable) {
+    if (md) {
+      insideTable = tableIndexAt(activeRaw, at) >= 0 || blockMeta(curId, activeBlock)?.kind === KIND.TABLE
+    } else {
+      insideTable = htmlTableInfos(activeRaw).some((t) => at >= t.openStart && at <= t.closeEnd)
+    }
+  }
+  if (!insideCell) return insideTable
+  const selStart = proxy.ta.selectionStart ?? 0
+  const selEnd = proxy.ta.selectionEnd ?? selStart
+  const value = proxy.ta.value.slice(0, selStart) + '<br>' + proxy.ta.value.slice(selEnd)
+  return commitBlockValue(value, selStart + 4)
 }
 
 /** 列表项内 Enter → 同级续写或空项退出；成功则已提交编辑。 */
@@ -4449,8 +4469,8 @@ function drawCaret(fromRetry = false) {
     : caretRaw
   // 字体按光标所在元素（标题/行内粗体/代码）同步，须在测预编辑宽度前完成。
   syncProxyFont(blk, srcForCaret, offForCaret)
-  // 组字期禁止改 DOM（零宽探针会抖候选窗）。
-  const rect = caretRect(blk, srcForCaret, offForCaret, !overlayPaint)
+  // 组字期禁止改 DOM（零宽探针会抖候选窗）。空 raw HTML 格（加行后的新格）直接用该格矩形，避免映射到别格文字。
+  const rect = tableEmptyCellRect(blk, srcForCaret, offForCaret) ?? caretRect(blk, srcForCaret, offForCaret, !overlayPaint)
   const host = overlay.getBoundingClientRect()
   const gap = 1
   if (!rect) {
@@ -7514,13 +7534,14 @@ function handleListTab(shift: boolean): boolean {
 function handleTableTab(shift: boolean): boolean {
   if (viewMode === 'source' || readOnly || wholeDoc || activeBlock < 0) return false
   if (!isTable(activeRaw) && !isHtmlTable(activeRaw)) return false
+  const ti = tableTargetAt(activeRaw, caretRaw)
   const at = tableNav(activeRaw, caretRaw, shift ? -1 : 1)
   if (at === 'add') {
-    // 末格 Tab：加行后把光标放到新行第一格内容起点（不能留在块尾/尾 | 之外）。
+    // 末格 Tab：加行后把光标放到目标表新行第一格内容起点（不能留在块尾/尾 | 之外）。
     void mutateBlock(
       activeBlock,
-      (src) => tableAddRow(src),
-      (next) => tableCellStartAtIndex(next, tableRowCount(next) - 1, 0),
+      (src) => tableAddRow(src, ti),
+      (next) => tableCellStartAtIndex(next, tableRowCount(next, ti) - 1, 0, ti),
     )
     return true
   }
@@ -7889,42 +7910,47 @@ function applyImageWidths(el: HTMLElement, src: string): void {
   }
 }
 
-function applyTableWidths(el: HTMLElement, src: string): void {
-  const widths = tableColWidths(src)
-  const table = el.querySelector('table')
-  if (!table || !widths.length) return
-  table.style.tableLayout = 'fixed'
-  const cols = table.querySelectorAll('colgroup col')
-  if (cols.length) {
-    // 合并后的 HTML 表按视觉列设宽：cell 带 colspan，不能按子节点序号套。
-    cols.forEach((colEl, i) => {
-      const w = widths[i]
-      if (w && colEl instanceof HTMLElement) colEl.style.width = `${w}px`
-    })
-    return
+/** 把旧光标经一次块内改写映射到新源码：公共前缀之前不动，落在编辑后的尾部按长度差平移，其余夹在原位。 */
+function mapCaretOffset(prev: string, next: string, at: number): number {
+  const lim = Math.min(prev.length, next.length)
+  let prefix = 0
+  while (prefix < lim && prev[prefix] === next[prefix]) prefix++
+  if (at <= prefix) return Math.max(0, Math.min(next.length, at))
+  // 编辑点之后若只有一处插入/替换（如 openEnd 处插 colgroup、表尾换注释）：用 prev 编辑点后的探针在 next 里找落点。
+  const probe = prev.slice(prefix, Math.min(prev.length, prefix + 24))
+  if (probe) {
+    const hit = next.indexOf(probe, prefix)
+    if (hit > prefix) return Math.max(0, Math.min(next.length, at + hit - prefix))
   }
-  table.querySelectorAll('tr').forEach((tr) => {
-    ;[...tr.children].forEach((cell, i) => {
-      const w = widths[i]
-      if (w && cell instanceof HTMLElement) cell.style.width = `${w}px`
-    })
-  })
+  // 尾部替换/追加：落在编辑后的尾部按长度差平移，其余夹在原位。
+  let suffix = 0
+  while (suffix < lim - prefix && prev[prev.length - 1 - suffix] === next[next.length - 1 - suffix]) suffix++
+  const delta = next.length - prev.length
+  if (at >= prev.length - suffix) return Math.max(0, Math.min(next.length, at + delta))
+  return Math.max(0, Math.min(next.length, at))
 }
 
 const wiredTables = new WeakSet<HTMLTableElement>()
 
 function wireTable(el: HTMLElement, index: number, src: string): void {
-  // 只读不挂列宽手柄/框选监听；容器表（引用/列表）与嵌套表在 isTable/isHtmlTable 已拒绝（F-06/F-12）。
+  // 只读不挂列宽手柄/框选监听；容器表（引用/列表）与多/嵌套表逐表接线。
   if (readOnly || (!isTable(src) && !isHtmlTable(src))) return
-  const table = el.querySelector('table')
-  if (!table) return
+  const infos = htmlTableInfos(src)
+  const tables = infos.length ? Array.from(el.querySelectorAll('table')) : [el.querySelector('table')]
+  if (cellRange && !cellRange.table.isConnected) cellRange = null
+  tables.forEach((table, tableIndex) => {
+    if (table) wireOneTable(index, table, tableIndex, src)
+  })
+}
+
+function wireOneTable(index: number, table: HTMLTableElement, tableIndex: number, src: string): void {
   // 接线标记挂在每次重渲染都会重建的 <table> 上（不是跨 innerHTML 存活的 .blk）：
   // patchBlocks/refreshMounted 换掉 innerHTML 后新表是新对象 → 一定重新绑手柄与选区监听。
   if (wiredTables.has(table)) return
   wiredTables.add(table)
   table.dataset.tableKind = isHtmlTable(src) ? 'html' : 'md'
-  if (cellRange && !cellRange.table.isConnected) cellRange = null
-  const row = table.querySelector('tr')
+  table.dataset.tableIndex = String(tableIndex)
+  const row = table.rows[0]
   if (!row) return
   ;[...row.children].forEach((cell) => {
     if (!(cell instanceof HTMLElement)) return
@@ -7938,8 +7964,9 @@ function wireTable(el: HTMLElement, index: number, src: string): void {
       e.stopPropagation()
       const startX = e.clientX
       const start = cell.getBoundingClientRect().width
-      // 拖列宽后整块重写会把光标默认甩到块尾；活动表保留原光标（命令注释在表体之后，表体偏移不变）。
+      // 拖列宽后整块重写会把光标默认甩到块尾；活动表保留原光标（按编辑位置映射）。
       const keepCaret = index === activeBlock ? caretRaw : -1
+      const prevSrc = index === activeBlock ? activeRaw : ''
       const move = (ev: PointerEvent) => {
         cell.style.width = `${Math.max(48, Math.round(start + ev.clientX - startX))}px`
       }
@@ -7949,8 +7976,8 @@ function wireTable(el: HTMLElement, index: number, src: string): void {
         const w = Math.max(48, Math.round(start + ev.clientX - startX))
         void mutateBlock(
           index,
-          (src) => tableSetColWidth(src, col, w),
-          keepCaret >= 0 ? (next) => Math.min(keepCaret, next.length) : undefined,
+          (src) => tableSetColWidth(src, col, w, tableIndex),
+          keepCaret >= 0 ? (next) => mapCaretOffset(prevSrc, next, keepCaret) : undefined,
         )
       }
       window.addEventListener('pointermove', move)
@@ -7981,63 +8008,19 @@ function wireTable(el: HTMLElement, index: number, src: string): void {
   })
 }
 
-/** 点击格在视觉网格中的行列（colspan/rowspan 会移位；Markdown 表恒为 1）。 */
-function tableCellGridPos(
-  table: HTMLTableElement,
-  cell: HTMLTableCellElement,
-): { row: number; col: number; colspan: number; rowspan: number } {
-  const rows = [...table.rows]
-  const carry: number[] = []
-  let found: { row: number; col: number; colspan: number; rowspan: number } | null = null
-  for (let r = 0; r < rows.length && !found; r++) {
-    let col = 0
-    const next: number[] = []
-    for (const c of [...rows[r]!.children] as HTMLTableCellElement[]) {
-      if (!(c instanceof HTMLTableCellElement)) continue
-      while ((carry[col] ?? 0) > 0) col++
-      const cs = Math.max(1, c.colSpan || 1)
-      const rs = Math.max(1, c.rowSpan || 1)
-      if (c === cell) found = { row: r, col, colspan: cs, rowspan: rs }
-      if (rs > 1) for (let k = 0; k < cs; k++) next[col + k] = Math.max(next[col + k] ?? 0, rs - 1)
-      col += cs
-    }
-    for (let c = 0; c < carry.length; c++) {
-      const n = carry[c] ?? 0
-      if (n > 1) next[c] = Math.max(next[c] ?? 0, n - 1)
-    }
-    carry.length = 0
-    for (let k = 0; k < next.length; k++) carry[k] = next[k] ?? 0
-  }
-  return (
-    found ?? {
-      row: cell.parentElement instanceof HTMLTableRowElement ? cell.parentElement.rowIndex : 0,
-      col: cell.cellIndex,
-      colspan: Math.max(1, cell.colSpan || 1),
-      rowspan: Math.max(1, cell.rowSpan || 1),
-    }
-  )
-}
-
-function cellAt(table: HTMLTableElement, el: Element): { r: number; c: number } | null {
-  const cell = el.closest('td, th')
-  if (!cell || !table.contains(cell)) return null
-  const row = cell.parentElement
-  if (!(row instanceof HTMLTableRowElement)) return null
-  const r = [...table.rows].indexOf(row)
-  const c = [...row.children].indexOf(cell)
-  if (r < 0 || c < 0) return null
-  return { r, c }
-}
-
 let cellRange: { index: number; table: HTMLTableElement; r0: number; c0: number; r1: number; c1: number } | null = null
 
-function clearCellRange(): void {
-  cellRange = null
+function clearRangeMarks(): void {
   content.querySelectorAll('td.md-cell-range, th.md-cell-range').forEach((n) => n.classList.remove('md-cell-range'))
 }
 
+function clearCellRange(): void {
+  cellRange = null
+  clearRangeMarks()
+}
+
 function paintCellRange(table: HTMLTableElement): void {
-  table.querySelectorAll('td, th').forEach((n) => n.classList.remove('md-cell-range'))
+  clearRangeMarks()
   if (!cellRange || cellRange.table !== table) return
   const top = Math.min(cellRange.r0, cellRange.r1)
   const bottom = Math.max(cellRange.r0, cellRange.r1)
@@ -8147,21 +8130,31 @@ function paintTableCell(): void {
   const blk = v?.nodeAt(activeBlock)
   if (!blk) return
   if (isTable(activeRaw)) {
-    const i = tableDataIndex(activeRaw, caretRaw)
+    const ti = Math.max(0, tableIndexAt(activeRaw, caretRaw))
+    const i = tableDataIndex(activeRaw, caretRaw, ti)
     if (i < 0) return
-    blk.querySelectorAll('td, th')[i]?.classList.add('md-cell')
+    const table = blk.querySelectorAll('table')[ti]
+    if (!table) return
+    // 只数目标表自己的直接格（容器/多区域/嵌套都不串）。
+    const cells = [...table.rows].flatMap((r) =>
+      [...r.children].filter((c): c is HTMLTableCellElement => c instanceof HTMLTableCellElement),
+    )
+    cells[i]?.classList.add('md-cell')
     return
   }
   if (!isHtmlTable(activeRaw)) return
-  const pos = tableCaretCell(activeRaw, caretRaw)
+  const ti = Math.max(0, tableIndexAt(activeRaw, caretRaw))
+  const pos = tableCaretCell(activeRaw, caretRaw, ti)
   if (!pos) return
-  const table = blk.querySelector('table')
+  const table = blk.querySelectorAll('table')[ti]
   if (!table) return
   const rows = [...table.rows]
   let n = 0
   for (let r = 0; r < pos.row && r < rows.length; r++) n += rows[r]!.children.length
   n += pos.cell
-  table.querySelectorAll('td, th')[n]?.classList.add('md-cell')
+  // 只数该表自己的直接格：嵌套表的格不算进外层序号。
+  const cells = rows.flatMap((r) => [...r.children].filter((c): c is HTMLTableCellElement => c instanceof HTMLTableCellElement))
+  cells[n]?.classList.add('md-cell')
 }
 
 function announceSelection(): void {
@@ -8219,10 +8212,9 @@ function showEditorContextMenu(x: number, y: number, target: HTMLElement): void 
   if (table && Number.isFinite(index)) {
     const blockSrc = index === activeBlock ? activeRaw : ''
     if (!isTable(blockSrc) && !isHtmlTable(blockSrc)) {
-      // 引用/列表内嵌表、手写嵌套表：不暴露会拆容器/插错表的编辑项（F-06/F-12）。
       items.push({
-        label: '引用/列表内的表格暂不支持表格操作',
-        onPick: () => renderStats('引用/列表内的表格暂不支持表格操作'),
+        label: '该表格暂不支持编辑',
+        onPick: () => renderStats('该表格暂不支持编辑'),
       })
       items.push({ sep: true })
     } else if (readOnly) {
@@ -8230,36 +8222,40 @@ function showEditorContextMenu(x: number, y: number, target: HTMLElement): void 
       items.push({ label: '只读模式：不能修改表格', onPick: () => renderStats('只读模式：不能修改表格') })
       items.push({ sep: true })
     } else {
-      // 用右键点到的真实单元格行列定位；不再依赖可能陈旧/属于别的块的 caretRaw。
+      // 用右键点到的真实单元格定位；嵌套表按最近的 <table> 及其在块内的 DOM 序号取目标表。
       const cell = target.closest?.('td,th') as HTMLTableCellElement | null
-      const tableKind = table.dataset.tableKind || (index === activeBlock && isHtmlTable(activeRaw) ? 'html' : 'md')
+      const cellInTable = cell && cell.closest('table') === table ? cell : null
+      const tableKind = table.dataset.tableKind || (isHtmlTable(activeRaw) ? 'html' : 'md')
       const htmlTable = tableKind === 'html'
+      const blkEl = table.closest('.blk') as HTMLElement | null
+      const domTables = blkEl ? Array.from(blkEl.querySelectorAll('table')) : []
+      const tableIndex = Math.max(0, domTables.indexOf(table))
       let clickedRow = -1
       let clickedCol = -1
-      if (cell) {
+      if (cellInTable) {
         if (htmlTable) {
           // 合并后的 HTML 表：colspan/rowspan 会移位，按视觉网格取行与列尾；新列插在列尾之后。
-          const pos = tableCellGridPos(table, cell)
+          const pos = tableCellGridPos(table, cellInTable)
           clickedRow = pos.row
           clickedCol = pos.col + pos.colspan - 1
         } else {
-          clickedRow = cell.parentElement instanceof HTMLTableRowElement ? cell.parentElement.rowIndex : -1
-          clickedCol = cell.cellIndex
+          clickedRow = cellInTable.parentElement instanceof HTMLTableRowElement ? cellInTable.parentElement.rowIndex : -1
+          clickedCol = cellInTable.cellIndex
         }
       }
       if (!htmlTable) {
         // 合并后的 HTML 表对齐降级为安全 no-op（菜单隐藏）；Markdown 表照旧。
-        items.push({ label: '左对齐', onPick: () => void mutateBlock(index, (src) => tableAlign(src, 'left')) })
-        items.push({ label: '居中', onPick: () => void mutateBlock(index, (src) => tableAlign(src, 'center')) })
-        items.push({ label: '右对齐', onPick: () => void mutateBlock(index, (src) => tableAlign(src, 'right')) })
+        items.push({ label: '左对齐', onPick: () => void mutateBlock(index, (src) => tableAlign(src, 'left', tableIndex)) })
+        items.push({ label: '居中', onPick: () => void mutateBlock(index, (src) => tableAlign(src, 'center', tableIndex)) })
+        items.push({ label: '右对齐', onPick: () => void mutateBlock(index, (src) => tableAlign(src, 'right', tableIndex)) })
       }
       items.push({
         label: '下方加一行',
         onPick: () =>
           void mutateBlock(
             index,
-            (src) => tableAddRow(src),
-            (next) => tableCellStartAtIndex(next, tableRowCount(next) - 1, 0),
+            (src) => tableAddRow(src, tableIndex),
+            (next) => tableCellStartAtIndex(next, tableRowCount(next, tableIndex) - 1, 0, tableIndex),
           ),
       })
       items.push({
@@ -8267,13 +8263,13 @@ function showEditorContextMenu(x: number, y: number, target: HTMLElement): void 
         onPick: () =>
           void mutateBlock(
             index,
-            (src) => tableInsertColAt(src, clickedCol >= 0 ? clickedCol : 0),
+            (src) => tableInsertColAt(src, clickedCol >= 0 ? clickedCol : 0, tableIndex),
             (next) => {
               // 新格落点 = tableInsertColTarget 的视觉列（colspan 内部会挪到跨列格之后，F-09）；
               // 按视觉列查新格，不再用 DOM 子格序号 +1（跨列时会指到旧格）。
-              const target = tableInsertColTarget(next, clickedCol >= 0 ? clickedCol : 0)
-              const at = tableCellStart(next, Math.max(0, clickedRow), target)
-              return at ?? tableCellStartAtIndex(next, 0, 0)
+              const target = tableInsertColTarget(next, clickedCol >= 0 ? clickedCol : 0, tableIndex)
+              const at = tableCellStart(next, Math.max(0, clickedRow), target, tableIndex)
+              return at ?? tableCellStartAtIndex(next, 0, 0, tableIndex)
             },
           ),
       })
@@ -8283,8 +8279,9 @@ function showEditorContextMenu(x: number, y: number, target: HTMLElement): void 
           onPick: () =>
             void mutateBlock(
               index,
-              (src) => tableDeleteRowAt(src, clickedRow),
-              (next) => tableCellStartAtIndex(next, Math.min(clickedRow, Math.max(0, tableRowCount(next) - 1)), 0),
+              (src) => tableDeleteRowAt(src, clickedRow, tableIndex),
+              (next) =>
+                tableCellStartAtIndex(next, Math.min(clickedRow, Math.max(0, tableRowCount(next, tableIndex) - 1)), 0, tableIndex),
             ),
         })
       }
@@ -8302,8 +8299,8 @@ function showEditorContextMenu(x: number, y: number, target: HTMLElement): void 
           onPick: () => {
             void mutateBlock(
               index,
-              (src) => tableMerge(src, range.r0, range.c0, range.r1, range.c1),
-              (next) => tableCellStart(next, top, left),
+              (src) => tableMerge(src, range.r0, range.c0, range.r1, range.c1, tableIndex),
+              (next) => tableCellStart(next, top, left, tableIndex),
             )
             cellRange = null
             paintCellRange(table)
