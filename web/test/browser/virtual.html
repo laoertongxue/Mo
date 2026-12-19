@@ -101,6 +101,97 @@ async function main() {
   ids = mountedIdx()
   ok('setBlocks replaces old nodes', v.metaCount() === 12 && !ids.includes(N - 1) && ids.includes(0) && ids.every((i) => i < 12), `before=${before.at(-1)} after=${ids.join(',')}`)
   ok('new document only needs its blocks', content.querySelector('.blk[data-index="0"]')?.textContent.includes('第 1 节标题'))
+
+  // ---- round-4：front matter 展开态（未挂载 / relayout 用展开高度；mounted 实测优先） ----
+  v.setBlocks([])
+  scroller.scrollTop = 0
+  content.innerHTML = ''
+  const fmHtml = '<div class="md-fm"><pre class="fm-body">---\ntitle: 测试\ndate: 2026-12-18\ntags: [a, b]\n---</pre></div>'
+  let releaseFm = () => {}
+  const fmGate = new Promise((r) => { releaseFm = r })
+  const fmSeed = [
+    { kind: KIND.CODE, lines: 5, chars: 47, est_chars: 43, front_matter: true, u16_start: 0, start_line: 1 },
+    ...Array.from({ length: 12 }, (_, i) => ({ kind: KIND.PARAGRAPH, lines: 1, chars: 14, est_chars: 14, u16_start: 100 + i * 30, start_line: i + 2 })),
+  ]
+  let fmOpenState = false
+  const vFm = new Virtualizer(scroller, spacer, content, async (from, count) => {
+    await fmGate
+    return Array.from({ length: count }, (_, k) => from + k === 0 ? fmHtml : `<p>第 ${from + k + 1} 段短文字。</p>`)
+  }, (el, i) => {
+    if (i === 0 && el.querySelector('.md-fm') && !el.querySelector('.fm-toggle')) {
+      const btn = document.createElement('button')
+      btn.className = 'fm-toggle'
+      btn.textContent = fmOpenState ? '收起文件开头' : '文件开头'
+      el.classList.toggle('fm-collapsed', !fmOpenState)
+      el.prepend(btn)
+      vFm.remeasure(0)
+    }
+  })
+  vFm.setBlocks(fmSeed)
+  ok('FM default collapsed estimate 27', Math.abs(vFm.blockFrame(0).height - 27) < 0.01, `h=${vFm.blockFrame(0).height}`)
+  vFm.setFrontMatterOpen(true)
+  fmOpenState = true
+  ok('FM expanded unmounted estimate ≈195 (button 27 + code 168.1)', Math.abs(vFm.blockFrame(0).height - 195.1) < 0.6, `h=${vFm.blockFrame(0).height}`)
+  releaseFm()
+  await settle(vFm, 260)
+  ok('FM expanded mounted measured ≈195', !!vFm.nodeAt(0) && Math.abs(vFm.blockFrame(0).height - 195) <= 2, `h=${vFm.blockFrame(0)?.height}`)
+  vFm.setFrontMatterOpen(false)
+  ok('FM setter does not overwrite mounted real height', Math.abs(vFm.blockFrame(0).height - 195) <= 2, `h=${vFm.blockFrame(0).height}`)
+  // 展开态 + 滚走卸载 + relayout：未挂载的 FM 仍按展开高度估（不是 27）
+  vFm.setFrontMatterOpen(true)
+  await vFm.scrollTo(450)
+  ok('FM unmounted after scroll', vFm.nodeAt(0) === undefined, `scrollTop=${Math.round(scroller.scrollTop)}`)
+  vFm.relayout()
+  await settle(vFm, 80)
+  ok('FM expanded unmounted relayout uses expanded height', Math.abs(vFm.blockFrame(0).height - 195.1) < 0.6, `h=${vFm.blockFrame(0).height}`)
+  // 折叠 + 重挂载：mounted 实测回到 27（DOM class 与 setter 同步）
+  fmOpenState = false
+  await vFm.scrollTo(0)
+  await settle(vFm, 160)
+  const fmEl = vFm.nodeAt(0)
+  if (fmEl) {
+    fmEl.classList.add('fm-collapsed')
+    vFm.setFrontMatterOpen(false)
+    vFm.remeasure(0)
+  }
+  ok('FM collapsed mounted measured 27', !!fmEl && Math.abs(vFm.blockFrame(0).height - 27) <= 1, `h=${vFm.blockFrame(0)?.height}`)
+  vFm.setBlocks([])
+
+  // ---- round-4：标定重试（首屏只有短段 → 靠近文首出现更长段落时允许再标一次） ----
+  scroller.scrollTop = 0
+  content.innerHTML = ''
+  const shortN = 46
+  const calMetas = [
+    ...Array.from({ length: shortN }, (_, i) => ({ kind: KIND.PARAGRAPH, lines: 1, chars: 12, est_chars: 12, u16_start: i * 40, start_line: i * 2 + 1 })),
+    ...Array.from({ length: 6 }, (_, i) => ({ kind: KIND.PARAGRAPH, lines: 1, chars: 420, est_chars: 420, u16_start: 5000 + i * 500, start_line: 100 + i * 2 })),
+  ]
+  const calFetch = async (from, count) => {
+    await wait(4)
+    return Array.from({ length: count }, (_, k) => {
+      const i = from + k
+      return i < shortN ? `<p>短段第 ${i + 1} 段仅一行。</p>` : `<p>${'hello world '.repeat(35)}</p>`
+    })
+  }
+  const vCal = new Virtualizer(scroller, spacer, content, calFetch)
+  vCal.setBlocks(calMetas)
+  await settle(vCal, 220)
+  ok('calibration: short-only first screen keeps fallback 45.09', Math.abs(vCal.calibratedCharsPerLine() - 45.09) < 0.2, `cpl=${vCal.calibratedCharsPerLine().toFixed(2)}`)
+  vCal.resetDrift()
+  await vCal.scrollTo(900)
+  await settle(vCal, 220)
+  ok('calibration: long English paragraphs near top trigger one re-calibration', vCal.calibratedCharsPerLine() > 60 && vCal.calibratedCharsPerLine() <= 90.2, `cpl=${vCal.calibratedCharsPerLine().toFixed(2)}`)
+  ok('calibration re-run near top does not jump visible content', vCal.driftPx() <= 2, `drift=${vCal.driftPx().toFixed(1)}px ${vCal.driftDetail()}`)
+  vCal.setBlocks([])
+
+  // 已滚离文首：首屏样本不足也不在文档中间重标（锁定，避免整篇重估推走内容）
+  scroller.scrollTop = 0
+  content.innerHTML = ''
+  const vCalFar = new Virtualizer(scroller, spacer, content, calFetch)
+  vCalFar.setBlocks(calMetas)
+  await vCalFar.scrollTo(1800)
+  await settle(vCalFar, 220)
+  ok('calibration: far from top locks current cpl (no mid-document relayout)', Math.abs(vCalFar.calibratedCharsPerLine() - 45.09) < 0.2, `cpl=${vCalFar.calibratedCharsPerLine().toFixed(2)} scroll=${Math.round(scroller.scrollTop)}`)
+  vCalFar.setBlocks([])
 }
 main().then(async () => {
   await fetch('http://127.0.0.1:1421/result', { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ kind: 'virtual', results }) })

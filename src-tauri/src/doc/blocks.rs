@@ -78,6 +78,32 @@ impl Block {
     }
 }
 
+/// List / Quote / Alert 的结构化内容块（按渲染顺序）：
+/// - `kind == 0`：段落，`chars` 为可见字符数；
+/// - `kind == 1`：代码块，`lines` 为内容行数（不含围栏）；
+/// - `kind == 2`：列表，`items` 为顶层项、`loose` 为该层列表是否松散。
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct FlowBlockMeta {
+    pub kind: u8,
+    #[serde(default)]
+    pub chars: u32,
+    #[serde(default)]
+    pub lines: u32,
+    #[serde(default)]
+    pub loose: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<ListItemMeta>,
+}
+
+/// 列表的一个渲染项（含嵌套项）；`task` 为 true 时 CSS 给勾选框留 23px 左内边距。
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct ListItemMeta {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<FlowBlockMeta>,
+    #[serde(default)]
+    pub task: bool,
+}
+
 /// 一个块的元数据：前端估算高度所需的一切（不含 HTML）。
 #[derive(Serialize, Clone, Debug)]
 pub struct BlockMeta {
@@ -136,6 +162,36 @@ pub struct BlockMeta {
     /// 块源码在代码之外是否含图片（Markdown `![…](…)` 或 `<img>`）。
     #[serde(default)]
     pub has_media: bool,
+    /// 估算专用：HTML 根元素显式 `height` / `min-height`（px；无则 0）。
+    #[serde(default)]
+    pub fixed_height: f32,
+    /// 估算专用：块内图片展示宽度之和（px；已按 max-width 夹到默认版心；无图 0）。
+    #[serde(default)]
+    pub media_width: f32,
+    /// 估算专用：块内最高图片的展示高度（px；无图 0）。
+    #[serde(default)]
+    pub media_height: f32,
+    /// 块内图片数量（Markdown 图片 / raw `<img>`，跳过代码/注释/script/style）。
+    #[serde(default)]
+    pub media_count: u32,
+    /// 重元素类型：0=无，1=KaTeX 行间公式（块级），2=mermaid 图表，3=段落内的行间公式。
+    #[serde(default)]
+    pub heavy_kind: u8,
+    /// 重元素渲染后的估算内容高度（px；不含块 margin；无重元素为 0）。
+    #[serde(default)]
+    pub heavy_content_h: f32,
+    /// 表格实际列宽（px；长度 == table_cols，0 = auto/未拖过；来自 mo-cols 或 colgroup）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub table_col_widths: Vec<f32>,
+    /// List 块的结构化项目树（逐项/逐段/逐代码块/嵌套列表；空 = 旧后端回退公式）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub list_tree: Vec<ListItemMeta>,
+    /// Quote / Alert 直接子块序列（段落/代码块/嵌套列表；空 = 回退 para_chars/旧公式）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quote_blocks: Vec<FlowBlockMeta>,
+    /// 块内行内代码跨度数量（`code`；用于估算行内代码上下 padding/border 撑高的行盒，段落 +2.3px）。
+    #[serde(default)]
+    pub code_span_count: u32,
 }
 
 /// 整篇文档的块索引。
@@ -512,6 +568,26 @@ pub fn meta_of(doc: &Document, b: &Block) -> BlockMeta {
         (Some(t), BlockKind::Table | BlockKind::HtmlBlock) => t.max_cell,
         _ => estimate_visible_chars(src, b.kind),
     };
+    let no_media_scan = matches!(
+        b.kind,
+        BlockKind::CodeBlock | BlockKind::FrontMatter | BlockKind::RefDef
+    );
+    let media = if no_media_scan {
+        MediaInfo::default()
+    } else {
+        media_info(src)
+    };
+    let heavy = heavy_info(src, b.kind);
+    let quote_blocks = if matches!(b.kind, BlockKind::Quote | BlockKind::Alert) {
+        quote_flow_blocks(src)
+    } else {
+        Vec::new()
+    };
+    let fixed_height = if b.kind == BlockKind::HtmlBlock {
+        html_fixed_height(src)
+    } else {
+        0.0
+    };
     let mut meta = BlockMeta {
         kind: kind_code(b.kind),
         lines,
@@ -534,6 +610,16 @@ pub fn meta_of(doc: &Document, b: &Block) -> BlockMeta {
         html_table: false,
         para_chars: Vec::new(),
         has_media: false,
+        fixed_height,
+        media_width: media.width,
+        media_height: media.height,
+        media_count: media.count,
+        heavy_kind: heavy.kind,
+        heavy_content_h: heavy.content_h,
+        table_col_widths: Vec::new(),
+        list_tree: Vec::new(),
+        quote_blocks,
+        code_span_count: 0,
     };
     if let Some(l) = list {
         meta.list_items = l.items;
@@ -541,6 +627,7 @@ pub fn meta_of(doc: &Document, b: &Block) -> BlockMeta {
         meta.list_loose = l.loose;
         meta.list_item_chars = l.item_chars;
         meta.list_code_lines = l.code_lines;
+        meta.list_tree = l.tree;
     }
     if let Some(t) = table {
         meta.table_cols = t.cols;
@@ -549,6 +636,7 @@ pub fn meta_of(doc: &Document, b: &Block) -> BlockMeta {
         meta.table_row_chars = t.row_chars;
         meta.table_row_breaks = t.row_breaks;
         meta.table_col_chars = t.col_chars;
+        meta.table_col_widths = t.col_widths;
         if b.kind == BlockKind::HtmlBlock {
             meta.html_table = true;
         }
@@ -560,7 +648,10 @@ pub fn meta_of(doc: &Document, b: &Block) -> BlockMeta {
         b.kind,
         BlockKind::CodeBlock | BlockKind::FrontMatter | BlockKind::RefDef
     ) {
-        meta.has_media = has_media(src);
+        meta.has_media = has_media(src) || media.count > 0;
+    }
+    if matches!(b.kind, BlockKind::Paragraph | BlockKind::Other) {
+        meta.code_span_count = count_inline_code_spans(src);
     }
     meta
 }
@@ -732,8 +823,20 @@ fn estimate_inline_visible(src: &str) -> u32 {
                 }
             }
             b'!' if i + 1 < b.len() && b[i + 1] == b'[' => {
-                if let Some((_, end)) = parse_link_like(s, i + 1) {
+                if let Some((_, mut end)) = parse_link_like(s, i + 1) {
                     // 图片：alt 与 URL 都不算可见文字（图本身不折行）
+                    // 紧跟图片的 `{width=N}` 是宽度标记（渲染时被吃掉）→ 也不可见。
+                    let rest = &s[end..];
+                    let trimmed = rest.trim_start_matches([' ', '\t']);
+                    let skipped = rest.len() - trimmed.len();
+                    if let Some(after) = trimmed.strip_prefix("{width=") {
+                        if let Some(cl) = after.find('}') {
+                            let num = &after[..cl];
+                            if !num.is_empty() && num.bytes().all(|c| c.is_ascii_digit()) {
+                                end += skipped + "{width=".len() + cl + 1;
+                            }
+                        }
+                    }
                     i = end;
                 } else {
                     n += 1;
@@ -1039,6 +1142,8 @@ struct TableInfo {
     col_chars: Vec<u32>,
     /// Markdown 表的非注释源码行数（表头 + 分隔行 + 数据行）——`BlockMeta::lines` 用。
     lines: u32,
+    /// 实际列宽（px；0 = auto）。来自表尾 `mo-cols` 注释或 HTML `<colgroup>`。
+    col_widths: Vec<f32>,
 }
 
 /// List 块估算统计。
@@ -1051,6 +1156,8 @@ struct ListInfo {
     item_chars: Vec<u32>,
     /// 列表内围栏 / 缩进代码块的内容行数（不含围栏行）。
     code_lines: u32,
+    /// 顶层项的结构化树（逐项按顺序含段落 / 代码块 / 嵌套列表）。
+    tree: Vec<ListItemMeta>,
 }
 
 /// List 块的估算统计。用 comrak 只重解析**这一块**的源码（不扫全文）：
@@ -1070,12 +1177,63 @@ fn list_info(src: &str) -> ListInfo {
         if let NodeValue::List(l) = &top.data.borrow().value {
             info.loose = !l.tight;
         }
+        let mut top_items = Vec::new();
         for item in top.children() {
             info.item_chars.push(node_visible_chars(item));
+            top_items.push(list_item_meta(item));
         }
+        info.tree = top_items;
         walk_list(top, 1, &mut info);
     }
     info
+}
+
+/// 一个列表项 → 结构化块序列（段落 / 代码块 / 嵌套列表，按渲染顺序）。
+fn list_item_meta<'a>(item: &'a AstNode<'a>) -> ListItemMeta {
+    let task = matches!(item.data.borrow().value, NodeValue::TaskItem(_));
+    let mut out = ListItemMeta {
+        blocks: Vec::new(),
+        task,
+    };
+    for c in item.children() {
+        let d = c.data.borrow();
+        match &d.value {
+            NodeValue::Paragraph => out.blocks.push(FlowBlockMeta {
+                kind: 0,
+                chars: node_visible_chars(c),
+                ..Default::default()
+            }),
+            NodeValue::CodeBlock(cb) => out.blocks.push(FlowBlockMeta {
+                kind: 1,
+                lines: cb.literal.lines().count() as u32,
+                ..Default::default()
+            }),
+            NodeValue::List(l) => {
+                let mut items = Vec::new();
+                for li in c.children() {
+                    items.push(list_item_meta(li));
+                }
+                out.blocks.push(FlowBlockMeta {
+                    kind: 2,
+                    loose: !l.tight,
+                    items,
+                    ..Default::default()
+                });
+            }
+            _ => {
+                // 其它直接子块（引用/表/HTML 等）：按一个段落近似，至少不丢内容。
+                let n = node_visible_chars(c);
+                if n > 0 {
+                    out.blocks.push(FlowBlockMeta {
+                        kind: 0,
+                        chars: n,
+                        ..Default::default()
+                    });
+                }
+            }
+        }
+    }
+    out
 }
 
 fn walk_list<'a>(node: &'a AstNode<'a>, depth: u32, info: &mut ListInfo) {
@@ -1337,6 +1495,13 @@ fn markdown_table_info(src: &str) -> TableInfo {
         info.row_breaks.push(row_br);
     }
     info.rows = info.row_chars.len() as u32;
+    if let Some(start) = markdown_tail_start(src) {
+        if let Some(mut w) = trailing_col_widths(&src[start..]) {
+            w.resize(cols, 0.0);
+            w.truncate(cols);
+            info.col_widths = w;
+        }
+    }
     info
 }
 
@@ -1912,6 +2077,13 @@ fn html_table_info(src: &str) -> Option<TableInfo> {
             vcol += span_n;
         }
     }
+    if let Some(mut w) = trailing_col_widths(&src[table_end..]) {
+        w.resize(cols, 0.0);
+        w.truncate(cols);
+        info.col_widths = w;
+    } else if let Some(w) = html_colgroup_widths(src, open_end, table_end, cols) {
+        info.col_widths = w;
+    }
     Some(info)
 }
 
@@ -2029,6 +2201,884 @@ fn has_media(src: &str) -> bool {
         }
     }
     false
+}
+
+// ================= Round-4 估算元数据：媒体 / 固定高度 / 重元素 / 列宽 / 引用子块 =================
+
+/// HTML 标签内属性值（属性名不区分大小写；支持双引号/单引号/无引号）。
+fn tag_attr(tag: &str, key: &str) -> Option<String> {
+    let b = tag.as_bytes();
+    let mut i = 1usize;
+    while i < b.len() && !b[i].is_ascii_whitespace() && b[i] != b'>' && b[i] != b'/' {
+        i += 1;
+    }
+    while i < b.len() {
+        while i < b.len() && (b[i].is_ascii_whitespace() || b[i] == b'/') {
+            i += 1;
+        }
+        let ks = i;
+        while i < b.len() && (b[i].is_ascii_alphanumeric() || matches!(b[i], b'-' | b'_' | b':')) {
+            i += 1;
+        }
+        if ks == i {
+            i += 1;
+            continue;
+        }
+        let name = &tag[ks..i];
+        while i < b.len() && b[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let mut val = "";
+        if i < b.len() && b[i] == b'=' {
+            i += 1;
+            while i < b.len() && b[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < b.len() && (b[i] == b'"' || b[i] == b'\'') {
+                let q = b[i];
+                i += 1;
+                let vs = i;
+                while i < b.len() && b[i] != q {
+                    i += 1;
+                }
+                val = &tag[vs..i];
+                if i < b.len() {
+                    i += 1;
+                }
+            } else {
+                let vs = i;
+                while i < b.len() && !b[i].is_ascii_whitespace() && b[i] != b'>' {
+                    i += 1;
+                }
+                val = &tag[vs..i];
+            }
+        }
+        if name.eq_ignore_ascii_case(key) {
+            return Some(val.trim().to_string());
+        }
+    }
+    None
+}
+
+/// CSS 长度值 → px（只认裸数字 / `px`；百分比、其它单位返回 None）。
+fn px_value(v: &str) -> Option<f32> {
+    let s = v.trim().trim_end_matches("!important").trim();
+    let s = s.strip_suffix("px").map(str::trim).unwrap_or(s);
+    s.parse::<f32>().ok().filter(|n| *n > 0.0)
+}
+
+/// 标签 `style` 属性里的某属性值（如 `height:200px`）。
+fn style_px(tag: &str, prop: &str) -> Option<f32> {
+    let style = tag_attr(tag, "style")?;
+    for decl in style.split(';') {
+        let Some((k, v)) = decl.split_once(':') else {
+            continue;
+        };
+        if k.trim().eq_ignore_ascii_case(prop) {
+            if let Some(n) = px_value(v) {
+                return Some(n);
+            }
+        }
+    }
+    None
+}
+
+const IMG_DEFAULT_W: f32 = 400.0;
+const IMG_DEFAULT_H: f32 = 260.0;
+const LAYOUT_COL_W: f32 = 744.0;
+
+/// raw `<img>` 标签是否像一张能加载的图：有尺寸/显式 style，或 src 是常见图片扩展名/远端/data。
+/// 没有尺寸且 `src="x"` 这种明显坏图不给默认占位，避免把损坏图块估成 260px（保持既有 rawHtml 行为）。
+fn img_tag_has_known_box(tag: &str) -> bool {
+    if tag_attr(tag, "width").and_then(|v| px_value(&v)).is_some()
+        || tag_attr(tag, "height").and_then(|v| px_value(&v)).is_some()
+        || style_px(tag, "width").is_some()
+        || style_px(tag, "height").is_some()
+    {
+        return true;
+    }
+    let src = tag_attr(tag, "src").unwrap_or_default();
+    let src = src.split(['?', '#']).next().unwrap_or("").trim().to_ascii_lowercase();
+    if src.starts_with("http://")
+        || src.starts_with("https://")
+        || src.starts_with("data:")
+        || src.starts_with("asset:")
+        || src.starts_with("//")
+    {
+        return true;
+    }
+    [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".avif", ".ico"]
+        .iter()
+        .any(|ext| src.ends_with(ext))
+}
+
+/// 一张 `<img>` 的展示尺寸（CSS `#content img{max-width:100%}` 夹到默认版心）。
+fn image_box_from_tag(tag: &str) -> (f32, f32) {
+    let w_attr = tag_attr(tag, "width").and_then(|v| px_value(&v));
+    let h_attr = tag_attr(tag, "height").and_then(|v| px_value(&v));
+    let w_style = style_px(tag, "width");
+    let h_style = style_px(tag, "height");
+    let w_spec = w_style.or(w_attr);
+    let h_spec = h_style.or(h_attr);
+    match (w_spec, h_spec) {
+        (_, Some(h)) => {
+            let w = w_spec.unwrap_or(h * IMG_DEFAULT_W / IMG_DEFAULT_H);
+            (w.min(LAYOUT_COL_W), h)
+        }
+        (Some(w), None) => {
+            let dw = w.min(LAYOUT_COL_W);
+            (dw, dw * IMG_DEFAULT_H / IMG_DEFAULT_W)
+        }
+        (None, None) => (IMG_DEFAULT_W, IMG_DEFAULT_H),
+    }
+}
+
+#[derive(Default, Clone, Copy, Debug)]
+struct MediaInfo {
+    width: f32,
+    height: f32,
+    count: u32,
+}
+
+impl MediaInfo {
+    fn add(&mut self, w: f32, h: f32) {
+        self.width += w;
+        if h > self.height {
+            self.height = h;
+        }
+        self.count += 1;
+    }
+}
+
+/// 从 `![` 开始解析 Markdown 图片（支持嵌套方括号/括号/转义），返回 (结束偏移, `{width=N}`)。
+fn markdown_image_info(src: &str, bang: usize) -> Option<(usize, Option<f32>)> {
+    let b = src.as_bytes();
+    if b.get(bang) != Some(&b'!') || b.get(bang + 1) != Some(&b'[') {
+        return None;
+    }
+    let mut depth = 1usize;
+    let mut j = bang + 2;
+    let mut close = None;
+    while j < b.len() {
+        match b[j] {
+            b'\\' if j + 1 < b.len() && b[j + 1].is_ascii_punctuation() => j += 2,
+            b'[' => {
+                depth += 1;
+                j += 1;
+            }
+            b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(j);
+                    break;
+                }
+                j += 1;
+            }
+            _ => j += 1,
+        }
+    }
+    let close = close?;
+    let open = b.get(close + 1).copied();
+    if open != Some(b'(') && open != Some(b'[') {
+        return None;
+    }
+    let (open_ch, close_ch) = if open == Some(b'(') {
+        (b'(', b')')
+    } else {
+        (b'[', b']')
+    };
+    let mut d = 1usize;
+    let mut k = close + 2;
+    while k < b.len() {
+        match b[k] {
+            b'\\' if k + 1 < b.len() => k += 2,
+            c if c == open_ch => {
+                d += 1;
+                k += 1;
+            }
+            c if c == close_ch => {
+                d -= 1;
+                k += 1;
+                if d == 0 {
+                    break;
+                }
+            }
+            b'\n' => return None,
+            _ => k += 1,
+        }
+    }
+    if d != 0 {
+        return None;
+    }
+    let end = k;
+    let mut width = None;
+    let rest = src[end..].trim_start_matches([' ', '\t']);
+    if let Some(after) = rest.strip_prefix("{width=") {
+        if let Some(cl) = after.find('}') {
+            let num = &after[..cl];
+            if !num.is_empty() && num.bytes().all(|c| c.is_ascii_digit()) {
+                if let Ok(n) = num.parse::<f32>() {
+                    width = Some(n);
+                }
+            }
+        }
+    }
+    Some((end, width))
+}
+
+/// 块内真实图片的展示尺寸汇总（跳过围栏/行内代码、转义、HTML 注释、script/style）。
+fn media_info(src: &str) -> MediaInfo {
+    let b = src.as_bytes();
+    let mut i = 0usize;
+    let mut fence: Option<(u8, usize)> = None;
+    let mut info = MediaInfo::default();
+    while i < b.len() {
+        if i == 0 || b[i - 1] == b'\n' {
+            let line_end = src[i..].find('\n').map_or(b.len(), |p| i + p);
+            let line = &src[i..line_end];
+            if let Some((fc, fl)) = fence {
+                if fence_closes(line, fc, fl) {
+                    fence = None;
+                }
+                i = line_end + 1;
+                continue;
+            }
+            if let Some((fc, fl)) = fence_opens(line) {
+                fence = Some((fc, fl));
+                i = line_end + 1;
+                continue;
+            }
+        }
+        match b[i] {
+            b'\\' => i = (i + 2).min(b.len()),
+            b'`' => {
+                let mut run = 0usize;
+                while i + run < b.len() && b[i + run] == b'`' {
+                    run += 1;
+                }
+                let mut j = i + run;
+                let mut found = None;
+                while j < b.len() && b[j] != b'\n' {
+                    if b[j] == b'`' {
+                        let mut r = 0usize;
+                        while j + r < b.len() && b[j + r] == b'`' {
+                            r += 1;
+                        }
+                        if r == run {
+                            found = Some(j + r);
+                            break;
+                        }
+                        j += r;
+                    } else {
+                        j += 1;
+                    }
+                }
+                i = found.unwrap_or(i + run);
+            }
+            b'<' => {
+                if src[i..].starts_with("<!--") {
+                    match src[i + 4..].find("-->") {
+                        Some(e) => {
+                            i = i + 4 + e + 3;
+                            continue;
+                        }
+                        None => break,
+                    }
+                }
+                if let Some(end) = skip_raw_text_element(src, i) {
+                    i = end;
+                    continue;
+                }
+                if starts_with_ci(&src[i..], "<img")
+                    && matches!(
+                        b.get(i + 4),
+                        None | Some(b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'>')
+                    )
+                {
+                    if let Some(end) = find_tag_end(src, i) {
+                        let tag = &src[i..end];
+                        if img_tag_has_known_box(tag) {
+                            let (w, h) = image_box_from_tag(tag);
+                            info.add(w, h);
+                        }
+                        i = end;
+                        continue;
+                    }
+                }
+                i += 1;
+            }
+            b'!' if b.get(i + 1) == Some(&b'[') => {
+                if let Some((end, width)) = markdown_image_info(src, i) {
+                    let (w, h) = match width {
+                        Some(n) => {
+                            let w = n.min(LAYOUT_COL_W);
+                            (w, w * IMG_DEFAULT_H / IMG_DEFAULT_W)
+                        }
+                        None => (IMG_DEFAULT_W, IMG_DEFAULT_H),
+                    };
+                    info.add(w, h);
+                    i = end;
+                    continue;
+                }
+                i += 2;
+            }
+            _ => i += 1,
+        }
+    }
+    info
+}
+
+/// 块内行内代码跨度数量（跳过围栏/转义；未闭合的反引号不计）。
+fn count_inline_code_spans(src: &str) -> u32 {
+    let b = src.as_bytes();
+    let mut i = 0usize;
+    let mut n = 0u32;
+    let mut fence: Option<(u8, usize)> = None;
+    while i < b.len() {
+        if i == 0 || b[i - 1] == b'\n' {
+            let line_end = src[i..].find('\n').map_or(b.len(), |p| i + p);
+            let line = &src[i..line_end];
+            if let Some((fc, fl)) = fence {
+                if fence_closes(line, fc, fl) {
+                    fence = None;
+                }
+                i = line_end + 1;
+                continue;
+            }
+            if let Some((fc, fl)) = fence_opens(line) {
+                fence = Some((fc, fl));
+                i = line_end + 1;
+                continue;
+            }
+        }
+        match b[i] {
+            b'\\' => i = (i + 2).min(b.len()),
+            b'`' => {
+                let mut run = 0usize;
+                while i + run < b.len() && b[i + run] == b'`' {
+                    run += 1;
+                }
+                let mut j = i + run;
+                let mut found = None;
+                while j < b.len() && b[j] != b'\n' {
+                    if b[j] == b'`' {
+                        let mut r = 0usize;
+                        while j + r < b.len() && b[j + r] == b'`' {
+                            r += 1;
+                        }
+                        if r == run {
+                            found = Some(j + r);
+                            break;
+                        }
+                        j += r;
+                    } else {
+                        j += 1;
+                    }
+                }
+                if let Some(e) = found {
+                    n += 1;
+                    i = e;
+                } else {
+                    i += run;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    n
+}
+
+/// HTML 根元素显式 `height` / `min-height`（px；无则 0）。root 也允许 `height` 属性。
+fn html_fixed_height(src: &str) -> f32 {
+    let start = src.len() - src.trim_start().len();
+    let Some(tag_end) = find_tag_end(src, start) else {
+        return 0.0;
+    };
+    let tag = &src[start..tag_end];
+    style_px(tag, "height")
+        .or_else(|| style_px(tag, "min-height"))
+        .or_else(|| tag_attr(tag, "height").and_then(|v| px_value(&v)))
+        .unwrap_or(0.0)
+}
+
+/// 围栏代码块的 `(语言, 内容)`（缩进代码/无闭合返回 None）。
+fn fenced_lang_body(src: &str) -> Option<(String, String)> {
+    let lines: Vec<&str> = src.lines().map(|l| l.trim_end_matches('\r')).collect();
+    let first = *lines.first()?;
+    let t = first.trim_start();
+    let ch = t.chars().next()?;
+    if ch != '`' && ch != '~' {
+        return None;
+    }
+    let run = t.chars().take_while(|c| *c == ch).count();
+    if run < 3 {
+        return None;
+    }
+    let info = t[run..].trim();
+    let lang = info
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_matches(|c| c == '{' || c == '}')
+        .to_ascii_lowercase();
+    // 与 `fence_state` 同口径：末行是闭合围栏才扣掉，否则整段都是内容。
+    let closed = lines.len() > 1
+        && fence_closes(
+            lines[lines.len() - 1],
+            if ch == '`' { b'`' } else { b'~' },
+            run,
+        );
+    let end = if closed { lines.len() - 1 } else { lines.len() };
+    let mut body = String::new();
+    for (n, line) in lines.iter().enumerate().take(end).skip(1) {
+        if n > 1 {
+            body.push('\n');
+        }
+        body.push_str(line);
+    }
+    Some((lang, body))
+}
+
+/// 行间数学块源码：`$$ ... $$`（comrak 的 display math 块/单行段落）。
+fn display_math_tex(src: &str) -> Option<String> {
+    let t = src.trim();
+    if t.len() > 4 && t.starts_with("$$") && t.ends_with("$$") {
+        let inner = &t[2..t.len() - 2];
+        if !inner.trim().is_empty() {
+            return Some(inner.to_string());
+        }
+    }
+    if t.len() > 4 && t.starts_with("\\[") && t.ends_with("\\]") {
+        let inner = &t[2..t.len() - 2];
+        if !inner.trim().is_empty() {
+            return Some(inner.to_string());
+        }
+    }
+    None
+}
+
+/// KaTeX 行间公式渲染后的内容高度估算（不含 `.md-math-display` 的 margin）。
+/// 典型档位来自真实 Chrome 测量：普通 22.8、sqrt 25、frac 32.5、嵌套 frac 38、
+/// pmatrix 每行 21.75、cases +10.5、aligned +5.5、\int 44.9、\sum 无上下限 29 / 有上下限 53.2。
+fn math_content_height(tex: &str) -> f32 {
+    let t = tex.trim();
+    if t.is_empty() {
+        return 0.0;
+    }
+    if let Some((env, rows)) = math_env(t) {
+        let h = match env.as_str() {
+            "pmatrix" | "bmatrix" | "vmatrix" | "Bmatrix" | "matrix" | "smallmatrix" => {
+                21.75 * rows as f32
+            }
+            "cases" => 21.75 * rows as f32 + 10.5,
+            "aligned" | "align" | "align*" | "gathered" | "split" => 21.75 * rows as f32 + 5.5,
+            _ => 21.75 * rows as f32 + 5.0,
+        };
+        return h.max(22.8);
+    }
+    t.lines()
+        .map(math_line_height)
+        .fold(0.0f32, |a, b| if b > a { b } else { a })
+}
+
+fn math_line_height(line: &str) -> f32 {
+    let s = line.trim();
+    if s.is_empty() {
+        return 0.0;
+    }
+    let mut h = 22.8f32;
+    let n_frac = s.matches("\\frac").count()
+        + s.matches("\\dfrac").count()
+        + s.matches("\\tfrac").count();
+    if n_frac > 0 || s.contains("\\binom") || s.contains("\\dbinom") || s.contains("\\tbinom") {
+        h = h.max(if n_frac >= 2 { 38.0 } else { 32.5 });
+    }
+    if s.contains("\\sqrt") {
+        h = h.max(25.0);
+    }
+    let sum_limits = s.contains("\\sum_")
+        || s.contains("\\sum^")
+        || s.contains("\\sum\\limits")
+        || s.contains("\\prod_")
+        || s.contains("\\prod^")
+        || s.contains("\\prod\\limits");
+    if s.contains("\\sum") || s.contains("\\prod") || s.contains("\\coprod") {
+        h = h.max(if sum_limits { 53.2 } else { 29.0 });
+    }
+    if s.contains("\\lim") {
+        h = h.max(if s.contains("\\lim_") || s.contains("\\lim^") {
+            53.2
+        } else {
+            29.0
+        });
+    }
+    if s.contains("\\int") || s.contains("\\oint") || s.contains("\\iint") || s.contains("\\iiint")
+    {
+        h = h.max(44.9);
+    }
+    if s.contains("\\overset")
+        || s.contains("\\stackrel")
+        || s.contains("\\overline")
+        || s.contains("\\underline")
+        || s.contains("\\widehat")
+        || s.contains("\\widetilde")
+    {
+        h = h.max(30.0);
+    }
+    h
+}
+
+/// 找 `\begin{env}...\end{env}` 并数行数（`\\` 分隔；无环境返回 None）。
+fn math_env(s: &str) -> Option<(String, u32)> {
+    let begin = s.find("\\begin{")?;
+    let name_start = begin + "\\begin{".len();
+    let name_end = s[name_start..].find('}')? + name_start;
+    let name = s[name_start..name_end].trim().to_string();
+    let end_marker = format!("\\end{{{name}}}");
+    let end = s.rfind(&end_marker).unwrap_or(s.len());
+    let body = if name_end < end {
+        &s[name_end + 1..end]
+    } else {
+        ""
+    };
+    let rows = body.matches("\\\\").count() as u32 + 1;
+    Some((name, rows.max(1)))
+}
+
+fn mermaid_node_id(seg: &str) -> String {
+    let t = seg.trim();
+    let cut = t
+        .find(['[', '(', '{', '<', ':', ';', '|'])
+        .unwrap_or(t.len());
+    let t = t[..cut].trim();
+    t.split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+        .to_string()
+}
+
+/// 解析 mermaid flowchart 的边（`A --> B` 等；只取节点 id，忽略标签/样式行）。
+fn mermaid_edges(src: &str) -> Vec<(String, String)> {
+    const ARROWS: [&str; 6] = ["-.->", "-->", "==>", "---", "<-->", "--"];
+    let mut edges = Vec::new();
+    for raw in src.lines() {
+        for stmt in raw.split(';') {
+            let mut line = stmt.trim();
+            if line.is_empty() || line.starts_with("%%") {
+                continue;
+            }
+            let lower = line.to_ascii_lowercase();
+            if lower.starts_with("graph ") || lower.starts_with("flowchart ") {
+                // 一行式 `graph TD; A-->B; B-->C`：分号已拆句，这里去掉 graph + direction 前缀。
+                let mut parts = line.splitn(3, char::is_whitespace);
+                let _ = parts.next();
+                let _dir = parts.next();
+                line = parts.next().unwrap_or("").trim();
+                if line.is_empty() {
+                    continue;
+                }
+            } else if lower.starts_with("subgraph")
+                || lower == "end"
+                || lower.starts_with("classdef")
+                || lower.starts_with("class ")
+                || lower.starts_with("style ")
+                || lower.starts_with("click ")
+                || lower.starts_with("linkstyle")
+                || lower.starts_with("direction")
+            {
+                continue;
+            }
+            let mut segs: Vec<String> = Vec::new();
+            let mut cur = String::new();
+            let mut i = 0usize;
+            while i < line.len() {
+                let mut matched = false;
+                for a in ARROWS {
+                    if line[i..].starts_with(a) {
+                        segs.push(cur.trim().to_string());
+                        cur.clear();
+                        i += a.len();
+                        matched = true;
+                        break;
+                    }
+                }
+                if matched {
+                    continue;
+                }
+                let ch = line[i..].chars().next().unwrap();
+                cur.push(ch);
+                i += ch.len_utf8();
+            }
+            if segs.is_empty() {
+                continue;
+            }
+            segs.push(cur.trim().to_string());
+            for w in segs.windows(2) {
+                let a = mermaid_node_id(&w[0]);
+                let b = mermaid_node_id(&w[1]);
+                if !a.is_empty() && !b.is_empty() {
+                    edges.push((a, b));
+                }
+            }
+        }
+    }
+    edges
+}
+
+fn mermaid_levels(edges: &[(String, String)]) -> u32 {
+    if edges.is_empty() {
+        return 1;
+    }
+    fn depth(
+        n: &str,
+        edges: &[(String, String)],
+        visiting: &mut Vec<String>,
+        memo: &mut std::collections::HashMap<String, u32>,
+    ) -> u32 {
+        if let Some(v) = memo.get(n) {
+            return *v;
+        }
+        if visiting.iter().any(|x| x == n) {
+            return 1;
+        }
+        visiting.push(n.to_string());
+        let mut d = 1u32;
+        for (a, b) in edges {
+            if b == n {
+                d = d.max(1 + depth(a, edges, visiting, memo));
+            }
+        }
+        visiting.pop();
+        memo.insert(n.to_string(), d);
+        d
+    }
+    let mut nodes: Vec<String> = Vec::new();
+    for (a, b) in edges {
+        if !nodes.contains(a) {
+            nodes.push(a.clone());
+        }
+        if !nodes.contains(b) {
+            nodes.push(b.clone());
+        }
+    }
+    let mut memo = std::collections::HashMap::new();
+    let mut best = 1u32;
+    for n in &nodes {
+        let mut visiting = Vec::new();
+        best = best.max(depth(n, edges, &mut visiting, &mut memo));
+    }
+    best
+}
+
+/// mermaid 渲染后的内容高度估算（不含 `.md-mermaid` 的 margin-bottom）。
+/// 实测：flowchart TD/TB `content = 88*最长链层数 - 17`（单节点 71、2 层 159、3 层 247、4 层 335）；
+/// LR/RL 单行 71；sequence 每消息 54 + 234；classDiagram 143。未知类型给 160 保守占位。
+fn mermaid_content_height(src: &str) -> f32 {
+    let text = src.trim();
+    if text.is_empty() {
+        return 0.0;
+    }
+    let first = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with("%%"))
+        .unwrap_or("");
+    let lower = first.to_ascii_lowercase();
+    if lower.starts_with("sequencediagram") {
+        let msgs = text
+            .lines()
+            .filter(|l| {
+                let t = l.trim();
+                !t.is_empty() && !t.starts_with("%%") && (t.contains("->") || t.contains("-->>"))
+            })
+            .count() as f32;
+        return 234.0 + 54.0 * msgs;
+    }
+    if lower.starts_with("classdiagram") {
+        return 143.0;
+    }
+    if lower.starts_with("graph") || lower.starts_with("flowchart") {
+        let mut parts = lower.split_whitespace();
+        let _ = parts.next();
+        let dir = parts.next().unwrap_or("td").trim_end_matches(';');
+        if dir == "lr" || dir == "rl" {
+            return 71.0;
+        }
+        let edges = mermaid_edges(text);
+        let levels = mermaid_levels(&edges);
+        return 88.0 * levels as f32 - 17.0;
+    }
+    160.0
+}
+
+#[derive(Default, Clone, Copy, Debug)]
+struct HeavyInfo {
+    kind: u8,
+    content_h: f32,
+}
+
+/// 重元素识别：KaTeX 行间公式（块级/单行段落）与 mermaid 围栏。
+fn heavy_info(src: &str, kind: BlockKind) -> HeavyInfo {
+    match kind {
+        BlockKind::CodeBlock => {
+            let Some((lang, body)) = fenced_lang_body(src) else {
+                return HeavyInfo::default();
+            };
+            if body.trim().is_empty() {
+                return HeavyInfo::default();
+            }
+            match lang.as_str() {
+                "math" | "katex" => HeavyInfo {
+                    kind: 1,
+                    content_h: math_content_height(&body),
+                },
+                "mermaid" => HeavyInfo {
+                    kind: 2,
+                    content_h: mermaid_content_height(&body),
+                },
+                _ => HeavyInfo::default(),
+            }
+        }
+        BlockKind::Other | BlockKind::Paragraph => match display_math_tex(src) {
+            Some(tex) => HeavyInfo {
+                kind: if kind == BlockKind::Paragraph { 3 } else { 1 },
+                content_h: math_content_height(&tex),
+            },
+            None => HeavyInfo::default(),
+        },
+        _ => HeavyInfo::default(),
+    }
+}
+
+/// 表尾（最后一个表格行 / `</table>` 之后）仅由空白分隔的 `mo-cols` 注释 → 列宽（最后一次为准）。
+fn trailing_col_widths(tail: &str) -> Option<Vec<f32>> {
+    let b = tail.as_bytes();
+    let mut i = 0usize;
+    let mut values: Option<Vec<f32>> = None;
+    loop {
+        while i < b.len() && b[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= b.len() {
+            break;
+        }
+        if !tail[i..].starts_with("<!--") {
+            return None;
+        }
+        let rel = tail[i + 4..].find("-->")?;
+        let end = i + 4 + rel + 3;
+        let comment = &tail[i..end];
+        if !is_mo_cols_comment(comment) {
+            return None;
+        }
+        let inner = comment
+            .trim()
+            .strip_prefix("<!--")
+            .and_then(|s| s.strip_suffix("-->"))
+            .unwrap_or("")
+            .trim();
+        let vals = inner.strip_prefix("mo-cols:")?;
+        values = Some(
+            vals.split(',')
+                .filter_map(|x| x.trim().parse::<f32>().ok())
+                .collect(),
+        );
+        i = end;
+    }
+    values
+}
+
+/// Markdown 表尾起点：最后一个含 `|` 的非注释源码行之后。
+fn markdown_tail_start(src: &str) -> Option<usize> {
+    let mut off = 0usize;
+    let mut last = None;
+    for line in src.split_inclusive('\n') {
+        let t = line.trim();
+        if !t.is_empty() && t.contains('|') && !t.starts_with("<!--") {
+            last = Some(off + line.len());
+        }
+        off += line.len();
+    }
+    last
+}
+
+/// HTML `<colgroup><col width=… / style="width:…"></colgroup>` → 列宽（px；0 = auto）。
+fn html_colgroup_widths(src: &str, from: usize, to: usize, cols: usize) -> Option<Vec<f32>> {
+    let seg = &src[from..to];
+    let cg = find_ci(seg, "<colgroup")?;
+    let cg_end = find_tag_end(seg, cg)?;
+    let close = find_ci(&seg[cg_end..], "</colgroup")? + cg_end;
+    let inner = &seg[cg_end..close];
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while let Some(pos) = find_ci(&inner[i..], "<col") {
+        let at = i + pos;
+        let after = inner.as_bytes().get(at + 4).copied();
+        if !matches!(after, None | Some(b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'>')) {
+            i = at + 4;
+            continue;
+        }
+        let Some(end) = find_tag_end(inner, at) else {
+            break;
+        };
+        let tag = &inner[at..end];
+        let w = tag_attr(tag, "width")
+            .and_then(|v| px_value(&v))
+            .or_else(|| style_px(tag, "width"));
+        out.push(w.unwrap_or(0.0));
+        i = end;
+    }
+    if out.is_empty() {
+        return None;
+    }
+    out.resize(cols, 0.0);
+    out.truncate(cols);
+    Some(out)
+}
+
+/// Quote / Alert 的直接子块（按渲染顺序）：段落 chars / 代码块 lines / 列表 items+loose。
+fn quote_flow_blocks(src: &str) -> Vec<FlowBlockMeta> {
+    let mut opts = super::options();
+    opts.parse.leave_footnote_definitions = true;
+    let arena = Arena::new();
+    let root = parse_document(&arena, src, &opts);
+    let mut out = Vec::new();
+    for top in root.children() {
+        for child in top.children() {
+            let d = child.data.borrow();
+            match &d.value {
+                NodeValue::Paragraph => out.push(FlowBlockMeta {
+                    kind: 0,
+                    chars: node_visible_chars(child),
+                    ..Default::default()
+                }),
+                NodeValue::CodeBlock(cb) => out.push(FlowBlockMeta {
+                    kind: 1,
+                    lines: cb.literal.lines().count() as u32,
+                    ..Default::default()
+                }),
+                NodeValue::List(l) => {
+                    let mut items = Vec::new();
+                    for li in child.children() {
+                        items.push(list_item_meta(li));
+                    }
+                    out.push(FlowBlockMeta {
+                        kind: 2,
+                        loose: !l.tight,
+                        items,
+                        ..Default::default()
+                    });
+                }
+                _ => out.push(FlowBlockMeta {
+                    kind: 0,
+                    chars: node_visible_chars(child),
+                    ..Default::default()
+                }),
+            }
+        }
+    }
+    out
 }
 
 /// 代码块源码是不是围栏块；是则返回 `Some(是否闭合)`。
@@ -3520,6 +4570,129 @@ fn main() {
         let doc = Document::new("<style>.x{}</style>外部文字");
         let idx = BlockIndex::build(&doc);
         assert_eq!(meta_of(&doc, &idx.blocks[0]).est_chars, 4);
+    }
+
+    /// Round-4：媒体 / 固定高度 / 重元素 / 实际列宽 / 结构化列表 / 引用子块。
+    #[test]
+    fn round4估算元数据_媒体重元素列宽结构() {
+        let para = |src: &str| {
+            let doc = Document::new(src);
+            let idx = BlockIndex::build(&doc);
+            meta_of(&doc, &idx.blocks[0])
+        };
+        // 媒体：raw `<img>` 属性、style、Markdown 默认 / {width=N}；坏图 `src=x` 不给默认占位
+        for (src, w, h) in [
+            ("开头说明 <img src=\"image.png\" width=\"400\" height=\"260\"> 图", 400.0, 260.0),
+            ("开头说明 <img src=\"image.png\" style=\"width:300px;height:180px\"> 图", 300.0, 180.0),
+            ("开头说明 <img src=\"image.png\" style=\"height:180px\"> 图", 180.0 * 400.0 / 260.0, 180.0),
+            ("前缀 <img src=\"image.png\" width=\"80\" height=\"40\"> 后缀", 80.0, 40.0),
+            ("前缀 <img src=\"image.png\" width=\"1200\" height=\"600\"> 后缀", 744.0, 600.0),
+        ] {
+            let m = para(src);
+            assert_eq!(m.media_count, 1, "{src}: {m:?}");
+            assert!((m.media_width - w).abs() < 0.1, "{src}: w={} want {w}", m.media_width);
+            assert!((m.media_height - h).abs() < 0.1, "{src}: h={} want {h}", m.media_height);
+            assert!(m.has_media, "{src}: {m:?}");
+        }
+        let m = para("开头说明 ![示意图](image.png) 图");
+        assert_eq!((m.media_count, m.media_width, m.media_height), (1, 400.0, 260.0), "{m:?}");
+        let m = para("开头说明 ![示意图](image.png){width=300} 图");
+        assert_eq!((m.media_width, m.media_height), (300.0, 195.0), "{m:?}");
+        assert_eq!(m.est_chars, 7, "{{width=N}} 标记不算可见字符（开头说明 4 + 两空格 + 图 1）：{m:?}");
+        let m = para("前缀 <img src=\"image.png\" width=\"100\" height=\"80\"> 与 <img src=\"image.png\" width=\"100\" height=\"120\"> 后缀");
+        assert_eq!((m.media_count, m.media_width, m.media_height), (2, 200.0, 120.0), "{m:?}");
+        let m = para("前缀 <img src=x> 后缀");
+        assert_eq!(m.media_count, 0, "坏图 src=x 无尺寸信息不给默认占位：{m:?}");
+        // 固定高度
+        assert_eq!(para("<div class=\"box\" style=\"height:200px\">hello</div>").fixed_height, 200.0);
+        assert_eq!(para("<div style=\"width:300px;height:120px\">hello</div>").fixed_height, 120.0);
+        assert_eq!(para("<div style=\"min-height:140px\">hello</div>").fixed_height, 140.0);
+        assert_eq!(para("<div>前 <img src=\"image.png\" width=\"200\" height=\"100\"> 后</div>").media_height, 100.0);
+
+        // 重元素：KaTeX 行间公式 / mermaid；空围栏不算；段落内 `$$…$$` 单独一档
+        let m = para("```math\nx^2 + y^2\n```\n");
+        assert_eq!(m.kind, kind::CODE);
+        assert_eq!(m.heavy_kind, 1, "{m:?}");
+        assert!((m.heavy_content_h - 22.8).abs() < 0.2, "{m:?}");
+        let m = para("```math\n\\int_0^1 x^2 dx\n```\n");
+        assert!((m.heavy_content_h - 44.9).abs() < 0.2, "{m:?}");
+        let m = para("```math\n\\frac{a}{b}\n```\n");
+        assert!((m.heavy_content_h - 32.5).abs() < 0.2, "{m:?}");
+        let m = para("```math\n\\begin{pmatrix} 1 & 2 & 3 \\\\ 4 & 5 & 6 \\\\ 7 & 8 & 9 \\end{pmatrix}\n```\n");
+        assert!((m.heavy_content_h - 65.25).abs() < 0.3, "{m:?}");
+        let m = para("```math\n\n```\n");
+        assert_eq!(m.heavy_kind, 0, "空 math 围栏走普通 CODE：{m:?}");
+        let m = para("```mermaid\ngraph TD\n  A --> B\n  B --> C\n```\n");
+        assert_eq!(m.heavy_kind, 2, "{m:?}");
+        assert!((m.heavy_content_h - 247.0).abs() < 0.1, "{m:?}");
+        let m = para("```mermaid\ngraph TD; A-->B; B-->C;\n```\n");
+        assert!((m.heavy_content_h - 247.0).abs() < 0.1, "一行式分号 mermaid：{m:?}");
+        let m = para("```mermaid\ngraph TD\n  A --> B\n  A --> C\n```\n");
+        assert!((m.heavy_content_h - 159.0).abs() < 0.1, "分支按最长链层数：{m:?}");
+        let m = para("```mermaid\ngraph LR\n  A --> B\n  B --> C\n```\n");
+        assert!((m.heavy_content_h - 71.0).abs() < 0.1, "LR 单行：{m:?}");
+        let m = para("```mermaid\nsequenceDiagram\n  Alice->>Bob: Hi\n  Bob-->>Alice: Hello\n```\n");
+        assert!((m.heavy_content_h - 342.0).abs() < 0.1, "sequence 每消息 54：{m:?}");
+        let m = para("```mermaid\nclassDiagram\n  class Animal\n  Animal : +String name\n```\n");
+        assert!((m.heavy_content_h - 143.0).abs() < 0.1, "{m:?}");
+        let m = para("$$\n\\int_0^1 x^2 dx\n$$\n");
+        assert_eq!((m.kind, m.heavy_kind), (kind::OTHER, 1), "{m:?}");
+        assert!((m.heavy_content_h - 44.9).abs() < 0.2, "{m:?}");
+        let m = para("$$x^2 + y^2$$\n");
+        assert_eq!((m.kind, m.heavy_kind), (kind::PARAGRAPH, 3), "段落内单行行间公式：{m:?}");
+        assert!((m.heavy_content_h - 22.8).abs() < 0.2, "{m:?}");
+
+        // 实际列宽：mo-cols 注释 / HTML colgroup / HTML 表尾注释；无则空
+        let m = para("| 名称 | 说明 |\n| --- | --- |\n| 长 | 短 |\n<!-- mo-cols: 120,624 -->\n");
+        assert_eq!(m.table_col_widths, vec![120.0, 624.0], "{m:?}");
+        assert!(para("| 名称 | 说明 |\n| --- | --- |\n| 长 | 短 |\n").table_col_widths.is_empty());
+        let html = "<table>\n<colgroup><col width=\"120\"><col width=\"624\"></colgroup>\n<thead><tr><th>名称</th><th>说明</th></tr></thead>\n<tbody><tr><td>长</td><td>短</td></tr></tbody>\n</table>\n";
+        let m = para(html);
+        assert!(m.html_table, "{m:?}");
+        assert_eq!(m.table_col_widths, vec![120.0, 624.0], "{m:?}");
+        let m = para("<table>\n<tr><td>长</td><td>短</td></tr>\n</table>\n<!-- mo-cols: 120,624 -->\n");
+        assert_eq!(m.table_col_widths, vec![120.0, 624.0], "{m:?}");
+
+        // 列表结构化树：逐项多段、代码块、嵌套、任务标记
+        let m = para("- 第一段文字\n\n  第二段文字\n\n- 第二项\n");
+        assert_eq!(m.kind, kind::LIST);
+        assert!(m.list_loose, "{m:?}");
+        assert_eq!(m.list_tree.len(), 2, "{m:?}");
+        let b0: Vec<_> = m.list_tree[0].blocks.iter().map(|b| (b.kind, b.chars)).collect();
+        assert_eq!(b0, vec![(0, 5), (0, 5)], "{m:?}");
+        assert_eq!(m.list_tree[1].blocks[0].chars, 3, "{m:?}");
+        let m = para("- 项目一\n\n  ```js\n  const a = 1\n  const b = 2\n  ```\n\n- 项目二\n");
+        let b0: Vec<_> = m.list_tree[0].blocks.iter().map(|b| (b.kind, b.chars, b.lines)).collect();
+        assert_eq!(b0, vec![(0, 3, 0), (1, 0, 2)], "{m:?}");
+        let m = para("- 父项一\n  - 子项一\n  - 子项二\n    - 孙项一\n- 父项二\n");
+        assert_eq!(m.list_tree[0].blocks.len(), 2, "{m:?}");
+        assert_eq!(m.list_tree[0].blocks[1].kind, 2, "{m:?}");
+        assert_eq!(m.list_tree[0].blocks[1].items.len(), 2, "{m:?}");
+        assert_eq!(m.list_tree[0].blocks[1].items[1].blocks[1].kind, 2, "{m:?}");
+        let m = para("- [ ] 任务项\n- [x] 完成项\n");
+        assert!(m.list_tree[0].task && m.list_tree[1].task, "{m:?}");
+
+        // 引用 / Alert 的直接子块（代码块、嵌套列表）
+        let m = para("> 引用文字\n>\n> ```\n> code line\n> ```\n");
+        assert_eq!(m.kind, kind::QUOTE);
+        let qb: Vec<_> = m.quote_blocks.iter().map(|b| (b.kind, b.chars, b.lines)).collect();
+        assert_eq!(qb, vec![(0, 4, 0), (1, 0, 1)], "{m:?}");
+        let m = para("> [!TIP]\n> - a\n> - b\n");
+        assert_eq!(m.kind, kind::ALERT);
+        assert_eq!(m.quote_blocks.len(), 1, "{m:?}");
+        assert_eq!(m.quote_blocks[0].kind, 2, "{m:?}");
+        assert_eq!(m.quote_blocks[0].items.len(), 2, "{m:?}");
+        // Alert 标题不算正文；无正文为空
+        let m = para("> [!NOTE]\n> 提示\n");
+        assert_eq!(m.quote_blocks.len(), 1, "{m:?}");
+        assert_eq!(m.quote_blocks[0].chars, 2, "{m:?}");
+        let m = para("> [!NOTE]\n");
+        assert!(m.quote_blocks.is_empty(), "{m:?}");
+
+        // 行内代码跨度：只数正文里的 `code`（围栏内不算）
+        assert_eq!(para("输入 `[[toc]]` 生成目录。\n").code_span_count, 1);
+        assert_eq!(para("```\nconst a = `x`\n```\n").code_span_count, 0);
+        assert_eq!(para("转义 \\`不是代码\\` 文本\n").code_span_count, 0);
     }
 
     /// 新字段的 serde 形状：标量始终输出（默认 false/0），Vec 空时省略、非空按 snake_case 输出。

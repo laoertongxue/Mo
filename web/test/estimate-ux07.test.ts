@@ -9,6 +9,7 @@ import {
   readU16,
   type BlockMeta,
   type EstimateMetrics,
+  type ListItemMeta,
 } from '../src/virtual.ts'
 
 const m: EstimateMetrics = { lineH: 29.7, gap: 18, codeLineH: 13.5 * 1.72, fontSize: 16.5, colW: 744 }
@@ -100,6 +101,9 @@ const blocks: BlockMeta[] = [
     kind: KIND.TABLE, lines: 3, chars: 106, est_chars: 44, list_items: 2, list_depth: 2, table_cols: 2, max_cell_chars: 44,
     table_rows: 3, table_row_chars: [2, 44, 2], table_row_breaks: [0, 0, 0], table_col_chars: [2, 44],
     html_table: true, para_chars: [3, 4], front_matter: true, has_media: true, list_loose: true, list_item_chars: [2, 3], list_code_lines: 1,
+    fixed_height: 120, media_width: 300, media_height: 195, media_count: 1, heavy_kind: 1, heavy_content_h: 22.8,
+    table_col_widths: [120, 624], list_tree: [{ blocks: [{ kind: 0, chars: 3 }], task: false }],
+    quote_blocks: [{ kind: 0, chars: 3 }], code_span_count: 1,
     u16_start: 10, start_line: 3,
   },
 ]
@@ -120,6 +124,16 @@ assert.equal(shifted.has_media, true)
 assert.equal(shifted.list_loose, true)
 assert.deepEqual(shifted.list_item_chars, [2, 3])
 assert.equal(shifted.list_code_lines, 1)
+assert.equal(shifted.fixed_height, 120)
+assert.equal(shifted.media_width, 300)
+assert.equal(shifted.media_height, 195)
+assert.equal(shifted.media_count, 1)
+assert.equal(shifted.heavy_kind, 1)
+assert.equal(shifted.heavy_content_h, 22.8)
+assert.deepEqual(shifted.table_col_widths, [120, 624])
+assert.deepEqual(shifted.list_tree, [{ blocks: [{ kind: 0, chars: 3 }], task: false }])
+assert.deepEqual(shifted.quote_blocks, [{ kind: 0, chars: 3 }])
+assert.equal(shifted.code_span_count, 1)
 // 无平移时返回原对象
 assert.equal(readU16(blocks, { from: 0, bias: 0 }, 0), blocks[0])
 
@@ -208,5 +222,117 @@ assert.ok(Math.abs((deriveCharsPerLine([{ chars: 70, h: 77 }, { chars: 280, h: h
 // 原 p2 行为保留：偏差 <8% 不收；总行数 <6 不收。
 assert.equal(deriveCharsPerLine([{ chars: 300, h: 6 * 29.7 + 18 }], m, 50), null)
 assert.equal(deriveCharsPerLine([{ chars: 100, h: 2 * 29.7 + 18 }], m, 90), null)
+
+// ---- round-4：媒体 / 固定高度 / 重元素 / 实际列宽 / 结构化列表 / 引用子块（真实 Rust meta × 真实 Chrome） ----
+const r4: Sample[] = [
+  // 内联图片：Rust meta 提取展示尺寸（默认 400×260 / width/height / style / {width=N}），段落行盒 = 图片高 + 基线下 9.7px
+  { name: 'paraImg', meta: { kind: KIND.PARAGRAPH, lines: 1, chars: 31, est_chars: 14, media_width: 400, media_height: 260, media_count: 1, has_media: true }, actual: 288, tol: 1 },
+  { name: 'paraImgOnly', meta: { kind: KIND.PARAGRAPH, lines: 1, chars: 17, est_chars: 0, media_width: 400, media_height: 260, media_count: 1, has_media: true }, actual: 288, tol: 1 },
+  { name: 'paraImgRaw', meta: { kind: KIND.PARAGRAPH, lines: 1, chars: 52, est_chars: 14, media_width: 400, media_height: 260, media_count: 1, has_media: true }, actual: 288, tol: 1 },
+  { name: 'paraImgMdWidth300', meta: { kind: KIND.PARAGRAPH, lines: 1, chars: 38, est_chars: 14, media_width: 300, media_height: 195, media_count: 1, has_media: true }, actual: 223, tol: 1 },
+  { name: 'paraImgMdWidth240', meta: { kind: KIND.PARAGRAPH, lines: 1, chars: 26, est_chars: 1, media_width: 240, media_height: 156, media_count: 1, has_media: true }, actual: 184, tol: 1 },
+  { name: 'paraImgRawStyle', meta: { kind: KIND.PARAGRAPH, lines: 1, chars: 56, est_chars: 8, media_width: 300, media_height: 180, media_count: 1, has_media: true }, actual: 208, tol: 1 },
+  { name: 'paraImgSmall', meta: { kind: KIND.PARAGRAPH, lines: 1, chars: 40, est_chars: 6, media_width: 80, media_height: 40, media_count: 1, has_media: true }, actual: 68, tol: 1 },
+  { name: 'paraImgTwo', meta: { kind: KIND.PARAGRAPH, lines: 1, chars: 78, est_chars: 9, media_width: 200, media_height: 120, media_count: 2, has_media: true }, actual: 148, tol: 1 },
+  { name: 'paraImgTooWide', meta: { kind: KIND.PARAGRAPH, lines: 1, chars: 44, est_chars: 6, media_width: 744, media_height: 600, media_count: 1, has_media: true }, actual: 687, tol: 1 },
+  // 块级 HTML：图片（整块 260+6.6）与显式 height/min-height 固定高度
+  { name: 'paraImgRawOnly', meta: { kind: KIND.HTML, lines: 1, chars: 39, est_chars: 0, media_width: 400, media_height: 260, media_count: 1, has_media: true }, actual: 267, tol: 1 },
+  { name: 'htmlImgBlockDefault', meta: { kind: KIND.HTML, lines: 1, chars: 22, est_chars: 0, media_width: 400, media_height: 260, media_count: 1, has_media: true }, actual: 267, tol: 1 },
+  { name: 'htmlImgDiv', meta: { kind: KIND.HTML, lines: 1, chars: 58, est_chars: 4, media_width: 200, media_height: 100, media_count: 1, has_media: true }, actual: 107, tol: 1 },
+  { name: 'htmlBox', meta: { kind: KIND.HTML, lines: 1, chars: 62, est_chars: 11, fixed_height: 200 }, actual: 200, tol: 0.01 },
+  { name: 'htmlBoxWidth', meta: { kind: KIND.HTML, lines: 1, chars: 55, est_chars: 5, fixed_height: 120 }, actual: 120, tol: 0.01 },
+  { name: 'htmlBoxMin', meta: { kind: KIND.HTML, lines: 1, chars: 38, est_chars: 5, fixed_height: 140 }, actual: 140, tol: 0.01 },
+  // 重元素：KaTeX 行间公式（块级 heavy_kind=1 / 段落内单行 heavy_kind=3）与 mermaid（heavy_kind=2）
+  { name: 'katexFence', meta: { kind: KIND.CODE, lines: 1, chars: 21, est_chars: 9, heavy_kind: 1, heavy_content_h: 22.8 }, actual: 44, tol: 1 },
+  { name: 'katexFenceEmpty', meta: { kind: KIND.CODE, lines: 1, chars: 10, est_chars: 0 }, actual: 75, tol: 1 },
+  { name: 'katexFenceFrac', meta: { kind: KIND.CODE, lines: 1, chars: 29, est_chars: 12, heavy_kind: 1, heavy_content_h: 32.5 }, actual: 54, tol: 1 },
+  { name: 'katexFenceIntegral', meta: { kind: KIND.CODE, lines: 1, chars: 31, est_chars: 15, heavy_kind: 1, heavy_content_h: 44.9 }, actual: 66, tol: 1 },
+  { name: 'katexFenceMatrix', meta: { kind: KIND.CODE, lines: 1, chars: 60, est_chars: 22, heavy_kind: 1, heavy_content_h: 43.5 }, actual: 65, tol: 1 },
+  { name: 'katexAligned', meta: { kind: KIND.CODE, lines: 1, chars: 60, est_chars: 20, heavy_kind: 1, heavy_content_h: 49 }, actual: 70, tol: 1 },
+  { name: 'katexCases', meta: { kind: KIND.CODE, lines: 1, chars: 65, est_chars: 24, heavy_kind: 1, heavy_content_h: 54 }, actual: 75, tol: 1 },
+  { name: 'katexMatrix3', meta: { kind: KIND.CODE, lines: 1, chars: 110, est_chars: 50, heavy_kind: 1, heavy_content_h: 65.25 }, actual: 86, tol: 1 },
+  { name: 'katexSumNoLimits', meta: { kind: KIND.CODE, lines: 1, chars: 21, est_chars: 10, heavy_kind: 1, heavy_content_h: 29 }, actual: 50, tol: 1 },
+  { name: 'katexFracNested', meta: { kind: KIND.CODE, lines: 1, chars: 40, est_chars: 18, heavy_kind: 1, heavy_content_h: 38 }, actual: 59, tol: 1 },
+  { name: 'katexSqrt', meta: { kind: KIND.CODE, lines: 1, chars: 28, est_chars: 12, heavy_kind: 1, heavy_content_h: 25 }, actual: 46, tol: 1 },
+  { name: 'paraMathDisplay', meta: { kind: KIND.OTHER, lines: 3, chars: 21, est_chars: 21, heavy_kind: 1, heavy_content_h: 44.9 }, actual: 66, tol: 1 },
+  { name: 'paraMathFrac', meta: { kind: KIND.OTHER, lines: 3, chars: 15, est_chars: 15, heavy_kind: 1, heavy_content_h: 32.5 }, actual: 54, tol: 1 },
+  { name: 'paraMathSum', meta: { kind: KIND.OTHER, lines: 3, chars: 21, est_chars: 21, heavy_kind: 1, heavy_content_h: 53.2 }, actual: 74, tol: 1 },
+  { name: 'paraMathMatrix', meta: { kind: KIND.OTHER, lines: 3, chars: 50, est_chars: 50, heavy_kind: 1, heavy_content_h: 43.5 }, actual: 65, tol: 1 },
+  { name: 'paraMathSimple', meta: { kind: KIND.OTHER, lines: 3, chars: 9, est_chars: 9, heavy_kind: 1, heavy_content_h: 22.8 }, actual: 44, tol: 1 },
+  { name: 'paraMathSingleDollar', meta: { kind: KIND.PARAGRAPH, lines: 1, chars: 17, est_chars: 13, heavy_kind: 3, heavy_content_h: 22.8 }, actual: 51, tol: 1 },
+  { name: 'mermaidFence', meta: { kind: KIND.CODE, lines: 3, chars: 43, est_chars: 26, heavy_kind: 2, heavy_content_h: 247 }, actual: 265, tol: 1 },
+  { name: 'mermaidSmall', meta: { kind: KIND.CODE, lines: 2, chars: 26, est_chars: 10, heavy_kind: 2, heavy_content_h: 159 }, actual: 177, tol: 1 },
+  { name: 'mermaidFour', meta: { kind: KIND.CODE, lines: 4, chars: 60, est_chars: 36, heavy_kind: 2, heavy_content_h: 335 }, actual: 353, tol: 1 },
+  { name: 'mermaidLR', meta: { kind: KIND.CODE, lines: 2, chars: 26, est_chars: 10, heavy_kind: 2, heavy_content_h: 71 }, actual: 89, tol: 1 },
+  { name: 'mermaidLRChain', meta: { kind: KIND.CODE, lines: 3, chars: 40, est_chars: 22, heavy_kind: 2, heavy_content_h: 71 }, actual: 89, tol: 1 },
+  { name: 'mermaidBranch', meta: { kind: KIND.CODE, lines: 3, chars: 42, est_chars: 14, heavy_kind: 2, heavy_content_h: 159 }, actual: 177, tol: 1 },
+  { name: 'mermaidSingle', meta: { kind: KIND.CODE, lines: 2, chars: 16, est_chars: 1, heavy_kind: 2, heavy_content_h: 71 }, actual: 89, tol: 1 },
+  { name: 'mermaidSeq', meta: { kind: KIND.CODE, lines: 3, chars: 60, est_chars: 42, heavy_kind: 2, heavy_content_h: 342 }, actual: 360, tol: 1 },
+  { name: 'mermaidSeq1', meta: { kind: KIND.CODE, lines: 2, chars: 38, est_chars: 24, heavy_kind: 2, heavy_content_h: 288 }, actual: 306, tol: 1 },
+  { name: 'mermaidSeq3', meta: { kind: KIND.CODE, lines: 4, chars: 80, est_chars: 60, heavy_kind: 2, heavy_content_h: 396 }, actual: 414, tol: 1 },
+  { name: 'mermaidClass', meta: { kind: KIND.CODE, lines: 3, chars: 49, est_chars: 30, heavy_kind: 2, heavy_content_h: 143 }, actual: 161, tol: 1 },
+  { name: 'mermaidOneLine', meta: { kind: KIND.CODE, lines: 1, chars: 30, est_chars: 16, heavy_kind: 2, heavy_content_h: 247 }, actual: 265, tol: 1 },
+  { name: 'mermaidOneLineLR', meta: { kind: KIND.CODE, lines: 1, chars: 24, est_chars: 10, heavy_kind: 2, heavy_content_h: 71 }, actual: 89, tol: 1 },
+  // Quote / Alert 的非段落块（代码块/嵌套列表）走 quote_blocks 结构
+  { name: 'quoteCode', meta: { kind: KIND.QUOTE, lines: 5, chars: 32, est_chars: 17, quote_blocks: [{ kind: 0, chars: 4 }, { kind: 1, lines: 1 }] }, actual: 149, tol: 1 },
+  { name: 'quoteCodeTwo', meta: { kind: KIND.QUOTE, lines: 8, chars: 60, est_chars: 25, quote_blocks: [{ kind: 0, chars: 2 }, { kind: 1, lines: 2 }, { kind: 0, chars: 2 }] }, actual: 220, tol: 1 },
+  { name: 'quoteList', meta: { kind: KIND.QUOTE, lines: 4, chars: 20, est_chars: 7, quote_blocks: [{ kind: 0, chars: 2 }, { kind: 2, loose: false, items: [{ blocks: [{ kind: 0, chars: 1 }] }, { blocks: [{ kind: 0, chars: 1 }] }] }] }, actual: 153, tol: 1 },
+  { name: 'alertCode', meta: { kind: KIND.ALERT, lines: 4, chars: 30, est_chars: 9, quote_blocks: [{ kind: 0, chars: 2 }, { kind: 1, lines: 1 }] }, actual: 169, tol: 1 },
+  { name: 'alertList', meta: { kind: KIND.ALERT, lines: 2, chars: 16, est_chars: 3, quote_blocks: [{ kind: 2, loose: false, items: [{ blocks: [{ kind: 0, chars: 1 }] }, { blocks: [{ kind: 0, chars: 1 }] }] }] }, actual: 150, tol: 1 },
+  // 表格实际列宽（mo-cols / colgroup）：长内容 + 拖窄列；auto 列按内容比例分剩余宽
+  { name: 'tableMocolsLong', meta: { kind: KIND.TABLE, lines: 4, chars: 140, est_chars: 42, table_cols: 2, max_cell_chars: 42, table_rows: 3, table_row_chars: [2, 42, 1], table_row_breaks: [0, 0, 0], table_col_chars: [2, 42], table_col_widths: [120, 624] }, actual: 166, tol: 1 },
+  { name: 'tableMocolsWideLabel', meta: { kind: KIND.TABLE, lines: 4, chars: 140, est_chars: 42, table_cols: 2, max_cell_chars: 42, table_rows: 3, table_row_chars: [2, 42, 1], table_row_breaks: [0, 0, 0], table_col_chars: [2, 42], table_col_widths: [300, 444] }, actual: 166, tol: 1 },
+  { name: 'tableMocolsPartial', meta: { kind: KIND.TABLE, lines: 4, chars: 140, est_chars: 42, table_cols: 2, max_cell_chars: 42, table_rows: 3, table_row_chars: [2, 42, 1], table_row_breaks: [0, 0, 0], table_col_chars: [2, 42], table_col_widths: [120, 0] }, actual: 166, tol: 1 },
+  { name: 'tableMocolsThree', meta: { kind: KIND.TABLE, lines: 4, chars: 140, est_chars: 42, table_cols: 3, max_cell_chars: 42, table_rows: 3, table_row_chars: [2, 42, 1], table_row_breaks: [0, 0, 0], table_col_chars: [2, 2, 42], table_col_widths: [80, 160, 504] }, actual: 166, tol: 1 },
+  // 指定宽度之和 < 表宽：Chrome fixed layout 按比例分配多余宽（归一化到 744；100,500→124,620 长格折 2 行；60,540→74.4,669.6 折 1 行）
+  { name: 'tableMocolsSum600a', meta: { kind: KIND.TABLE, lines: 4, chars: 140, est_chars: 42, table_cols: 2, max_cell_chars: 42, table_rows: 3, table_row_chars: [2, 42, 1], table_row_breaks: [0, 0, 0], table_col_chars: [2, 42], table_col_widths: [100, 500] }, actual: 166, tol: 1 },
+  { name: 'tableMocolsSum600b', meta: { kind: KIND.TABLE, lines: 4, chars: 140, est_chars: 42, table_cols: 2, max_cell_chars: 42, table_rows: 3, table_row_chars: [2, 42, 1], table_row_breaks: [0, 0, 0], table_col_chars: [2, 42], table_col_widths: [60, 540] }, actual: 141, tol: 1 },
+  { name: 'htmlTableColgroup', meta: { kind: KIND.HTML, lines: 10, chars: 360, est_chars: 42, table_cols: 2, max_cell_chars: 42, table_rows: 3, table_row_chars: [2, 42, 1], table_row_breaks: [0, 0, 0], table_col_chars: [2, 42], table_col_widths: [120, 624], html_table: true }, actual: 166, tol: 1 },
+  { name: 'htmlTableMocolsLong', meta: { kind: KIND.HTML, lines: 10, chars: 360, est_chars: 42, table_cols: 2, max_cell_chars: 42, table_rows: 3, table_row_chars: [2, 42, 1], table_row_breaks: [0, 0, 0], table_col_chars: [2, 42], table_col_widths: [120, 624], html_table: true }, actual: 166, tol: 1 },
+  // 坏图/读不到的本地图：编辑器 resolveLocalImages 失败后换成 `.img-fail` 占位（HTML 块 38、段落行盒 47.7+18）
+  { name: 'rawHtmlBrokenImg', meta: { kind: KIND.HTML, lines: 1, chars: 37, est_chars: 0, has_media: true }, actual: 38, tol: 1 },
+  { name: 'paraImgBroken', meta: { kind: KIND.PARAGRAPH, lines: 1, chars: 17, est_chars: 6, has_media: true }, actual: 66, tol: 1 },
+  { name: 'htmlImgBrokenText', meta: { kind: KIND.HTML, lines: 1, chars: 26, est_chars: 4, has_media: true }, actual: 38, tol: 1 },
+  // 行内代码把行盒撑高 2.3px（50 vs 47.7）
+  { name: 'tocCodeInline', meta: { kind: KIND.PARAGRAPH, lines: 1, chars: 18, est_chars: 16, code_span_count: 1 }, actual: 50, tol: 0.5 },
+]
+for (const s of r4) {
+  const got = estimateHeight(mk(s), CPL, m, false)
+  const diff = got - s.actual
+  assert.ok(Math.abs(diff) <= (s.tol ?? 1), `${s.name}: est ${got.toFixed(2)} vs actual ${s.actual} (diff ${diff.toFixed(2)})`)
+}
+
+// 列表结构化树（list_tree）：逐项/逐段/逐代码块/嵌套折叠；真实 Rust meta × 真实 Chrome。
+const paraBlock = (chars: number) => ({ kind: 0, chars })
+const codeBlock = (lines: number) => ({ kind: 1, lines })
+const nestedList = (items: ListItemMeta[], loose = false) => ({ kind: 2, loose, items })
+const li = (...blocks: ReturnType<typeof paraBlock>[] | any[]): ListItemMeta => ({ blocks, task: false })
+const treeCases: { name: string; tree: ListItemMeta[]; loose: boolean; actual: number; tol?: number }[] = [
+  { name: 'listLoose', tree: Array.from({ length: 10 }, (_, i) => li(paraBlock(i === 9 ? 8 : 7))), loose: true, actual: 479, tol: 1 },
+  { name: 'listLooseWrap', tree: [...Array.from({ length: 9 }, () => li(paraBlock(74))), li(paraBlock(75))], loose: true, actual: 776, tol: 1 },
+  { name: 'listMulti', tree: [li(paraBlock(2)), ...Array.from({ length: 9 }, () => li(paraBlock(59))), li(paraBlock(60))], loose: true, actual: 824, tol: 1 },
+  { name: 'listWrap', tree: [li(paraBlock(70)), ...Array.from({ length: 8 }, () => li(paraBlock(74))), li(paraBlock(75))], loose: false, actual: 632, tol: 1 },
+  { name: 'listLongItems', tree: [...Array.from({ length: 9 }, () => li(paraBlock(284))), li(paraBlock(285))], loose: false, actual: 2117, tol: 1 },
+  { name: 'listCode', tree: [li(paraBlock(3), codeBlock(2)), li(paraBlock(3)), li(paraBlock(3))], loose: true, actual: 244, tol: 1 },
+  { name: 'listLongCode', tree: [li(paraBlock(3), codeBlock(8)), li(paraBlock(3))], loose: true, actual: 335, tol: 1 },
+  { name: 'listLooseMulti', tree: [li(paraBlock(5), paraBlock(5)), li(paraBlock(3))], loose: true, actual: 145, tol: 1 },
+  { name: 'listLooseMulti3', tree: [li(paraBlock(3), paraBlock(74), paraBlock(3)), li(paraBlock(3))], loose: true, actual: 223, tol: 1 },
+  { name: 'listLooseItemCode', tree: [li(paraBlock(3), codeBlock(2), paraBlock(7)), li(paraBlock(3))], loose: true, actual: 244, tol: 1 },
+  { name: 'listTwoCode', tree: [li(paraBlock(3), codeBlock(2), codeBlock(1)), li(paraBlock(3))], loose: true, actual: 271, tol: 1 },
+  { name: 'listCodeTight', tree: [li(paraBlock(3), codeBlock(1)), li(paraBlock(3))], loose: false, actual: 155, tol: 1 },
+  { name: 'listNested', tree: [li(paraBlock(3), nestedList([li(paraBlock(3)), li(paraBlock(3), nestedList([li(paraBlock(3))]))])), li(paraBlock(3))], loose: false, actual: 193, tol: 1 },
+  { name: 'listNestedLoose', tree: [li(paraBlock(3), nestedList([li(paraBlock(3)), li(paraBlock(3))])), li(paraBlock(3))], loose: true, actual: 177, tol: 1 },
+  { name: 'listNestedDeep', tree: [li(paraBlock(2), nestedList([li(paraBlock(2), nestedList([li(paraBlock(2)), li(paraBlock(2))])), li(paraBlock(2))])), li(paraBlock(2))], loose: false, actual: 240, tol: 1 },
+  { name: 'listNestedBullet', tree: [li(paraBlock(1), nestedList([li(paraBlock(1), nestedList([li(paraBlock(1))]))])), li(paraBlock(1))], loose: false, actual: 161, tol: 1 },
+  { name: 'listOrderedNested', tree: [li(paraBlock(3), nestedList([li(paraBlock(3)), li(paraBlock(3))])), li(paraBlock(3))], loose: false, actual: 161, tol: 1 },
+  { name: 'listNestedLong', tree: [li(paraBlock(283), nestedList([li(paraBlock(283))])), li(paraBlock(3))], loose: false, actual: 486, tol: 1 },
+  { name: 'listLooseNestedLong', tree: [li(paraBlock(73), nestedList([li(paraBlock(73)), li(paraBlock(3))])), li(paraBlock(3))], loose: true, actual: 236, tol: 1 },
+]
+for (const c of treeCases) {
+  const meta: BlockMeta = { kind: KIND.LIST, lines: 1, chars: 0, est_chars: 0, list_items: c.tree.length, list_loose: c.loose, list_tree: c.tree, u16_start: 0, start_line: 1 }
+  const got = estimateHeight(meta, CPL, m, false)
+  const diff = got - c.actual
+  assert.ok(Math.abs(diff) <= (c.tol ?? 1), `${c.name}: est ${got.toFixed(2)} vs actual ${c.actual} (diff ${diff.toFixed(2)})`)
+}
 
 console.log('estimate-ux07 ok')

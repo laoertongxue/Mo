@@ -64,7 +64,11 @@ for (const token of ['b.table_cols || b.table_col_chars?.length || 2', 'b.max_ce
 }
 assert.ok(/font-family:var\(--md-body-font, var\(--md-font\)\)/.test(virtual), 'calibrate probe follows body font (UX-12)')
 assert.ok(/中文字符测试样本/.test(virtual), 'calibrate probe uses CJK-dominant sample')
-assert.ok(/chars: meta\.est_chars \?\? meta\.chars/.test(virtual), 'recalibrate samples use visible est_chars')
+assert.ok(/meta\.est_chars \?\? meta\.chars/.test(virtual) && /meta\.has_media/.test(virtual) && /calibSamples/.test(virtual), 'recalibrate samples use visible est_chars and skip media paragraphs')
+for (const token of ['b.media_height', 'b.heavy_kind', 'b.table_col_widths', 'b.list_tree', 'b.quote_blocks', 'b.fixed_height', 'b.code_span_count']) {
+  assert.ok(virtual.includes(token), `round-4 estimator missing ${token}`)
+}
+assert.ok(/setFrontMatterOpen\(open: boolean\)/.test(virtual) && /calibAttempts/.test(virtual), 'FM open setter + bounded calibration retry wiring')
 
 // ---- UX-08：全选视觉与退出清理 ----
 assert.ok(/\.md-sel\.whole-sel\s*\{/.test(css) && /pointer-events:\s*none/.test(between(css, '.md-sel.whole-sel {', '}')), 'whole-sel band CSS')

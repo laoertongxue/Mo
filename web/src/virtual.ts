@@ -70,6 +70,41 @@ export type BlockMeta = {
   html_table?: boolean
   para_chars?: number[]
   has_media?: boolean
+  /**
+   * 以下为 round-4 新增的「渲染后」估算字段（全部可选，旧后端/旧单测回退旧公式）：
+   * - fixed_height：HTML 根元素显式 height/min-height（px）。
+   * - media_width / media_height / media_count：块内图片展示宽度之和、最高图片高度、数量。
+   * - heavy_kind：0 无、1 KaTeX 行间公式（块级）、2 mermaid、3 段落内的行间公式。
+   * - heavy_content_h：重元素渲染后的估算内容高度（px，不含块 margin）。
+   * - table_col_widths：实际列宽（px；0=auto；来自 mo-cols 注释或 HTML colgroup）。
+   * - list_tree / quote_blocks：List / Quote / Alert 的结构化渲染块树（逐项/逐段/逐代码块）。
+   */
+  fixed_height?: number
+  media_width?: number
+  media_height?: number
+  media_count?: number
+  heavy_kind?: number
+  heavy_content_h?: number
+  table_col_widths?: number[]
+  list_tree?: ListItemMeta[]
+  quote_blocks?: FlowBlockMeta[]
+  /** 行内代码跨度数量；段落里有行内代码时行盒被 padding/border 撑高约 2.3px。 */
+  code_span_count?: number
+}
+
+/** Quote / Alert / List 的结构化内容块：0=段落(chars)、1=代码块(lines)、2=列表(items+loose)。 */
+export type FlowBlockMeta = {
+  kind: number
+  chars?: number
+  lines?: number
+  loose?: boolean
+  items?: ListItemMeta[]
+}
+
+/** 列表的一个渲染项；`task` 项有 23px 勾选框内边距。 */
+export type ListItemMeta = {
+  blocks?: FlowBlockMeta[]
+  task?: boolean
 }
 
 /**
@@ -202,12 +237,32 @@ const HTML_LINE_H = HTML_FONT * 1.5
  */
 function tableColumnCpl(b: BlockMeta, cols: number, colW: number): number[] {
   const equal = Math.max(4, (colW / cols - (28 * (cols - 1)) / cols) / TABLE_FONT)
+  const padOf = (i: number) => (i === 0 ? 0 : 28)
+  const given = b.table_col_widths && b.table_col_widths.length === cols ? b.table_col_widths : null
+  // 实际列宽（mo-cols / colgroup）优先：指定列用给定值（>0）；auto 列按内容比例分剩余宽。
+  if (given && given.every((w) => w > 0)) {
+    const sum = given.reduce((a, v) => a + v, 0)
+    // table-layout:fixed + width:100%：指定宽度之和 != 表宽时 Chrome 按比例缩放/分配多余宽。
+    const widths = sum > 0 && Math.abs(sum - colW) > 0.5 ? given.map((v) => (v / sum) * colW) : given
+    return widths.map((w, i) => Math.max(1, (w - padOf(i)) / TABLE_FONT))
+  }
   const colChars = b.table_col_chars
-  if (!colChars || colChars.length !== cols) return Array.from({ length: cols }, () => equal)
+  if (!colChars || colChars.length !== cols) {
+    if (given) {
+      const known = given.map((w) => (w > 0 ? w : 0))
+      const sumKnown = known.reduce((a, v) => a + v, 0)
+      const unknown = known.filter((w) => w === 0).length
+      const rest = Math.max(0, colW - sumKnown)
+      return known.map((w, i) => {
+        const outer = w > 0 ? (sumKnown > colW ? (w / sumKnown) * colW : w) : unknown > 0 ? rest / unknown : 0
+        return Math.max(1, (outer - padOf(i)) / TABLE_FONT)
+      })
+    }
+    return Array.from({ length: cols }, () => equal)
+  }
   const rows = b.table_rows ?? 0
   const rowChars = b.table_row_chars ?? []
   const rowBreaks = b.table_row_breaks ?? []
-  const pad = (i: number) => (i === 0 ? 0 : 28)
   // max-content 取列内最宽的一行：带 <br> 的单元格最宽行 ≈ 总字符 / 行数（有普通单元格时不缩）。
   const maxChars = colChars.map((max, i) => {
     let hasPlain = false
@@ -220,8 +275,8 @@ function tableColumnCpl(b: BlockMeta, cols: number, colW: number): number[] {
     }
     return !hasPlain && brPeak > 0 ? brPeak : Math.max(0, max)
   })
-  const maxOuter = maxChars.map((n, i) => n * TABLE_FONT + pad(i))
-  const minOuter = colChars.map((n, i) => (n > 0 ? TABLE_FONT : 0) + pad(i))
+  const maxOuter = maxChars.map((n, i) => n * TABLE_FONT + padOf(i))
+  const minOuter = colChars.map((n, i) => (n > 0 ? TABLE_FONT : 0) + padOf(i))
   const sumMax = maxOuter.reduce((a, v) => a + v, 0)
   const sumMin = minOuter.reduce((a, v) => a + v, 0)
   let widths: number[]
@@ -234,7 +289,26 @@ function tableColumnCpl(b: BlockMeta, cols: number, colW: number): number[] {
     const span = sumMax - sumMin
     widths = maxOuter.map((v, i) => (span > 0 ? minOuter[i] + (room * (v - minOuter[i])) / span : colW / cols))
   }
-  return widths.map((w, i) => Math.max(1, (w - pad(i)) / TABLE_FONT))
+  if (given) {
+    const knownSum = given.reduce((a, v) => a + (v > 0 ? v : 0), 0)
+    const unknownIdx: number[] = []
+    given.forEach((v, i) => {
+      if (!(v > 0)) unknownIdx.push(i)
+    })
+    if (unknownIdx.length === 0) {
+      widths = knownSum > colW && knownSum > 0 ? given.map((v) => (v / knownSum) * colW) : given.slice()
+    } else {
+      const rest = Math.max(0, colW - knownSum)
+      const weights = unknownIdx.map((i) => Math.max(1, maxOuter[i] ?? 0))
+      const wsum = weights.reduce((a, v) => a + v, 0)
+      const next = given.slice()
+      unknownIdx.forEach((i, k) => {
+        next[i] = wsum > 0 ? (rest * weights[k]) / wsum : rest / unknownIdx.length
+      })
+      widths = next
+    }
+  }
+  return widths.map((w, i) => Math.max(1, (w - padOf(i)) / TABLE_FONT))
 }
 
 /**
@@ -284,6 +358,167 @@ function estimateTableHeight(b: BlockMeta, m: EstimateMetrics): number {
   return total + TABLE_MARGIN
 }
 
+/** 行内图片在基线下方的行高附加量（实测：16.5px/29.7 → 9.7px；15px/22.5 → 6.6px）。 */
+function imageBaselineExtra(lineH: number, fontSize: number): number {
+  return (lineH - fontSize) / 2 + 0.19 * fontSize
+}
+
+/**
+ * 含 inline 图片的段落 / HTML 块内容高度（不含段落 margin）：
+ * - 图片+文本总宽放得进一行：行盒高 = max(文本行数×lineH, 图片高 + 基线下附加)；
+ * - 放不进：图片占独立行，文本按行数叠加；图片宽度占满整行时前后文本各占一行（+1 行）。
+ */
+function mediaContentHeight(
+  b: BlockMeta,
+  est: number,
+  textLines: number,
+  lineH: number,
+  fontSize: number,
+  colW: number,
+): number {
+  const imgH = b.media_height ?? 0
+  const imgW = b.media_width ?? 0
+  const extra = imageBaselineExtra(lineH, fontSize)
+  const textW = est * fontSize
+  if (imgW + textW <= colW) return Math.max(textLines * lineH, imgH + extra)
+  const wrapExtra = imgW >= colW * 0.95 ? 1 : 0
+  return (textLines + wrapExtra) * lineH + imgH + extra
+}
+
+type ListMeasure = { ulH: number; lastTail: number }
+
+/**
+ * 列表项（含嵌套）→ { 高度 h, 折叠后的底部 margin tail }。
+ * 复刻真实 CSS 折叠：段落（loose 有 gap / tight 为 0）、pre（22）、嵌套 ul（gap，tight 内联文字后 +2）、
+ * 相邻块 gap = max(prev.mb, next.mt)，li 自身 margin 2 与最后子块折叠。
+ */
+function measureListItem(
+  item: ListItemMeta,
+  depth: number,
+  loose: boolean,
+  cpl: number,
+  m: EstimateMetrics,
+  baseW: number,
+): { h: number; tail: number } {
+  const colW = m.colW ?? 744
+  const width = Math.max(80, baseW - 22 * depth - (item.task ? 23 : 0))
+  const itemCpl = Math.max(4, cpl * (width / Math.max(1, colW)))
+  let h = 0
+  let prevMb = 0
+  let lastMb = 2
+  let prevKind = -1
+  let first = true
+  for (const bl of item.blocks ?? []) {
+    const kind = bl.kind ?? 0
+    let bh = 0
+    let bmb = 0
+    if (kind === 1) {
+      bh = Math.max(0, bl.lines ?? 0) * m.codeLineH + 30
+      bmb = 22
+    } else if (kind === 2) {
+      const sub = measureList(bl.items ?? [], depth + 1, !!bl.loose, cpl, m, baseW)
+      bh = sub.ulH
+      bmb = m.gap
+      // tight 列表里内联文字后紧跟嵌套 ul：实测多 2px（匿名行盒 + 块级 ul 的基线间隙）。
+      if (!loose && prevKind === 0) bh += 2
+    } else {
+      const lines = Math.max(1, Math.ceil(Math.max(0, bl.chars ?? 0) / itemCpl))
+      bh = lines * m.lineH
+      bmb = loose ? m.gap : 0
+    }
+    if (first) {
+      h = bh
+      first = false
+    } else {
+      h += Math.max(prevMb, 0)
+      h += bh
+    }
+    prevMb = bmb
+    lastMb = bmb
+    prevKind = kind
+  }
+  if (first) {
+    // 空项至少占一行（与任务空项的 min-height 一致）。
+    h = m.lineH
+  }
+  return { h, tail: Math.max(2, lastMb) }
+}
+
+/** 一层 `<ul>/<ol>` 的 border-box 高度（不含 ul 自身上下 margin）与末项 tail。 */
+function measureList(
+  items: ListItemMeta[],
+  depth: number,
+  loose: boolean,
+  cpl: number,
+  m: EstimateMetrics,
+  baseW: number,
+): ListMeasure {
+  let ulH = 0
+  let prevTail = 0
+  let lastTail = 2
+  for (let i = 0; i < items.length; i++) {
+    const it = measureListItem(items[i], depth, loose, cpl, m, baseW)
+    if (i > 0) ulH += Math.max(prevTail, 2)
+    ulH += it.h
+    prevTail = it.tail
+    lastTail = it.tail
+  }
+  return { ulH, lastTail }
+}
+
+type FlowBox = { h: number; mt: number; mb: number }
+
+/** 按 margin 折叠规则把一个内容块换算成 { h, mt, mb }（Container 里做 max(prev.mb, next.mt)）。 */
+function flowBlockBox(bl: FlowBlockMeta, alert: boolean, cpl: number, m: EstimateMetrics, baseW: number): FlowBox {
+  const kind = bl.kind ?? 0
+  if (kind === 1) return { h: Math.max(0, bl.lines ?? 0) * m.codeLineH + 30, mt: 0, mb: 22 }
+  if (kind === 2) {
+    const { ulH, lastTail } = measureList(bl.items ?? [], 1, !!bl.loose, cpl, m, baseW)
+    return { h: ulH, mt: 2, mb: Math.max(lastTail, m.gap) }
+  }
+  if (alert) {
+    const alertCpl = Math.max(4, baseW / TABLE_FONT)
+    const lines = Math.max(1, Math.ceil(Math.max(0, bl.chars ?? 0) / alertCpl))
+    return { h: lines * TABLE_LINE_H, mt: 0, mb: 0 }
+  }
+  const qCpl = Math.max(4, cpl * (baseW / (m.colW ?? 744)))
+  const lines = Math.max(1, Math.ceil(Math.max(0, bl.chars ?? 0) / qCpl))
+  return { h: lines * m.lineH, mt: 0, mb: m.gap }
+}
+
+/** blockquote / markdown-alert 的内容容器高度（含 padding 与标题，不含容器 margin-bottom 22）。 */
+function flowContainerHeight(
+  blocks: FlowBlockMeta[],
+  alert: boolean,
+  titleH: number,
+  padding: number,
+  cpl: number,
+  m: EstimateMetrics,
+  baseW: number,
+): number {
+  let total = padding
+  let prevMb = 0
+  let first = true
+  if (titleH > 0) {
+    total += titleH
+    first = false
+  }
+  for (const bl of blocks) {
+    const b = flowBlockBox(bl, alert, cpl, m, baseW)
+    if (first) {
+      total += Math.max(0, b.mt)
+      first = false
+    } else {
+      total += Math.max(prevMb, b.mt)
+    }
+    total += b.h
+    prevMb = b.mb
+  }
+  total += prevMb
+  total += padding
+  return total
+}
+
 /**
  * 估算一个块的高度（px）。
  * 固定 px 的标题/代码/引用/表格不随正文字号缩放；正文类块使用 metrics.lineH。
@@ -320,23 +555,42 @@ export function estimateHeight(
     case KIND.H4:
       return Math.max(1, Math.ceil(est / cpl)) * m.lineH + 14 + 10
     case KIND.CODE:
-      // front matter 默认折叠：只剩「文件开头」按钮（实测 27px）；展开后由 remeasure 用真实高度。
+      // front matter 默认折叠：只剩「文件开头」按钮（实测 27px）；展开后由 remeasure/estimateBlock 用代码行高。
       if (b.front_matter) return 27
+      // 重元素（KaTeX 行间公式 / mermaid）：按渲染后的内容高度 + 对应块 margin 估。
+      if (b.heavy_kind === 1 && (b.heavy_content_h ?? 0) > 0) return b.heavy_content_h! + 3 + m.gap
+      if (b.heavy_kind === 2 && (b.heavy_content_h ?? 0) > 0) return b.heavy_content_h! + m.gap
       return b.lines * m.codeLineH + 30 + 22
     case KIND.HTML: {
       if (b.html_table || (b.table_rows ?? 0) > 0) {
         if (b.table_rows && b.table_row_chars && b.table_row_chars.length > 0) return estimateTableHeight(b, m)
         // 只有 html_table 标记、没有逐行数组：退回普通 HTML 文本折行。
       }
-      // 没有可见文本的 HTML 块（纯注释 / style / script / 纯标签）实测高度 0。
-      if (est === 0) return 0
+      const fixed = b.fixed_height ?? 0
+      const hasMedia = (b.media_count ?? 0) > 0 && (b.media_height ?? 0) > 0
+      // 有图片但拿不到展示尺寸（坏图/未知 src）：真实编辑器会换成 `.img-fail` 占位（行盒 ≈37.5px）。
+      const brokenMedia = !!b.has_media && (b.media_count ?? 0) === 0
+      // 没有可见文本、固定高度、图片的 HTML 块（纯注释 / style / script / 纯标签）实测高度 0。
+      if (est === 0 && fixed <= 0 && !hasMedia && !brokenMedia) return 0
       // 原始 HTML 块不走 `#content p` 的字号/行高：继承 body 15px/1.5 ≈ 22.5px 行高，也没有段距 margin。
       // body 固定 15px（不跟 `--md-font-size` 变）→ 每行容量按版心 / 15 算，不用正文校准的 cpl。
-      // shortcut: 内联 style 固定高度 / 内嵌图片无法从 meta 推断（无 HTML 高度字段），只按可见字符折行估。
-      const htmlCpl = Math.max(1, (m.colW ?? 744) / HTML_FONT)
-      return Math.max(1, Math.ceil(est / htmlCpl)) * HTML_LINE_H
+      const colW = m.colW ?? 744
+      const htmlCpl = Math.max(1, colW / HTML_FONT)
+      const textLines = Math.max(1, Math.ceil(est / htmlCpl))
+      let h = textLines * HTML_LINE_H
+      if (hasMedia) h = mediaContentHeight(b, est, textLines, HTML_LINE_H, HTML_FONT, colW)
+      if (brokenMedia) h = Math.max(h, HTML_LINE_H + 15)
+      // shortcut: 只读根元素显式 height/min-height；子元素固定高度 / iframe 等仍按文本折行。
+      if (fixed > 0) h = Math.max(h, fixed)
+      return h
     }
     case KIND.LIST: {
+      if (b.list_tree && b.list_tree.length > 0) {
+        const colW = m.colW ?? 744
+        const { ulH, lastTail } = measureList(b.list_tree, 1, !!b.list_loose, cpl, m, colW)
+        // 首项 li 的 margin-top 2 穿透 ul；ul 底 margin gap 与末项 tail 折叠为 max。
+        return 2 + ulH + Math.max(lastTail, m.gap)
+      }
       const items = Math.max(1, b.list_items ?? b.lines)
       const depth = Math.max(1, b.list_depth ?? 1)
       const itemChars = b.list_item_chars && b.list_item_chars.length > 0 ? b.list_item_chars : null
@@ -364,6 +618,10 @@ export function estimateHeight(
       return base + codeH
     }
     case KIND.QUOTE: {
+      if (b.quote_blocks && b.quote_blocks.length > 0) {
+        const baseW = Math.max(1, (m.colW ?? 744) - 20)
+        return flowContainerHeight(b.quote_blocks, false, 0, 2, cpl, m, baseW) + 22
+      }
       // blockquote 固定 padding 2/2 + margin-bottom 22；内部 p 用正文字号/行高 + 段距。
       if (b.para_chars && b.para_chars.length > 0) {
         // 逐段 ceil：每段末行浪费不合并（para_chars 是渲染后的段落，不是源码行）。
@@ -378,6 +636,10 @@ export function estimateHeight(
     case KIND.TABLE:
       return estimateTableHeight(b, m)
     case KIND.ALERT: {
+      if (b.quote_blocks && b.quote_blocks.length > 0) {
+        const baseW = Math.max(1, (m.colW ?? 744) - 31)
+        return flowContainerHeight(b.quote_blocks, true, TABLE_LINE_H, 11, cpl, m, baseW) + 22
+      }
       // 警告框固定 14.5px：padding 11+11 + margin 22；标题 p 与正文 p 同为 14.5×1.7=24.65
       // （`.markdown-alert p` 的 margin:0/line-height 覆盖标题样式）；正文多段无段距。
       // Alert 内容宽度比正文窄 25px（padding 14*2 + border-left 3），行容量单独折算。
@@ -393,7 +655,24 @@ export function estimateHeight(
       return (1 + bodyLines) * TABLE_LINE_H + 22 + 22
     }
     default:
-      return visual * m.lineH + m.gap
+      // 重元素：KaTeX 行间公式块（OTHER）与段落内的行间公式（`$$…$$` 单行）。
+      if (b.heavy_kind === 1 && (b.heavy_content_h ?? 0) > 0) return b.heavy_content_h! + 3 + m.gap
+      if (b.heavy_kind === 3 && (b.heavy_content_h ?? 0) > 0) {
+        const fs = m.fontSize ?? 16.5
+        return Math.max(m.lineH, b.heavy_content_h!) + 0.2 * fs + m.gap
+      }
+      // 含内联图片的段落：图片占位高度 + 文本行（见 mediaContentHeight）；标定时 has_media 段不入样。
+      if ((b.media_count ?? 0) > 0 && (b.media_height ?? 0) > 0) {
+        const colW = m.colW ?? 744
+        const inlineExtra = (b.code_span_count ?? 0) > 0 ? 2.3 : 0
+        return mediaContentHeight(b, est, visual, m.lineH, m.fontSize ?? 16.5, colW) + m.gap + inlineExtra
+      }
+      // 行内图片拿不到尺寸（坏图）：编辑器渲染成 `.img-fail` 行内占位（行盒 = lineH + 18px）。
+      if (b.has_media && (b.media_count ?? 0) === 0) {
+        return Math.max(visual * m.lineH, m.lineH + 18) + m.gap
+      }
+      // 行内代码（padding 1px + border 1px）把所在行盒撑高约 2.3px（实测 50 vs 47.7）。
+      return visual * m.lineH + m.gap + ((b.code_span_count ?? 0) > 0 ? 2.3 : 0)
   }
 }
 
@@ -500,6 +779,14 @@ export class Virtualizer {
   private metrics: EstimateMetrics = { ...DEFAULT_METRICS }
   /** 高度标定是否已经做过（只做一次，见 recalibrate）。 */
   private calibrated = false
+  /** front matter 是否展开：展开时未挂载/relayout 的估算按代码行高（默认折叠 27px）。 */
+  private fmOpen = false
+  /** 标定累计样本（按块下标去重；含图段落/空段不入样）。 */
+  private calibSamples = new Map<number, { chars: number; h: number }>()
+  /** 标定尝试次数（靠近文首且出现新样本才重试；上限防反复重排）。 */
+  private calibAttempts = 0
+  /** 上次尝试的样本签名；没有新样本不重算/不重估。 */
+  private calibSig = ''
   /** 估算误差按块类型累计（诊断用）。 */
   private errByKind = new Map<number, number>()
   private layoutMs = 0
@@ -576,11 +863,51 @@ export class Virtualizer {
     this.u16 = { from: 0, bias: 0 }
     this.off = { from: 0, bias: 0 }
     this.calibrate()
-    this.heights = meta.map((b, i) => estimateHeight(b, this.charsPerLine, this.metrics, i === 0))
+    this.heights = meta.map((b, i) => this.estimateBlock(i, b))
     this.measured = meta.map(() => false)
     this.calibrated = false
+    this.calibSamples.clear()
+    this.calibAttempts = 0
+    this.calibSig = ''
     this.recompute()
     this.update()
+  }
+
+  /**
+   * 块 `i` 的估算高度。front matter 展开时按展开态（代码行高公式）估；
+   * 其余块走公开的 `estimateHeight`（默认折叠 27px）。对外签名保持不变。
+   */
+  private estimateBlock(i: number, b: BlockMeta = this.meta[i]): number {
+    if (b.front_matter && this.fmOpen) {
+      // 展开态：按钮（折叠态实测 27px）+ 代码行高公式（5 行 168.1 → 实测 195）。
+      return estimateHeight({ ...b, front_matter: false }, this.charsPerLine, this.metrics, i === 0) + 27
+    }
+    return estimateHeight(b, this.charsPerLine, this.metrics, i === 0)
+  }
+
+  /**
+   * 同步 front matter 的展开态（main.ts 的 wireFrontMatter / 点击切换时调用）。
+   * 默认折叠 27px；展开且块未挂载/relayout 时按代码行高（如 5 行 168.1）估。
+   * 已挂载块的真实高度优先（`measured` 不会被这里覆盖），main 随后 remeasure。
+   */
+  setFrontMatterOpen(open: boolean): void {
+    if (this.fmOpen === open) return
+    this.fmOpen = open
+    let changed = false
+    for (let i = 0; i < this.meta.length; i++) {
+      if (!this.meta[i].front_matter || this.measured[i]) continue
+      const h = this.estimateBlock(i)
+      const dh = h - this.heights[i]
+      if (dh !== 0) {
+        this.heights[i] = h
+        this.addHeightDelta(i, dh, false)
+        changed = true
+      }
+    }
+    if (changed) {
+      this.spacer.style.height = `${this.yAt(this.meta.length)}px`
+      this.update()
+    }
   }
 
   /** 块 `i` 的像素起点；`i === 块数` 时是总高。 */
@@ -754,6 +1081,10 @@ export class Virtualizer {
     if (i !== undefined) {
       const el = this.nodes.get(i)
       if (!el) return
+      // front matter 也可能在 activateBlock 里被切到展开态：以 DOM 的 fm-collapsed 为准同步。
+      if (this.meta[i]?.front_matter && el.querySelector('.md-fm')) {
+        this.fmOpen = !el.classList.contains('fm-collapsed')
+      }
       this.applyMeasured([{ i, h: el.offsetHeight }])
       return
     }
@@ -777,27 +1108,45 @@ export class Virtualizer {
   /** 返回 true 表示没测过的块全部重估了，偏移表得从头重算。 */
   private recalibrate(measured: { i: number; h: number }[]): boolean {
     if (this.calibrated) return false
-    // 只在**靠近文档开头**时标定：重估所有未测量的块会让整个布局挪动，
-    // 文档中间做这件事 = 用户的滚动位置被挪走几千像素。
-    if (this.scroller.scrollTop > this.scroller.clientHeight * 3) return false
-    const samples: { chars: number; h: number }[] = []
+    // 只在**靠近文档开头**时标定/重标：重估所有未测量的块会让整个布局挪动。
+    // 滚远后锁定（不再等后续样本），避免把用户眼前内容推走。
+    if (this.scroller.scrollTop > this.scroller.clientHeight * 3) {
+      this.calibrated = true
+      return false
+    }
+    let fresh = false
     for (const m of measured) {
       const meta = this.meta[m.i]
       // 用可见字符数反推：长 URL / 标记不再把 cpl 抬高。
       // 含图段落的高度主要是图片（est_chars 不含图片），会把 cpl 拉低 → 不入样。
-      if (meta && meta.kind === KIND.PARAGRAPH && !meta.has_media) {
-        samples.push({ chars: meta.est_chars ?? meta.chars, h: m.h })
-      }
+      if (!meta || meta.kind !== KIND.PARAGRAPH || meta.has_media) continue
+      const chars = meta.est_chars ?? meta.chars
+      if (!(chars > 0)) continue
+      const prev = this.calibSamples.get(m.i)
+      if (prev && prev.chars === chars && prev.h === m.h) continue
+      this.calibSamples.set(m.i, { chars, h: m.h })
+      fresh = true
     }
+    if (!fresh || this.calibSamples.size === 0) return false
+    const samples = [...this.calibSamples.values()]
+    const sig = `${samples.length}:${samples.reduce((a, s) => a + s.chars, 0)}:${samples.reduce((a, s) => a + s.h, 0)}`
+    if (sig === this.calibSig) return false
+    this.calibSig = sig
+    this.calibAttempts++
     const cpl = deriveCharsPerLine(samples, this.metrics, this.charsPerLine)
-    // 样本不够/偏差很小也记一次，避免每次滚动都重试。
-    this.calibrated = true
-    if (cpl == null) return false
+    if (cpl == null) {
+      // fallback 仍自洽或样本不足（如首屏只有短段）：不锁定，后续更长段落出现时允许再标。
+      // 最多尝试 4 次（只在文首、且仅新样本变化时触发），避免反复全篇重估。
+      if (this.calibAttempts >= 4) this.calibrated = true
+      return false
+    }
     this.charsPerLine = cpl
+    // 应用一次 cpl 后锁定，避免短段→长段→更长段连续重排。
+    this.calibrated = true
     // 没测过的块按新系数重估（测过的用真实高度，不动）。从低到高，尾部平移能叠成一次。
     for (let i = 0; i < this.meta.length; i++) {
       if (this.measured[i]) continue
-      const h = estimateHeight(this.meta[i], cpl, this.metrics, i === 0)
+      const h = this.estimateBlock(i)
       const dh = h - this.heights[i]
       this.heights[i] = h
       // 批量：偏移逐块改，样式最后统一写一次。
@@ -839,7 +1188,7 @@ export class Virtualizer {
       const meta = this.meta[j]
       if (!meta) continue
       out.push(
-        `#${j} k${meta.kind} l${meta.lines} c${meta.chars}${meta.est_chars !== undefined ? ` e${meta.est_chars}` : ''} 估${estimateHeight(meta, this.charsPerLine, this.metrics, j === 0)} 实${el.offsetHeight}`,
+        `#${j} k${meta.kind} l${meta.lines} c${meta.chars}${meta.est_chars !== undefined ? ` e${meta.est_chars}` : ''} 估${this.estimateBlock(j)} 实${el.offsetHeight}`,
       )
     }
     return out
@@ -939,9 +1288,12 @@ export class Virtualizer {
     const st = this.scroller.scrollTop
     const anchor = Math.min(n - 1, Math.max(0, this.indexAt(st)))
     const delta = st - this.yAt(anchor)
-    this.heights = this.meta.map((b, i) => estimateHeight(b, this.charsPerLine, this.metrics, i === 0))
+    this.heights = this.meta.map((b, i) => this.estimateBlock(i, b))
     this.measured = this.meta.map(() => false)
     this.calibrated = false
+    this.calibSamples.clear()
+    this.calibAttempts = 0
+    this.calibSig = ''
     // 已挂载的块保留真实高度：字体/版心变化后它们的新高度必须重新量，
     // 否则（尤其是 Mermaid 这种异步长高的块）后面的块仍按估算位置摆 → 文字重叠。
     for (const [i, el] of this.nodes) {
@@ -1123,7 +1475,7 @@ export class Virtualizer {
       // 高度先沿用实测；patch 后 offsetHeight 再校正。避免每键用估算抖动滚动条。
       for (let i = 0; i < inserted.length; i++) {
         if (!this.measured[at + i]) {
-          const h = estimateHeight(inserted[i], this.charsPerLine, this.metrics, at + i === 0)
+          const h = this.estimateBlock(at + i, inserted[i])
           const dh = h - this.heights[at + i]
           this.heights[at + i] = h
           this.addHeightDelta(at + i, dh)
@@ -1133,7 +1485,7 @@ export class Virtualizer {
       this.heights.splice(
         at,
         removed,
-        ...inserted.map((b, k) => estimateHeight(b, this.charsPerLine, this.metrics, at + k === 0)),
+        ...inserted.map((b, k) => this.estimateBlock(at + k, b)),
       )
       this.measured.splice(at, removed, ...inserted.map(() => false))
       this.recomputeFrom(at)
