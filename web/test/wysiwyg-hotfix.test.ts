@@ -130,12 +130,23 @@ console.log('tab-full ok')
 
 
 // 第三轮：原生 <details> toggle 不冒泡 → 捕获监听 remeasure 当前块，否则展开正文被下一块盖住
+// 第四轮：toggle 把 open 写回块源码（mutateBlock 正常 edit 队列）；memo 只作只读/写回在途兜底，写回成功后删除。
 {
   const tg = between(main, "content.addEventListener(\n    'toggle'", "content.addEventListener('dragover'")
   assert.ok(/el\.tagName !== 'DETAILS'/.test(tg) && /closest\('\.blk'\)/.test(tg) && /v\?\.remeasure\(idx\)/.test(tg), 'details toggle must remeasure its block')
   assert.ok(/true,\s*\n\s*\)/.test(tg), 'toggle listener must use capture (toggle does not bubble)')
-  assert.ok(/rememberDetailsOpen\(blk, el as HTMLDetailsElement\)/.test(tg), 'toggle must remember runtime open state')
+  assert.ok(/rememberDetailsOpen\(blk, d\)/.test(tg), 'toggle must remember runtime open state')
+  assert.ok(/if \(!readOnly\) writeDetailsOpen\(blk, d, idx\)/.test(tg), 'user toggle must write open back to source unless read-only')
+  const w = between(main, 'function writeDetailsOpen(', 'function wireInput()')
+  assert.ok(/mutateBlock\(/.test(w) && /setDetailsOpenInSource\(src, ord, want\)/.test(w) && /detailsCaretAfter\(src, next, ord, caretRaw\)/.test(w), 'details writeback must go through mutateBlock/setDetailsOpenInSource and preserve caret')
+  assert.ok(/detailsOpenMemo\.delete\(key\)/.test(w) && /detailsPending/.test(w), 'memo must be dropped after successful writeback (source becomes authority)')
+  const restore = between(main, 'function restoreDetailsOpen(', 'function writeDetailsOpen(')
+  assert.ok(/detailsProgrammatic\.set\(d, want\)/.test(restore), 'programmatic restore must mark details so its toggle event is not written back')
+  assert.ok(/detailsProgrammatic\.get\(d\)/.test(tg) && /if \(d\.open === prog\) return/.test(tg), 'toggle listener must skip programmatic restores (but not synthetic .click())')
+  assert.ok(!/isTrusted/.test(tg), 'must not gate on isTrusted: synthetic .click() should also write source')
   const mount = between(main, '(el, i) => {', '// 专注模式：重挂当下')
   assert.ok(/restoreDetailsOpen\(el, i\)/.test(mount) && /detailsOpenMemo/.test(main), 'onMount must restore details open state before remeasure')
+  const src = read('../src/details-source.ts')
+  assert.ok(/export function scanDetailsTags\(/.test(src) && /export function setDetailsOpenInSource\(/.test(src) && /export function detailsCaretAfter\(/.test(src), 'details source helpers exist')
   console.log('details-toggle ok')
 }

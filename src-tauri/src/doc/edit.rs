@@ -417,6 +417,21 @@ enum MergeTail {
     Delete,
 }
 
+/// 一次编辑的合并模式（CORE-13；第四轮新增 `Seed`）。
+///
+/// - `Off`：单独成帧，并清空合并链（旧 `edit` / 粘贴 / IME 确认 / 结构编辑）。
+/// - `Merge`：可合并形状（单字符纯插入/删除）就并入上一帧；否则按新链首帧处理（旧 `merge=true`）。
+/// - `Seed`：**不**并入上一帧（强制断开旧链），但本次编辑若是单字符纯插入/删除，
+///   就作为新合并链的首帧——后续 `Merge` 的连续键入/删字会并进这一帧。
+///   用于「切标签回来后的第一笔」：既不把切走前 A 的 burst 并进来，又让回来后的 `c`+`d`+`e` 仍是同一帧。
+///   非可合并形状的 `Seed` 等价于 `Off`（绝不把多字/IME/粘贴/换行/选区替换开启合并链）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MergeMode {
+    Off,
+    Merge,
+    Seed,
+}
+
 /// 一次简单插入：纯插入一个字符、不含换行。
 fn simple_insert(removed: &str, inserted: &str) -> bool {
     removed.is_empty()
@@ -497,6 +512,15 @@ impl Editor {
     /// - undo / redo、非 merge 编辑之后，合并链清空（下一键重新开一组）；
     /// - 合并只改栈顶那一帧，栈长度不增长（不会提前挤掉 1024 步上限里的旧历史）。
     pub fn edit_with_merge(&mut self, start: u32, end: u32, text: &str, merge: bool) -> EditOut {
+        let mode = if merge { MergeMode::Merge } else { MergeMode::Off };
+        self.edit_with_mode(start, end, text, mode)
+    }
+
+    /// 合并模式完整接口：`Off` / `Merge` / `Seed`（见 [`MergeMode`]）。
+    ///
+    /// `Seed` 仅对单字符纯插入/纯删除开启新合并链；它不读取上一帧，因此切标签回来后
+    /// 第一笔 `c` 单独成帧（不并入切走前 `ab`），紧接着的 `d`/`e` 以 `Merge` 并入 `c` → `cde` 一帧。
+    pub fn edit_with_mode(&mut self, start: u32, end: u32, text: &str, mode: MergeMode) -> EditOut {
         let sb = self.doc.utf16_to_byte(start as usize);
         let eb = self.doc.utf16_to_byte(end as usize).max(sb);
         let removed = self.doc.text()[sb..eb].to_string();
@@ -508,7 +532,8 @@ impl Editor {
         }
 
         let mut merged = false;
-        if merge {
+        // Seed 不尝试并入上一帧（旧链一律断开）；只在尾部把本次新帧设为新链首帧。
+        if mode == MergeMode::Merge {
             let kind = if simple_insert(&removed, &inserted) {
                 Some(MergeTail::Insert)
             } else if simple_delete(&removed, &inserted) {
@@ -557,22 +582,23 @@ impl Editor {
             }
         }
         self.redo.clear();
-        self.merge_tail = if !merge {
-            None
-        } else if merged {
-            self.merge_tail
-        } else {
-            // 新一帧：只有简单单字符插入/删除才开启合并链
-            let last = self.undo.last();
-            last.and_then(|ch| {
-                if simple_insert(&ch.removed, &ch.inserted) {
-                    Some(MergeTail::Insert)
-                } else if simple_delete(&ch.removed, &ch.inserted) {
-                    Some(MergeTail::Delete)
-                } else {
-                    None
-                }
-            })
+        self.merge_tail = match mode {
+            MergeMode::Off => None,
+            MergeMode::Merge if merged => self.merge_tail,
+            // Merge（未并上，新一帧）与 Seed（强制新一帧）：只有本帧是简单单字符插入/删除才开启新合并链；
+            // 多字/换行/选区替换/IME 粘贴等形状 → None（Seed 也绝不能把不可合并的帧变成链首）。
+            MergeMode::Merge | MergeMode::Seed => {
+                let last = self.undo.last();
+                last.and_then(|ch| {
+                    if simple_insert(&ch.removed, &ch.inserted) {
+                        Some(MergeTail::Insert)
+                    } else if simple_delete(&ch.removed, &ch.inserted) {
+                        Some(MergeTail::Delete)
+                    } else {
+                        None
+                    }
+                })
+            }
         };
         out
     }
@@ -2799,6 +2825,220 @@ mod tests {
         assert_eq!(e.doc.text(), "你好", "一次撤销应还原两个中文字");
         e.undo().unwrap();
         assert_eq!(e.doc.text(), "");
+    }
+
+    /// 第四轮：切标签回来第一笔 `Seed` 断旧链并开启新链；后续 `Merge` 并入新帧（A ab | 回 A cde）。
+    #[test]
+    fn 切标签回来首帧seed不并旧链且后续合并() {
+        let mut e = Editor::new("");
+        e.edit_with_mode(0, 0, "a", MergeMode::Merge);
+        e.edit_with_mode(1, 1, "b", MergeMode::Merge);
+        assert_eq!(e.doc.text(), "ab");
+        assert_eq!(e.undo.len(), 1, "a+b 一帧");
+
+        // 切走再回来：第一笔 c 用 Seed —— 不能并进旧帧 ab，但 c 成为新链首帧
+        e.edit_with_mode(2, 2, "c", MergeMode::Seed);
+        assert_eq!(e.doc.text(), "abc");
+        assert_eq!(e.undo.len(), 2, "Seed 必须断开旧链（c 单独成帧）");
+        // 后续普通单字 Merge 并入 c → cde 一帧
+        e.edit_with_mode(3, 3, "d", MergeMode::Merge);
+        e.edit_with_mode(4, 4, "e", MergeMode::Merge);
+        assert_eq!(e.doc.text(), "abcde");
+        assert_eq!(e.undo.len(), 2, "c+d+e 应为新链一帧");
+        e.undo().unwrap();
+        assert_eq!(e.doc.text(), "ab", "undo1 只撤销切回后输入的 cde");
+        e.undo().unwrap();
+        assert_eq!(e.doc.text(), "", "undo2 再撤销切走前的 ab");
+        e.redo().unwrap();
+        assert_eq!(e.doc.text(), "ab");
+        e.redo().unwrap();
+        assert_eq!(e.doc.text(), "abcde");
+
+        // 旧 merge 布尔接口语义不变：merge=true 仍会并入上一帧
+        let mut old = Editor::new("");
+        old.edit_with_merge(0, 0, "a", true);
+        old.edit_with_merge(1, 1, "b", true);
+        assert_eq!(old.undo.len(), 1);
+    }
+
+    /// 第四轮：`Seed` 对删除链同样生效（断旧删除链，新删除帧后续并入）。
+    #[test]
+    fn seed删除链断开旧帧并开启新删除帧() {
+        let mut e = Editor::new("abcdef");
+        e.edit_with_mode(5, 6, "", MergeMode::Merge); // 删 f
+        e.edit_with_mode(4, 5, "", MergeMode::Merge); // 删 e → ef 合并
+        assert_eq!(e.doc.text(), "abcd");
+        assert_eq!(e.undo.len(), 1, "e+f 删除一帧");
+        e.edit_with_mode(3, 4, "", MergeMode::Seed); // 切回后删 d：不并进 ef
+        assert_eq!(e.doc.text(), "abc");
+        assert_eq!(e.undo.len(), 2, "Seed 删除必须断开旧删除链");
+        e.edit_with_mode(2, 3, "", MergeMode::Merge); // 删 c → 并入 d 帧
+        assert_eq!(e.doc.text(), "ab");
+        assert_eq!(e.undo.len(), 2, "c+d 新删除帧");
+        e.undo().unwrap();
+        assert_eq!(e.doc.text(), "abcd", "undo1 恢复 cd");
+        e.undo().unwrap();
+        assert_eq!(e.doc.text(), "abcdef", "undo2 恢复 ef");
+    }
+
+    /// 第四轮：`Seed` 只能由单字符纯插入/删除开启新链；多字/换行/选区替换的 Seed 等价 Off（清链）。
+    #[test]
+    fn seed非可合并形状不开启链() {
+        let mut e = Editor::new("");
+        e.edit_with_mode(0, 0, "a", MergeMode::Merge);
+        e.edit_with_mode(1, 1, "b", MergeMode::Merge);
+        assert_eq!(e.undo.len(), 1);
+
+        // 多字（粘贴/IME）的 Seed：单独一帧，且不能把后面的单字并进这一帧
+        e.edit_with_mode(2, 2, "XY", MergeMode::Seed);
+        assert_eq!(e.undo.len(), 2, "多字 Seed 单独一帧");
+        e.edit_with_mode(4, 4, "c", MergeMode::Merge);
+        assert_eq!(e.undo.len(), 3, "多字帧不是合并链首帧：c 必须另起一帧");
+        e.edit_with_mode(5, 5, "d", MergeMode::Merge);
+        assert_eq!(e.undo.len(), 3, "c+d 一帧");
+        assert_eq!(e.doc.text(), "abXYcd");
+        e.undo().unwrap();
+        assert_eq!(e.doc.text(), "abXY");
+        e.undo().unwrap();
+        assert_eq!(e.doc.text(), "ab");
+        e.undo().unwrap();
+        assert_eq!(e.doc.text(), "");
+
+        // 换行 Seed + 选区替换 Seed 都不能开启链
+        let mut e = Editor::new("abcdef");
+        e.edit_with_mode(0, 0, "\n", MergeMode::Seed); // 换行不是单字符可合并形状
+        e.edit_with_mode(1, 1, "x", MergeMode::Merge);
+        assert_eq!(e.undo.len(), 2, "换行 Seed 后 x 不应并入换行帧");
+        e.edit_with_mode(1, 2, "Z", MergeMode::Seed); // 选区替换
+        assert_eq!(e.undo.len(), 3);
+        e.edit_with_mode(2, 2, "y", MergeMode::Merge);
+        assert_eq!(e.undo.len(), 4, "选区替换 Seed 后 y 不应并进替换帧");
+    }
+
+    /// 第四轮：`Seed` 后 undo/redo/换行清尾；redo 被新 Seed 清掉，不复活旧帧。
+    #[test]
+    fn seed与undo_redo_换行清尾() {
+        let mut e = Editor::new("");
+        e.edit_with_mode(0, 0, "a", MergeMode::Seed); // 空文档首笔 Seed：自己的新帧
+        e.edit_with_mode(1, 1, "b", MergeMode::Merge);
+        assert_eq!(e.undo.len(), 1, "首笔 Seed + Merge 一帧");
+        e.edit_with_mode(2, 2, "\n", MergeMode::Merge); // 换行：单独一帧并清尾
+        e.edit_with_mode(3, 3, "c", MergeMode::Seed);
+        e.edit_with_mode(4, 4, "d", MergeMode::Merge);
+        assert_eq!(e.undo.len(), 3, "ab | 换行 | cd");
+        e.undo().unwrap();
+        assert_eq!(e.doc.text(), "ab\n");
+        e.undo().unwrap();
+        assert_eq!(e.doc.text(), "ab");
+        assert!(e.can_redo());
+        // undo 后 Seed 新输入：必须清 redo、不能并进更早的帧
+        e.edit_with_mode(2, 2, "x", MergeMode::Seed);
+        assert!(!e.can_redo(), "新 Seed 编辑必须清 redo");
+        e.edit_with_mode(3, 3, "y", MergeMode::Merge);
+        assert_eq!(e.undo.len(), 2, "x+y 一帧（不并进 ab）");
+        e.undo().unwrap();
+        assert_eq!(e.doc.text(), "ab", "undo1 只撤销 xy");
+        e.undo().unwrap();
+        assert_eq!(e.doc.text(), "", "undo2 撤销 ab");
+    }
+
+    /// 第四轮：`<details>` 展开写回 `open` 的源码编辑——1 块、Rust 重渲染保留 open、正文编辑/撤销/重开一致。
+    #[test]
+    fn details写回open后重渲染与撤销重开一致() {
+        let src = "<details>\n<summary>标题</summary>\n\n内容一段\n\n</details>";
+        let mut e = Editor::new(src);
+        let at = utf16_len("<details") as u32;
+        let out = e.edit(at, at, " open");
+        assert_eq!(
+            e.doc.text(),
+            "<details open>\n<summary>标题</summary>\n\n内容一段\n\n</details>"
+        );
+        assert_eq!(e.index.len(), 1, "写回 open 后仍是一个 details 块");
+        assert_eq!(out.block_count, 1);
+        let html = e.blocks_html(0, 1);
+        assert!(
+            html[0].contains("<details data-src=\"0:") && html[0].contains(" open>"),
+            "{html:?}"
+        );
+        assert!(
+            html[0].contains("<summary>标题</summary>")
+                && html[0].contains("<p data-src=\"")
+                && html[0].contains("内容一段")
+                && html[0].contains("</details>"),
+            "{html:?}"
+        );
+
+        // 编辑正文：展开状态（源码 open）保持、块数不变
+        let body_end = utf16_len("<details open>\n<summary>标题</summary>\n\n内容一段") as u32;
+        let out2 = e.edit(body_end, body_end, "XY");
+        assert_eq!(
+            e.doc.text(),
+            "<details open>\n<summary>标题</summary>\n\n内容一段XY\n\n</details>"
+        );
+        assert_eq!(e.index.len(), 1, "正文编辑后仍 1 块");
+        assert_eq!(out2.block_count, 1);
+        let html2 = e.blocks_html(0, 1);
+        assert!(
+            html2[0].contains(" open>")
+                && html2[0].contains("内容一段XY")
+                && html2[0].contains("</details>"),
+            "{html2:?}"
+        );
+
+        // undo 正文 → open 仍在；再 undo open → 回到无 open 原始源码、仍 1 块、渲染闭合
+        e.undo().unwrap();
+        assert_eq!(
+            e.doc.text(),
+            "<details open>\n<summary>标题</summary>\n\n内容一段\n\n</details>"
+        );
+        e.undo().unwrap();
+        assert_eq!(e.doc.text(), src, "undo 应恢复无 open 的原始源码");
+        assert_eq!(e.index.len(), 1);
+        let html3 = e.blocks_html(0, 1);
+        assert!(
+            !html3[0].contains(" open>")
+                && html3[0].contains("<details data-src=\"0:")
+                && html3[0].contains("内容一段")
+                && html3[0].contains("</details>"),
+            "{html3:?}"
+        );
+        // redo → open 恢复；重新打开文档（新 Editor 读同一源码）仍保持 open
+        e.redo().unwrap();
+        assert_eq!(
+            e.doc.text(),
+            "<details open>\n<summary>标题</summary>\n\n内容一段\n\n</details>"
+        );
+        let reopened = Editor::new(e.doc.text());
+        assert_eq!(reopened.index.len(), 1);
+        let html4 = reopened.blocks_html(0, 1);
+        assert!(
+            html4[0].contains(" open>")
+                && html4[0].contains("<details data-src=\"0:")
+                && html4[0].contains("内容一段")
+                && html4[0].contains("</details>"),
+            "{html4:?}"
+        );
+
+        // 关闭：移除 open 属性 → 渲染闭合 → undo 恢复 open
+        let mut c = Editor::new("<details open>\n<summary>标题</summary>\n\n内容一段\n\n</details>");
+        c.edit(8, 13, "");
+        assert_eq!(
+            c.doc.text(),
+            "<details>\n<summary>标题</summary>\n\n内容一段\n\n</details>"
+        );
+        let closed_html = c.blocks_html(0, 1);
+        assert!(
+            !closed_html[0].contains(" open>")
+                && closed_html[0].contains("<details data-src=\"0:")
+                && closed_html[0].contains("</details>"),
+            "{closed_html:?}"
+        );
+        c.undo().unwrap();
+        assert!(
+            c.doc.text().starts_with("<details open>"),
+            "undo 应恢复 open 属性: {:?}",
+            c.doc.text()
+        );
     }
 
     #[test]

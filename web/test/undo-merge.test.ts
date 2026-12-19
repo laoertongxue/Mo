@@ -1,7 +1,7 @@
 // CORE-13：连续单字输入/退格合并为一帧撤销——前端 burst 判据 + 跨层接线守卫。
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { burstMerge, isBurstEdit, isNoopEdit } from '../src/edit-burst.ts'
+import { burstMerge, burstMode, isBurstEdit, isNoopEdit } from '../src/edit-burst.ts'
 
 assert.equal(isBurstEdit('', { start: 0, end: 0, text: 'a' }), true)
 assert.equal(isBurstEdit('ab', { start: 2, end: 2, text: 'c' }), true)
@@ -30,21 +30,35 @@ assert.equal(isNoopEdit('hello', { start: 5, end: 5, text: '' }), true, '空插�
 assert.equal(isNoopEdit('hello', { start: 5, end: 5, text: 'x' }), false)
 assert.equal(isNoopEdit('hello', { start: 4, end: 5, text: '' }), false)
 
+// 第四轮：seed 三态。只有「input + 单字符纯插入/纯删除」在切标签回来时能 seed；IME/粘贴/多字/换行/选区替换一律 off。
+assert.equal(burstMode('input', 'ab', { start: 2, end: 2, text: 'c' }, false), 'merge')
+assert.equal(burstMode('input', 'ab', { start: 2, end: 2, text: 'c' }, true), 'seed', '切回后单字键入 → seed 断旧链开新链')
+assert.equal(burstMode('input', 'ab', { start: 1, end: 2, text: '' }, true), 'seed', '切回后单字 Backspace → seed')
+assert.equal(burstMode('input', 'ab', { start: 1, end: 2, text: '' }, false), 'merge')
+assert.equal(burstMode('input', 'ab', { start: 2, end: 2, text: 'XY' }, true), 'off', '多字即使 seed 也不开链')
+assert.equal(burstMode('ime-confirm', 'ab', { start: 2, end: 2, text: 'c' }, true), 'off', 'IME 确认不 seed')
+assert.equal(burstMode('paste', 'ab', { start: 2, end: 2, text: 'c' }, true), 'off', '粘贴不 seed')
+assert.equal(burstMode('input', 'a\nb', { start: 2, end: 2, text: '\n' }, true), 'off', '换行不 seed')
+assert.equal(burstMode('input', 'abc', { start: 1, end: 2, text: 'X' }, true), 'off', '选区替换不 seed')
+assert.equal(burstMerge('input', 'ab', { start: 2, end: 2, text: 'c' }), true, '无 seed 时 burstMerge 兼容仍为 true')
+assert.equal(burstMerge('ime-confirm', 'ab', { start: 2, end: 2, text: 'c' }), false)
+
 const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
 const commitInput = main.slice(main.indexOf('async function commitInput('), main.indexOf('async function commitSource('))
-assert.ok(/const merge = !takeBreakMerge\(\) && burstMerge\(reason, baseNorm, d\)/.test(commitInput), 'commitInput merge = reason-aware burst, broken after tab switch')
+assert.ok(/const seed = takeMergeSeed\(\)\s*const mode = burstMode\(reason, baseNorm, d, seed\)\s*const merge = mode === 'merge'\s*const mergeSeed = mode === 'seed'/.test(commitInput), 'commitInput uses three-state burstMode with one-shot seed after tab switch')
 assert.ok(/if \(!d \|\| isNoopEdit\(baseNorm, d\)\) return/.test(commitInput), 'commitInput must short-circuit no-op edits')
-assert.ok(/invoke<EditOut>\('edit', \{[\s\S]*?text: inserted,\s*merge,/.test(commitInput), 'commitInput must send merge flag')
+assert.ok(/invoke<EditOut>\('edit', \{[\s\S]*?text: inserted,\s*merge,\s*mergeSeed,/.test(commitInput), 'commitInput must send merge + mergeSeed flags')
 assert.ok(/async function commitInput\(tab: string, block: number, whole: boolean, value: string, t0: number, reason: BurstReason = 'input'\)/.test(main), 'commitInput must receive input reason')
 const onInput = main.slice(main.indexOf('onInput: (value, sel, reason) => {'), main.indexOf('onKey: (e) => onKey(e)'))
 assert.ok(/commitInput\(tab, block, whole, value, t0, reason\)/.test(onInput), 'onInput must forward reason to commitInput')
 const commitSource = main.slice(main.indexOf('async function commitSource('), main.indexOf('/** 源码框不经过代理差分的那些编辑'))
-assert.ok(/const merge = !takeBreakMerge\(\) && burstMerge\(reason, baseNorm, d\)/.test(commitSource), 'commitSource must use reason-aware burst + tab break')
-assert.ok(/invoke<EditOut>\('edit', \{ tab, start, end, text, merge \}\)/.test(commitSource), 'commitSource must send merge flag')
+assert.ok(/const seed = takeMergeSeed\(\)\s*const mode = burstMode\(reason, baseNorm, d, seed\)\s*const merge = mode === 'merge'\s*const mergeSeed = mode === 'seed'/.test(commitSource), 'commitSource must use three-state burstMode + one-shot seed')
+assert.ok(/invoke<EditOut>\('edit', \{ tab, start, end, text, merge, mergeSeed \}\)/.test(commitSource), 'commitSource must send merge + mergeSeed flags')
 assert.ok(/if \(!d \|\| isNoopEdit\(baseNorm, d\)\) return/.test(commitSource), 'commitSource must short-circuit no-op edits')
 const gotoTab = main.slice(main.indexOf('async function gotoTab('), main.indexOf('/** 关掉标签页。'))
-assert.ok(/if \(switched\) \{\s*breakMergeNext = mergeOpenTabs\.has\(target\.id\)/.test(gotoTab), 'switching tab must break the merge chain only when target tab still has an open chain')
-assert.ok(/if \(merge\) mergeOpenTabs\.add\(tab\)/.test(main.slice(main.indexOf('async function commitInput('), main.indexOf('async function commitSource('))), 'commitInput must record open chain after merge edit')
+assert.ok(/if \(switched\) \{\s*mergeSeedNext = mergeOpenTabs\.has\(target\.id\)/.test(gotoTab), 'switching tab seeds the next edit only when target tab still has an open chain')
+assert.ok(/if \(mode !== 'off'\) mergeOpenTabs\.add\(tab\)/.test(main.slice(main.indexOf('async function commitInput('), main.indexOf('async function commitSource('))), 'commitInput must record open chain after merge or seed edit')
+assert.ok(/if \(mode !== 'off'\) mergeOpenTabs\.add\(tab\)/.test(commitSource), 'commitSource must record open chain after merge or seed edit')
 assert.ok(/mergeOpenTabs\.delete\(origin\)/.test(main.slice(main.indexOf('function applyEdit('), main.indexOf('/** 跨块选择状态'))), 'non-commit edits must clear open chain')
 // 粘贴来源识别：beforeinput.inputType 一次性标记 → Proxy 把 input 标成 paste（单字粘贴也不合并）
 const proxy = readFileSync(new URL('../src/proxy.ts', import.meta.url), 'utf8')
@@ -55,8 +69,10 @@ assert.ok(/queueSourceCommit\(srcMode\.value, 'ime-confirm'\)/.test(srcMode), 's
 assert.ok(/srcPaste/.test(srcMode) && /pasted \? 'paste' : 'input'/.test(srcMode), 'source paste must be classified')
 // 结构/命令类 edit 默认不传 merge（undefined/false = 逐帧）
 const lib = readFileSync(new URL('../../src-tauri/src/lib.rs', import.meta.url), 'utf8')
-assert.ok(/fn edit\([\s\S]{0,300}merge:\s*Option<bool>/.test(lib), 'Tauri edit command needs optional merge arg')
-assert.ok(/let merge = merge\.unwrap_or\(false\)/.test(lib) && /edit_with_merge\(start,\s*end,\s*&text,\s*merge\)/.test(lib), 'edit command must call edit_with_merge(..., merge.unwrap_or(false))')
+assert.ok(/fn edit\([\s\S]{0,400}merge:\s*Option<bool>,\s*merge_seed:\s*Option<bool>/.test(lib), 'Tauri edit command needs optional merge + merge_seed args')
+assert.ok(/MergeMode::Seed/.test(lib) && /MergeMode::Merge/.test(lib) && /edit_with_mode\(start,\s*end,\s*&text,\s*mode\)/.test(lib), 'edit command maps merge_seed to MergeMode::Seed and calls edit_with_mode')
 const edit = readFileSync(new URL('../../src-tauri/src/doc/edit.rs', import.meta.url), 'utf8')
-assert.ok(/pub fn edit_with_merge\(/.test(edit) && /pub fn edit\(/.test(edit), 'Editor needs edit + edit_with_merge')
+assert.ok(/pub fn edit_with_merge\(/.test(edit) && /pub fn edit_with_mode\(/.test(edit) && /pub fn edit\(/.test(edit), 'Editor needs edit + edit_with_merge + edit_with_mode')
+assert.ok(/pub enum MergeMode\s*\{[\s\S]*?Off,[\s\S]*?Merge,[\s\S]*?Seed,/.test(edit), 'MergeMode must have Off/Merge/Seed')
+assert.ok(/mode == MergeMode::Merge/.test(edit) && /MergeMode::Seed =>/.test(edit), 'Seed must skip merge attempt but seed new chain at tail')
 console.log('undo-merge ok')

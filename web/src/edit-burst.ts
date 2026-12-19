@@ -20,12 +20,31 @@ export function isBurstEdit(
 /** 输入来源是否允许并入上一帧：只有真正的连续键入（非 IME 确认、非粘贴）才合并。 */
 export type BurstReason = 'input' | 'ime-confirm' | 'paste'
 
+/**
+ * 一次 edit 的合并模式（与 Rust `MergeMode` 三态对应）：
+ * - `off`：单独成帧并清合并链（IME 确认、粘贴、多字/换行/选区替换、结构编辑）；
+ * - `merge`：连续单字键入/删字 → 并入上一帧（没有链时 Rust 会以本帧开新链）；
+ * - `seed`：切标签回来后第一笔可合并形状——断旧链、本帧作新链首帧，
+ *   于是 `c`+`d`+`e` 是同一帧，而不把切走前 A 的 `ab` 并进来。
+ */
+export type BurstMode = 'off' | 'merge' | 'seed'
+
+export function burstMode(
+  reason: BurstReason,
+  baseNorm: string,
+  d: { start: number; end: number; text: string },
+  seed = false,
+): BurstMode {
+  if (reason !== 'input' || !isBurstEdit(baseNorm, d)) return 'off'
+  return seed ? 'seed' : 'merge'
+}
+
 export function burstMerge(
   reason: BurstReason,
   baseNorm: string,
   d: { start: number; end: number; text: string },
 ): boolean {
-  return reason === 'input' && isBurstEdit(baseNorm, d)
+  return burstMode(reason, baseNorm, d) === 'merge'
 }
 
 /** 空 no-op 编辑（base 区间与替换文本相同）：不要发给 Rust，避免压入空撤销帧。 */

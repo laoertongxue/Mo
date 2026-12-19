@@ -64,7 +64,8 @@ import {
 import { foldEqIn } from './eq-fold'
 import { enhanceWikilinks, finalizeExportStage } from './render-post'
 import { planBlockMove } from './block-move'
-import { burstMerge, isNoopEdit, type BurstReason } from './edit-burst'
+import { burstMode, isNoopEdit, type BurstReason } from './edit-burst'
+import { detailsCaretAfter, setDetailsOpenInSource } from './details-source'
 import { proxyAnchorFor } from './ime-overlay'
 import { clampCaretOffset, visualEndOffset, visualStartOffset } from './caret-entry'
 import { replaceWithReveal } from './inline-reveal'
@@ -1205,15 +1206,17 @@ function syncTopbarHeight() {
 }
 
 /**
- * 切标签后的下一笔 edit 必须 merge=false：Rust 的合并链是 per-Editor 的，
- * 不切断的话回 A 再打一个字会把切走前 A 的 burst 一起合并（一次撤销删掉切走前的字）。
- * 只有目标标签还有未闭合的合并链时才切（新标签/刚 IME 确认/刚撤销后没有链，不必把首字单独成帧）。
+ * 切标签后的下一笔 edit 要断旧合并链：Rust 的合并链是 per-Editor 的，
+ * 不断的话回 A 再打一个字会把切走前 A 的 burst 一起合并（一次撤销删掉切走前的字）。
+ * 第四轮起不是简单 `merge=false`（那会把回来后第一字孤立成帧），而是 one-shot `seed`：
+ * `merge=false` 断旧链 + 本次单字作为新链首帧，后续 `c`+`d`+`e` 仍并成一帧 `cde`。
+ * 只有目标标签还有未闭合的合并链时才 seed（新标签/刚 IME 确认/刚撤销后没有链，不必特殊处理）。
  */
-let breakMergeNext = false
+let mergeSeedNext = false
 const mergeOpenTabs = new Set<string>()
-function takeBreakMerge(): boolean {
-  const v = breakMergeNext
-  breakMergeNext = false
+function takeMergeSeed(): boolean {
+  const v = mergeSeedNext
+  mergeSeedNext = false
   return v
 }
 
@@ -1225,7 +1228,7 @@ async function gotoTab(id: string): Promise<void> {
   if (!target) return
   const switched = id !== curId
   if (switched) {
-    breakMergeNext = mergeOpenTabs.has(target.id)
+    mergeSeedNext = mergeOpenTabs.has(target.id)
     snapshot()
     curId = id
     restore(target)
@@ -2265,13 +2268,20 @@ function rememberRecent(path: string) {
 // --- 输入接线 -----------------------------------------------------------
 
 /**
- * `<details>` 的 open 是 DOM 状态，不进 Markdown 源码；块内编辑触发重渲染后默认回到源码态（闭合），
- * 用户每打一个字就被折叠、正文不可见。按「文档路径+块序号+details 顺序+summary 文本」记住运行时
- * 展开态，重挂时恢复并 remeasure；改 summary 文本后 key 变化不再套用旧状态。
+ * `<details>` 的 open 写回块源码（真实编辑，可撤销/持久/重开保持）；运行时 memo 仍保留为兜底：
+ * - 只读模式：不能写源码，用 memo 跨重渲染/重挂保留用户展开态；
+ * - 写回在途（用户刚切换、edit 尚未落地重渲染）：memo 保证 DOM 不先折回；写回成功后清 memo，
+ *   之后以源码 open 为准（撤销/重做/重开文档都跟源码，不被旧 memo 覆盖）。
+ * key = 标签 id + 文档路径 + 块序号 + details 顺序 + summary 文本；改 summary/换文档/切标签不套旧态。
  */
 const detailsOpenMemo = new Map<string, boolean>()
+/** 程序性恢复（memo→DOM）写 open 时登记目标值：toggle 事件看到 d.open 仍等于它 → 是恢复，不写源码。 */
+const detailsProgrammatic = new WeakMap<HTMLDetailsElement, boolean>()
+/** 写回在途计数：期间保留 memo 做过渡兜底；全部落地成功后删 memo，交给源码。 */
+const detailsPending = new Map<string, { n: number; failed: boolean; outcome: 'none' | 'applied' | 'matched' | 'missing' }>()
 function detailsMemoKey(blkIndex: number, ord: number, summary: string): string {
-  return `${docPath}\u0000${blkIndex}\u0000${ord}\u0000${summary}`
+  // 带标签 id：不同未保存标签 docPath 都是空串，不能把 A 的只读展开态套到 B 的同序号 details 上。
+  return `${tid()}\u0000${docPath}\u0000${blkIndex}\u0000${ord}\u0000${summary}`
 }
 function detailsSummary(d: HTMLDetailsElement): string {
   return d.querySelector(':scope > summary')?.textContent ?? ''
@@ -2291,11 +2301,66 @@ function restoreDetailsOpen(el: HTMLElement, index: number): boolean {
     if (!detailsOpenMemo.has(key)) return
     const want = detailsOpenMemo.get(key)!
     if (d.open !== want) {
+      // 登记程序性目标：随后排队的 toggle 事件会看到 d.open === 目标 → 判为恢复，不写源码。
+      detailsProgrammatic.set(d, want)
       d.open = want
       changed = true
     }
   })
   return changed
+}
+
+/**
+ * 用户切换 `<details>` → 把 `open` 布尔属性写回该块源码（ord 按 DOM 文档序对真实开标签）。
+ * 走 mutateBlock 的正常 edit 队列（Rust 重渲染后源码/索引都是新状态；可撤销）。
+ * 纯属性展开不改正文：保留点击处光标（整块替换 edit 默认会把 caret 放块尾）。
+ */
+function writeDetailsOpen(blk: HTMLElement, target: HTMLDetailsElement, idx: number): void {
+  const tab = tid()
+  const all = Array.from(blk.querySelectorAll('details'))
+  const ord = all.indexOf(target)
+  if (ord < 0) return
+  const want = target.open
+  const key = detailsMemoKey(idx, ord, detailsSummary(target))
+  const pending = detailsPending.get(key) ?? { n: 0, failed: false, outcome: 'none' as const }
+  pending.n++
+  detailsPending.set(key, pending)
+  let nextCaret: number | null = null
+  const job = mutateBlock(
+    idx,
+    (src) => {
+      const next = setDetailsOpenInSource(src, ord, want)
+      if (next == null) {
+        pending.outcome = 'missing'
+        return src
+      }
+      if (next === src) {
+        // 源码已经是目标态（典型：用户切换写回后重渲染出 `<details open>`，插入 DOM 的 details 又冒一次
+        // 初始 toggle；或只读退出后闭合并关闭）。这不是编辑，但说明源码已是真相。
+        pending.outcome = 'matched'
+        return src
+      }
+      pending.outcome = 'applied'
+      if (tab === curId && !wholeDoc && idx === activeBlock) nextCaret = detailsCaretAfter(src, next, ord, caretRaw)
+      return next
+    },
+    () => nextCaret,
+  )
+  const settle = (ok: boolean): void => {
+    const p = detailsPending.get(key)
+    if (!p) return
+    if (!ok) p.failed = true
+    p.n = Math.max(0, p.n - 1)
+    if (p.n > 0) return
+    detailsPending.delete(key)
+    // 写回成功（applied）或源码本来就已是目标态（matched）且期间无失败 → 删 memo：
+    // 之后源码为真相（撤销/重开/后续重渲染不被旧 memo 覆盖）。missing/失败则保留 memo 作兜底。
+    if (ok && !p.failed && (p.outcome === 'applied' || p.outcome === 'matched')) detailsOpenMemo.delete(key)
+  }
+  void job.then(
+    () => settle(true),
+    () => settle(false),
+  )
 }
 
 function wireInput() {
@@ -2313,16 +2378,26 @@ function wireInput() {
   })
   // 原生 <details> 折叠/展开会改变块高（且 toggle 不冒泡，用捕获）：
   // 不 remeasure 的话虚拟器仍按旧高度排下一块，展开正文会被下一块盖住/点不到（真机复现）。
+  // 用户/合成 .click() 的切换把 open 写回源码；mount/重渲染的 memo 程序性恢复只登记目标值，不触发 edit。
   content.addEventListener(
     'toggle',
     (e) => {
       const el = e.target as HTMLElement | null
       if (!el || el.tagName !== 'DETAILS') return
+      const d = el as HTMLDetailsElement
+      const prog = detailsProgrammatic.get(d)
+      if (prog !== undefined) {
+        detailsProgrammatic.delete(d)
+        if (d.open === prog) return // 程序恢复（restoreDetailsOpen 设的 open）→ 不是用户切换，不写源码
+      }
       const blk = el.closest('.blk') as HTMLElement | null
       const idx = Number(blk?.dataset.index)
-      if (blk && Number.isFinite(idx)) {
-        rememberDetailsOpen(blk, el as HTMLDetailsElement)
+      // 已离屏/被换掉的旧 DOM 排队的 toggle（如刚切标签）不能拿新当前标签去写源码或污染 memo。
+      if (blk && blk.isConnected && Number.isFinite(idx)) {
+        rememberDetailsOpen(blk, d)
         v?.remeasure(idx)
+        // 只读：只保留运行时 memo 展开（重挂时由 restoreDetailsOpen 兜底），绝不写源码。
+        if (!readOnly) writeDetailsOpen(blk, d, idx)
       }
     },
     true,
@@ -3140,6 +3215,7 @@ async function activateBlock(
   scheduleMathBar()
   if (blk.querySelector('.md-fm')) {
     fmOpen = true
+    v.setFrontMatterOpen(true)
     blk.classList.remove('fm-collapsed')
     const btn = blk.querySelector('.fm-toggle')
     if (btn) btn.textContent = '收起文件开头'
@@ -3291,8 +3367,11 @@ async function commitInput(tab: string, block: number, whole: boolean, value: st
   }
   const inserted = d.text.replace(/\n/g, eolOf(baseRaw))
   // 连续单字键入/退格合并为一帧撤销；IME 确认（含单字）、单字粘贴、换行、选区替换不合并。
-  // 切标签后的第一笔也不合并（Rust 侧 merge=false 同时清 merge_tail）。
-  const merge = !takeBreakMerge() && burstMerge(reason, baseNorm, d)
+  // 切标签回来后的第一笔可合并形状用 seed：断旧链 + 本帧开新链（后续单字并入本帧，且不并切走前旧帧）。
+  const seed = takeMergeSeed()
+  const mode = burstMode(reason, baseNorm, d, seed)
+  const merge = mode === 'merge'
+  const mergeSeed = mode === 'seed'
   const now = performance.now()
   const out = await invoke<EditOut>('edit', {
     tab,
@@ -3300,6 +3379,7 @@ async function commitInput(tab: string, block: number, whole: boolean, value: st
     end,
     text: inserted,
     merge,
+    mergeSeed,
   })
   if (whole) t.fullRaw = baseRaw.slice(0, localStart) + inserted + baseRaw.slice(localEnd)
   // 分栏：右侧 WYSIWYG 编辑后，左侧源码窗/全文基线也要同步（否则之后再点左侧输入会按旧全文算偏移写错位置）。
@@ -3321,7 +3401,8 @@ async function commitInput(tab: string, block: number, whole: boolean, value: st
   }
   const tInvoke = performance.now()
   applyEdit(out, false, tab, value)
-  if (merge) mergeOpenTabs.add(tab)
+  // merge 并入/延续链；seed 以本帧开新链：两种情况下该标签的 Rust merge_tail 都可能非空。
+  if (mode !== 'off') mergeOpenTabs.add(tab)
   editTimings.push(tInvoke - now, performance.now() - tInvoke)
   noteLatency(performance.now() - t0)
   if (tab === curId) {
@@ -3349,12 +3430,15 @@ async function commitSource(tab: string, value: string, reason: BurstReason = 'i
   const text = d.text.replace(/\n/g, eolOf(baseRaw))
   const start = normToRaw(baseRaw, d.start)
   const end = normToRaw(baseRaw, d.end)
-  // 源码窗连续打字/退格也按 burst 合并撤销；IME 确认/粘贴/切标签后不合并。
-  const merge = !takeBreakMerge() && burstMerge(reason, baseNorm, d)
-  const out = await invoke<EditOut>('edit', { tab, start, end, text, merge })
+  // 源码窗连续打字/退格也按 burst 合并撤销；IME 确认/粘贴不合并；切标签回来第一笔用 seed。
+  const seed = takeMergeSeed()
+  const mode = burstMode(reason, baseNorm, d, seed)
+  const merge = mode === 'merge'
+  const mergeSeed = mode === 'seed'
+  const out = await invoke<EditOut>('edit', { tab, start, end, text, merge, mergeSeed })
   t.fullRaw = baseRaw.slice(0, start) + text + baseRaw.slice(end)
   applyEdit(out, false, tab)
-  if (merge) mergeOpenTabs.add(tab)
+  if (mode !== 'off') mergeOpenTabs.add(tab)
   if (tab === curId && srcModeOn) {
     srcRaw = t.fullRaw
     srcNorm = normalizeSource(srcRaw)
@@ -7221,11 +7305,13 @@ function wireFrontMatter(el: HTMLElement, index: number): void {
   btn.textContent = fmOpen ? '收起文件开头' : '文件开头'
   btn.title = '这段写在文件里，导出时会带上。'
   el.classList.toggle('fm-collapsed', !fmOpen)
+  v.setFrontMatterOpen(fmOpen)
   btn.onclick = (e) => {
     e.preventDefault()
     e.stopPropagation()
     fmOpen = el.classList.contains('fm-collapsed')
     el.classList.toggle('fm-collapsed', !fmOpen)
+    v.setFrontMatterOpen(fmOpen)
     btn.textContent = fmOpen ? '收起文件开头' : '文件开头'
     v.remeasure(index)
   }

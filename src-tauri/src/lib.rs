@@ -19,7 +19,7 @@ use app::media::SavedImage;
 use app::outline::OutlineItem;
 use app::search::SearchHit;
 use app::settings::{Settings, SyncConfig};
-use doc::edit::EditOut;
+use doc::edit::{EditOut, MergeMode};
 
 /// 系统显示名：中文环境「墨」，其他环境「Mo」。
 fn app_display_name() -> &'static str {
@@ -445,13 +445,22 @@ fn edit(
     end: u32,
     text: String,
     merge: Option<bool>,
+    merge_seed: Option<bool>,
     state: tauri::State<AppState>,
 ) -> Result<EditOut, String> {
     ensure_writable(&state)?;
     // CORE-13：连续单字符输入/删除可合并成一帧撤销；旧调用不传 merge → 默认 false（逐次）。
-    let merge = merge.unwrap_or(false);
+    // 第四轮：merge_seed=true 表示「断旧链 + 本次作新合并链首帧」（切标签回来第一笔）；
+    // 与 merge 同时为真时 seed 优先（前端不会这样传）。多字/换行/选区替换形状由 Editor 内部判为不开启链。
+    let mode = if merge_seed.unwrap_or(false) {
+        MergeMode::Seed
+    } else if merge.unwrap_or(false) {
+        MergeMode::Merge
+    } else {
+        MergeMode::Off
+    };
     with_doc(&state, &tab, |s| {
-        s.editor.edit_with_merge(start, end, &text, merge)
+        s.editor.edit_with_mode(start, end, &text, mode)
     })
 }
 
