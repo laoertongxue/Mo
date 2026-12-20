@@ -1,5 +1,7 @@
 # 编辑 / 所见即所得 深挖审查（2026-12-18）
 
+> **第七批（第四轮：第三轮限制清零）**：见 [`editor-wysiwyg-deep-round4.md`](editor-wysiwyg-deep-round4.md)——F-06/F-12 **完整编辑**（容器 Markdown/HTML 表、多顶层/嵌套 HTML 表、逐表 wire/右键/Tab/列宽/annotate data-src，不再降级）；估算器 137 fixtures/179 行最大误差 0.6px（图片/固定高度/KaTeX/mermaid/实际列宽/列表树/Quote 子块/FM 展开/标定重试）；`<details>` open 写回源码可撤销持久 + burst `MergeSeed` 首字后续同帧（真机 A/B 验证）；R-15 双反斜杠回归；真 Sogou IME 空 H1/列表/任务/引用与 Cmd+Z/B/Tab 守卫真机实测 + 只读真机。边界见该文档 §6。
+>
 > **第六批（第三轮：第二轮残留清零）**：见 [`editor-wysiwyg-deep-round3.md`](editor-wysiwyg-deep-round3.md)——修复 `<details>/<div>` 含空行容器并块+折叠高度 remeasure+展开态跨重渲染保活；估算器 EST-02..09（真实 Rust meta × 真 Chrome 72 fixtures 多数 ±0.6px）；表格 F-06/F-09/F-10/F-11/F-12（容器/嵌套表安全降级、colspan 插列、内联保真、表尾 mo-cols、只读）；Rust R-05/R-08-11/R-12/R-13/R-14/R-15 + 空编辑短路 + fuzz bad=0；嵌套行内展开保真、burst 来源/切标签边界、纯图/空标题/空列表/空任务/空引用 caret 与 IME。残留见该文档 §3。
 >
 > **第五批（第二轮深挖）**：见 [`editor-wysiwyg-deep-round2.md`](editor-wysiwyg-deep-round2.md)——6 路深挖（输入/表格/导出/ Rust/UX/真机）确认 60+ 项；本轮已修 HTML 块 data-src/光标、空块与模板光标、全选失焦/撤销丢焦点、foldEqIn 源感知与 foldMarks、导出公式/TOC/表宽/PNG color-mix 与专注透明度、跨表头合并错列、表格短分隔/全破折号数据行/无外竖线加行/CRLF/rowspan/colgroup 宽度、Rust CRLF defs panic/容器假定义/用户脚注区、估算器 mo-cols 行；残留清单与真机记录见该文档 §1–§3。
