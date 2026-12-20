@@ -134,9 +134,11 @@ async function main() {
   ok('FM expanded unmounted estimate ≈195 (button 27 + code 168.1)', Math.abs(vFm.blockFrame(0).height - 195.1) < 0.6, `h=${vFm.blockFrame(0).height}`)
   releaseFm()
   await settle(vFm, 260)
-  ok('FM expanded mounted measured ≈195', !!vFm.nodeAt(0) && Math.abs(vFm.blockFrame(0).height - 195) <= 2, `h=${vFm.blockFrame(0)?.height}`)
+  // 实挂高度由本机字体/行高决定（macOS≈195，Linux headless≈192）：不硬编码平台像素，只校验实测优先且在估高附近。
+  const fmMountedH = vFm.blockFrame(0).height
+  ok('FM expanded mounted measured near estimate', !!vFm.nodeAt(0) && fmMountedH > 150 && Math.abs(fmMountedH - 195.1) <= 6, `h=${fmMountedH}`)
   vFm.setFrontMatterOpen(false)
-  ok('FM setter does not overwrite mounted real height', Math.abs(vFm.blockFrame(0).height - 195) <= 2, `h=${vFm.blockFrame(0).height}`)
+  ok('FM setter does not overwrite mounted real height', Math.abs(vFm.blockFrame(0).height - fmMountedH) < 0.05, `h=${vFm.blockFrame(0).height} mounted=${fmMountedH}`)
   // 展开态 + 滚走卸载 + relayout：未挂载的 FM 仍按展开高度估（不是 27）
   vFm.setFrontMatterOpen(true)
   await vFm.scrollTo(450)
@@ -154,7 +156,8 @@ async function main() {
     vFm.setFrontMatterOpen(false)
     vFm.remeasure(0)
   }
-  ok('FM collapsed mounted measured 27', !!fmEl && Math.abs(vFm.blockFrame(0).height - 27) <= 1, `h=${vFm.blockFrame(0)?.height}`)
+  // 折叠实测同样跟系统字体（macOS 27 / Linux 24），只要回落到紧凑态（非展开 ~195）。
+  ok('FM collapsed mounted measured compact', !!fmEl && vFm.blockFrame(0).height > 15 && vFm.blockFrame(0).height < 35, `h=${vFm.blockFrame(0)?.height}`)
   vFm.setBlocks([])
 
   // ---- round-4：标定重试（首屏只有短段 → 靠近文首出现更长段落时允许再标一次） ----
@@ -173,9 +176,12 @@ async function main() {
     })
   }
   const vCal = new Virtualizer(scroller, spacer, content, calFetch)
+  // 初始 cpl 来自本机正文字体宽度（macOS 45.09 / Linux 60.12）；setBlocks 内 calibrate 后才生效，
+  // 测试用自身基线，不硬编码平台字体。
   vCal.setBlocks(calMetas)
+  const calInitial = vCal.calibratedCharsPerLine()
   await settle(vCal, 220)
-  ok('calibration: short-only first screen keeps fallback 45.09', Math.abs(vCal.calibratedCharsPerLine() - 45.09) < 0.2, `cpl=${vCal.calibratedCharsPerLine().toFixed(2)}`)
+  ok('calibration: short-only first screen keeps initial cpl', Math.abs(vCal.calibratedCharsPerLine() - calInitial) < 0.2, `cpl=${vCal.calibratedCharsPerLine().toFixed(2)} initial=${calInitial.toFixed(2)}`)
   vCal.resetDrift()
   await vCal.scrollTo(900)
   await settle(vCal, 220)
@@ -188,9 +194,10 @@ async function main() {
   content.innerHTML = ''
   const vCalFar = new Virtualizer(scroller, spacer, content, calFetch)
   vCalFar.setBlocks(calMetas)
+  const farInitial = vCalFar.calibratedCharsPerLine()
   await vCalFar.scrollTo(1800)
   await settle(vCalFar, 220)
-  ok('calibration: far from top locks current cpl (no mid-document relayout)', Math.abs(vCalFar.calibratedCharsPerLine() - 45.09) < 0.2, `cpl=${vCalFar.calibratedCharsPerLine().toFixed(2)} scroll=${Math.round(scroller.scrollTop)}`)
+  ok('calibration: far from top locks current cpl (no mid-document relayout)', Math.abs(vCalFar.calibratedCharsPerLine() - farInitial) < 0.2, `cpl=${vCalFar.calibratedCharsPerLine().toFixed(2)} initial=${farInitial.toFixed(2)} scroll=${Math.round(scroller.scrollTop)}`)
   vCalFar.setBlocks([])
 }
 main().then(async () => {
