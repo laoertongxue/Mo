@@ -95,7 +95,7 @@
 - 前端：`npx tsc --noEmit`、`npm run build` 通过；`npm test` **30 脚本 0 失败**（新 details-source/inline-reveal 等）；`npm run test:browser` 真 Chrome **557 ok / 0 FAIL**（table 104、virtual 含 11 新、caret 202、其余回归）。
 - 真机：details 源码写回/undo/redo、burst seed A/B 跨标签、容器 MD/HTML + 多/嵌套表真实右键/输入/手轮、只读命令面板开关、真 Sogou 空 H1/列表/任务/引用 + 守卫矩阵。
 - 清理：容器/探针/Chrome/Vite 均停，localStorage 恢复备份（17 键），vault 删除 r4 临时 fixtures；前台恢复。
-- CI：本轮提交推送后以 GitHub Actions 为准（前一轮曾因 Windows debug 重扫 2007ms 越 2000ms 阈值失败，已改二分 + 3000ms 冒烟阈值并通过；本轮 Rust 无新增热路径，仍需看三平台结果）。
+- CI：`6aa3e2c` 的静态检查、ubuntu/macos/windows 测试与三平台打包 **全部 success**（run `50573408244`）。此前 `b695be7` 的 ubuntu 浏览器 E2E 有 5 条新虚拟器断言硬编码 macOS 字体高度（FM 展开 195/折叠 27/初始 cpl 45.09）失败；`6aa3e2c` 改为平台无关断言（实挂高度在估高 ±6 内/紧凑态 15–35/用本机初始 cpl 基线/远滚保持自身基线），本地 557 ok 后三平台全绿。
 
 ## 6. 仍存边界（不属于本轮原清单/不伪装修复）
 
