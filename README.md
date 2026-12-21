@@ -1,27 +1,58 @@
-# 墨 / Mo
+# 墨 Mo · 所见即所得的 Markdown 编辑器
 
-[![CI](https://github.com/laoertongxue/Mo/actions/workflows/ci.yml/badge.svg)](https://github.com/laoertongxue/Mo/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/laoertongxue/Mo)](https://github.com/laoertongxue/Mo/releases/latest)
+[![Release](https://img.shields.io/github/v/release/laoertongxue/Mo?color=247651)](https://github.com/laoertongxue/Mo/releases/latest)
+[![CI](https://github.com/laoertongxue/Mo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/laoertongxue/Mo/actions/workflows/ci.yml)
+[![License MIT](https://img.shields.io/badge/license-MIT-52645b)](LICENSE)
 
-> **墨（Mo）** — 所见即所得 Markdown 编辑器。你看到排好的文章，磁盘上仍是原来的 Markdown。
+**打开一个本地文件夹，就有了一座书架。** 在排好版的正文里直接写作，保存后仍是普通的 `.md` 文件。支持 macOS、Windows 和 Linux。
 
-![墨 主界面](docs/screenshot.png)
+[下载最新版](https://github.com/laoertongxue/Mo/releases/latest) · [试写一篇文章](docs/写作体验试用稿.md) · [长文性能](#性能) · [写作快捷键](#写作操作) · [从源码构建](#快速开始)
+
+![墨 v0.4.0 工作区示例。左侧书架用路径区分两篇旅行日记，中央编辑正文，右侧按大纲跳转章节](docs/screenshot.png)
 
 ## 介绍
 
-墨是面向长文的桌面 Markdown 编辑器。正文直接排成阅读样式；光标走进加粗、斜体、行内代码、删除线、高亮或链接时才展开源码标记，离开就收起。加粗、斜体、行内代码、删除线、高亮、链接和清除格式都有快捷键、「格式」菜单、右键与命令面板入口。不需要在「源码模式」和「预览」之间来回切，也不把标记永远铺在字面上。
+- **直接改正文。** 把光标移进粗体或链接，Markdown 标记随即展开，离开时自动收起。跨段拖选后可以一次加粗、一次撤销。需要查看整篇源码时，打开分栏预览。
+- **把零散笔记写成长文。** 在书架里按目录、星标或标签找素材，用 `[[` 连接笔记。左右两边分别放着文件和章节，用快速跳转可以直接找到想改的那一节。
+- **找回未保存的稿件。** 自动保存、崩溃草稿和本地版本历史各有用途。恢复的草稿会保留副本，保存失败时可以重试或另存。可选的 S3 文件夹同步会在执行前列出改动清单。
+- **一份稿件，多种交付方式。** 正文中可插入表格、公式和 Mermaid 图。写完后预览手机排版，或者导出 Word、PDF、自包含 HTML 和分页 PNG。
 
-保存按字节写回，不重排空格、不改换行。磁盘上的文件就是正在编辑的那一份，`git diff` 里只有真正改过的字，同一篇文档可以交给版本管理和 agent 一起改。
+*Mo is a desktop Markdown editor for macOS, Windows and Linux. Write directly in formatted text, organize local files with tags and backlinks, and keep your work in plain Markdown.*
 
-编辑器按视口挂载附近的文档块，减少同时参与布局的 DOM 元素。打开文件仍需读取全文、转换文本并创建编辑器，耗时和内存占用会受文件大小与内容结构影响。
+## 性能
 
-中文输入按桌面编辑器来做。组字时有预编辑层；确认后，以及普通按键在补丁回来之前，字先画在短时的待落盘层上，避免闪空。可见光标是 2px 细条，优先贴在前一个字的右缘，不叠在汉字上；某一帧量不到位置时留在上一帧，不忽然消失。连续改同一段时，已挂上的块就地更新，相同 HTML 不再拆掉重画，表格和引用不会每敲一键整窗闪一次。专注模式只亮当前块，重挂时直接标亮，不再先暗后亮。
+**一篇有 67,205 段的文稿，滚动时需要排版多少段？** 在下面这组测试里，每次采样时，正文区都只挂载了 **12–13 段**。墨按需渲染视口附近的内容，滚出范围的段落会从页面中移除。
 
-窗口里的名字随语言变化：中文环境是 **墨**，其他语言是 **Mo**。安装包、Dock 和应用菜单用这个显示名。配置目录、钥匙串和 bundle id 仍是 MarkEditor，已有设置不用迁移。
+![v0.4.0 在 Apple M3 上的调试版测试。1、10、50 MB 文稿从启动到首段获得焦点分别耗时 0.98、4.56、20.36 秒，滚动采样时均挂载 12 至 13 段](docs/performance/long-form.svg)
 
-技术栈是 Tauri 2、Rust（comrak）和系统 WebView，Windows、macOS、Linux 共用同一套文档模型。
+打开文件时仍需读取全文、解析内容和建立索引。50 MB 样本的启动耗时中位数为 **20.36 秒**，应用主进程峰值内存中位数约 **1.11 GiB**。超长文稿的首次打开和内存占用仍有优化空间。
 
-*Mo is a WYSIWYG Markdown editor: the file on disk stays the Markdown you are editing and is written back byte-for-byte. Block-level virtualization keeps the DOM small, so multi-megabyte documents stay responsive. Inline formatting, paste-as-Markdown, multi-platform export, crash drafts and in-place block updates are part of the editing path.*
+本次使用 Apple M3、macOS 和调试版原生程序，每档独立启动 3 次。挂载段数反映页面规模，不能推算输入延迟或滚动帧率。表格、长代码块和图片也会改变结果。
+
+[查看逐轮数据、内存及历史对比](docs/performance/README.md) · [原始样本记录](docs/performance/v0.4.0-macos.jsonl) · [运行复测脚本](scripts/benchmark-writing.mjs)
+
+## 下载
+
+[最新稳定版](https://github.com/laoertongxue/Mo/releases/latest) · [v0.4.0 更新说明](https://github.com/laoertongxue/Mo/releases/tag/v0.4.0) · [v0.4.0 文件校验值](https://github.com/laoertongxue/Mo/releases/download/v0.4.0/SHA256SUMS.txt)
+
+| 系统 | v0.4.0 安装包 | 如何选择 |
+| --- | --- | --- |
+| macOS | [Apple 芯片 DMG](https://github.com/laoertongxue/Mo/releases/download/v0.4.0/Mo_0.4.0_macOS_aarch64.dmg) · [Intel DMG](https://github.com/laoertongxue/Mo/releases/download/v0.4.0/Mo_0.4.0_macOS_x64.dmg) | 在「关于本机」查看芯片或处理器 |
+| Windows x64 | [EXE](https://github.com/laoertongxue/Mo/releases/download/v0.4.0/Mo_0.4.0_x64-setup.exe) · [MSI](https://github.com/laoertongxue/Mo/releases/download/v0.4.0/Mo_0.4.0_x64.msi) | EXE 可自选快捷方式、文件关联和右键菜单 |
+| Linux amd64 | [DEB](https://github.com/laoertongxue/Mo/releases/download/v0.4.0/Mo_0.4.0_amd64.deb) · [AppImage](https://github.com/laoertongxue/Mo/releases/download/v0.4.0/Mo_0.4.0_amd64.AppImage) | Debian 和 Ubuntu 可用 DEB，也可选择 AppImage |
+
+> **升级提示**　仓库已从 MarkEditor 更名为 Mo。使用 v0.3.0 或更早版本时，请保存稿件后从本页手动升级，沿用原安装格式。配置目录、钥匙串和应用标识保持不变。
+>
+> v0.4.0 的 macOS 应用使用本地签名，未经公证，首次打开可能被系统阻止。Windows 安装包未签名，可能出现 SmartScreen 提示。
+
+<details>
+<summary>Windows 自定义安装选项</summary>
+
+EXE 安装器提供桌面快捷方式、关联 .md、加入右键菜单和注册默认程序候选等选项。安装范围为当前用户。Windows 10/11 的默认程序需在系统设置里确认。
+
+![Windows 安装选项](docs/installer-options.png)
+
+</details>
 
 ## 写作操作
 
@@ -42,37 +73,17 @@
 
 相关命令可通过 ⌘ ⇧ P 查找。⌘ K 仍用于添加链接，⌘ \ 仍用于清除格式。
 
-## 下载
-
-从 [GitHub Releases](https://github.com/laoertongxue/Mo/releases/latest) 下载对应平台的安装包：
-
-| 平台 | 产物 |
-|---|---|
-| Windows x64 | `.msi`（通用）/ `.exe`（自定义安装器，可选桌面快捷方式、.md 关联、右键菜单） |
-| macOS | `.dmg`（Apple Silicon 与 Intel） |
-| Linux amd64 | `.deb` / `.AppImage` |
-
-> **Windows 自定义安装器**（.exe）会在安装向导里提供四个选项：
-> 创建桌面快捷方式、关联 .md、加入右键菜单、注册为 .md 默认程序候选。
-> 安装只写入当前用户目录与 HKCU，不需要管理员权限；Windows 10/11 的默认程序仍需在系统设置里最终确认。
->
-> ![Windows 安装选项](docs/installer-options.png)
->
-> 未配置发行证书时，Windows 安装包未签名，可能触发 SmartScreen 提示。
-> macOS 无发行证书时仅使用 ad hoc 本地签名，未经公证，系统可能阻止首次打开。请查看该版本的发布说明，遇到拦截请保留提示并反馈。
-> 配置 Apple 证书时，发布流程会验证应用的 Developer ID 签名以及应用和 DMG 的公证票据。挂载后启动进程的检查无法覆盖真实下载隔离提示，Intel 和 Apple Silicon 仍需分别用下载件验证安装、首开和双击 Markdown 文件，并记录提示与恢复步骤。
->
-> 「导出 PDF」：Windows 用 WebView2 直写文件，Linux 需要本机 Chrome/Chromium 直写文件（没有时改用「打印…」）；macOS 打开系统打印面板，选「存储为 PDF」，纸张与边距按设置生效。「打印…」走系统对话框。Intel Mac 的 `.dmg` 自 v0.3.0 起随发布流程一并产出。
-
 ## 特性
 
-**编辑**
+<details>
+<summary>编辑、格式与文档保护</summary>
+
 
 - 所见即所得：渲染层排版；光标进入加粗、`==高亮==`、链接等行内样式时展开 Markdown 标记，离开自动收起
 - **行内格式**：加粗 `⌘B`、斜体 `⌘I`、行内代码 `⌘⇧\``、删除线 `⌘⇧X`、高亮 `⌘⇧H`、链接 `⌘K`、清除格式 `⌘\`；「格式」菜单、右键与命令面板共用一份命令表
 - 1px 代理 textarea 承接输入法；可见光标是 2px 细条。组字有预编辑；确认和普通按键都先把字画出来，文档补丁落地后再收起
 - 连续编辑同一窗口时保留已挂载的块，相同 HTML 跳过重绘；专注模式重挂直接标亮当前块
-- **源码为准**：保存时**原样写回字节**，不重排格式——`git diff` 干净，可与 agent 协作
+- 保存时保留 Markdown 源码和原有换行风格，便于用 Git 审阅改动
 - 单击链接或双链直接打开，`⌥` 单击进入文字编辑；悬停有提示
 - 粘贴网页或 Word 会按常见标签转成 Markdown（脚本样式丢弃，超过 1 MB 退回纯文本）；复制为纯文本 / HTML / Markdown；离开编辑器的文本不带占位零宽字符
 - 表格：`Tab` 在单元格间跳转，可框选单元格后右键合并，右键还可增删行列、对齐；列宽记在 HTML 注释里，不改表头短横；合并结果写成 HTML 表格
@@ -85,18 +96,26 @@
 - 拼写检查（macOS 用系统拼写，附常用中文错词表；代码和公式不查）、思维导图、演示模式、反向链接面板、笔记库标签筛选
 - `⌘⇧P` 命令面板（含段落块/视图/导出/打印/设置）；检查更新按语义化版本判断，按平台与应用架构筛选安装包。当前无法识别原安装来源，有多种格式时请沿用原格式（Windows MSI 或 NSIS EXE，Linux DEB 或 AppImage）。下载时可查看进度或取消，完成后可在文件夹中显示，不自动安装
 
-**界面**
+</details>
+
+<details>
+<summary>书架与写作模式</summary>
+
 
 - 显示名：中文 **墨**、英文 **Mo**（macOS Dock / 安装包走本地化显示名；GitHub 仓库已更名为 Mo，应用标识保持不变）
 - 欢迎页：新建 / 打开 / 写出第一段（带链接、表格、公式、图片的示例）；最近打开与未保存草稿直接列在首屏，笔记库入口单独一行
-- 界面照 [ivyNote](https://ivynote.net/zh) 改：左侧书架树（墨 + 版本徽标 / 全部笔记 / 无标签 / 星标 / 回收站 / 标签 / 文件夹嵌套；底部图标坞切换笔记、筛文件、双链、设置）+ 右侧正文 + 右侧停靠大纲；编辑器顶部是胶囊标签页、面包屑和图标动作
+- 界面布局参考 [ivyNote](https://ivynote.net/zh)。左侧书架树（墨 + 版本徽标 / 全部笔记 / 无标签 / 星标 / 回收站 / 标签 / 文件夹嵌套；底部图标坞切换笔记、筛文件、双链、设置）+ 右侧正文 + 右侧停靠大纲；编辑器顶部是胶囊标签页、面包屑和图标动作
 - 单套浅色配色：白纸 + `#f6f8fa` 书架 + 常青绿强调色；不再提供深色、多套命名主题、代码主题与自定义 CSS
 - 收起书架即简洁模式（书架顶部按钮或 `⌘⇧M`）；大纲属于当前文档，停靠在右侧，点标题跳转；专注 / 打字机 / 禅在状态栏右侧有开关：专注只亮当前块（`F8`），打字机把光标行留在视口中部（`F9`），禅收起书架、标签与动作行、大纲和状态栏，只留正文（`⇧⌘↩`，Esc 退出）
 - 状态栏：左侧文档状态 / 字数（点击看字数统计）/ 行号，中间选区字数，右侧专心写作用的专注 / 打字机 / 禅开关（「视图」菜单与命令面板也保留同名命令）
 - **原生菜单栏**：文件 / 编辑 / 段落 / 格式 / 视图 / 帮助（macOS 另有应用菜单与窗口菜单）；与更多菜单、命令面板共用命令分发；「关于墨」显示版本及发行说明提示，「帮助 → 快捷键」与命令表同源（含段落块、视图、导出与打印）
 - `⌘K` 插入或编辑链接；`⌘⇧P` 打开命令面板；`⌘/` 切换源码模式。键盘焦点统一 `:focus-visible`；重命名、图注、确认走应用内对话框
 
-**渲染**
+</details>
+
+<details>
+<summary>渲染、文件同步与导出</summary>
+
 
 - 语法高亮（Rust 侧 syntect，按块懒做；固定一套与常青绿搭配的配色）
 - 数学公式（KaTeX，点击就地编辑）、Mermaid 图（懒加载）、GFM 表格、任务列表、脚注、引用式链接、`==高亮==`
@@ -113,23 +132,11 @@
 - “同步指定文件夹”先列出本地和远端目标及完整清单，确认后重新核对，有变化需再次确认。只有同一目标的历史记录才可能触发删除。另一端已修改时保留改稿。远端删除后，本地未改稿经确认移入应用回收站。请使用支持条件请求的对象存储服务
 - 远端列表使用 ListObjectsV2 分页（单次同步上限 100,000 个对象）；本地删除传播失败时不会把文件重新下载回来
 
-## 性能
-
-以下为同一份 2.6 MB、12,916 块文稿的历史测量。复杂表格、长代码块等内容会影响单块的布局成本。
-
-| 指标 | 全量 DOM | 块级虚拟化 |
-|---|---|---|
-| 2.6 MB / 12,916 块文档的 DOM 元素 | 52,604 | **约 108** |
-| 首次布局 | 523 ms | **1–2 ms** |
-| 总打开耗时 | 719 ms | **63–81 ms** |
-| 滚动帧间隔 | — | 中位 **16.7 ms**（60 Hz vsync） |
-| 高度估算误差 | — | **约 3%**（目标 < 5%） |
-
-> 测量环境为本机 Tauri WebView2、release 构建。滚动帧间隔与输入到画面更新的延迟是不同指标。
->
-> 在 Apple M3 的 macOS 调试版下，1、10、50 MB 的纯段落样本从启动进程到正文可聚焦分别约 1.0、4.5、20.9 秒。每档各测一次。平台、构建和计时口径与上表不同，不能直接比较。[样本结构、内存和滚动测量方法](docs/audit/2026-12-21/recheck/README.md#长文实测)
+</details>
 
 ## 快速开始
+
+墨使用 Tauri 2、Rust、comrak 和系统 WebView。三个桌面平台共用同一套文档模型。
 
 ### 环境要求
 
