@@ -1,0 +1,372 @@
+import { createFileSettings } from './files'
+import { createImageSettings } from './images'
+import type { SettingsPanelHandlers, SettingsPrefs, Settings, ReadingView } from './types'
+import { modalStack } from '../ui/modal'
+import { rememberedPage, savePage } from '../page-setup'
+import { askInApp } from '../ui/dialogs'
+import { hintEl, rowEl, paintSwitch, syncReadingSelect } from './controls'
+import { createAppearance } from './appearance'
+import { createEditorSettings } from './editor'
+import { createGeneral } from './general'
+import { createExportSettings } from './export'
+
+/** 应用设置：完整设置页，左侧分区，不再和当前文档的阅读排版混在一起。 */
+export function createSettingsPage(h: SettingsPanelHandlers) {
+  const el = document.createElement('div')
+  el.id = 'settings-page'
+  el.className = 'settings-page'
+  el.hidden = true
+  el.setAttribute('role', 'dialog')
+  el.setAttribute('aria-modal', 'true')
+  el.setAttribute('aria-labelledby', 'settings-title')
+  let settingsReturnFocus: HTMLElement | null = null
+  const setPageInert = (on: boolean): void => {
+    const app = document.getElementById('app') as (HTMLElement & { inert?: boolean }) | null
+    if (!app) return
+    if (on) app.inert = true
+    else app.inert = false
+  }
+  el.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab' || el.hidden) return
+    // 上面还开着自绘弹层时让弹层自己圈焦点，否则键盘到不了弹层按钮。
+    if (modalStack.length) return
+    const focusables = [
+      ...el.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+      ),
+    ].filter((n) => n.offsetParent !== null)
+    if (!focusables.length) return
+    const first = focusables[0]!
+    const last = focusables[focusables.length - 1]!
+    const active = document.activeElement
+    if (e.shiftKey && (active === first || !el.contains(active))) {
+      e.preventDefault()
+      last.focus()
+    } else if (!e.shiftKey && (active === last || !el.contains(active))) {
+      e.preventDefault()
+      first.focus()
+    }
+  })
+
+  const head = document.createElement('div')
+  head.className = 'settings-page-head'
+  const headText = document.createElement('div')
+  const title = document.createElement('h1')
+  title.id = 'settings-title'
+  title.textContent = '应用设置'
+  const sub = document.createElement('p')
+  sub.textContent = '字号、版心、字体和栏宽都在「外观」'
+  headText.appendChild(title)
+  headText.appendChild(sub)
+  const closeBtn = document.createElement('button')
+  closeBtn.className = 'settings-page-close'
+  closeBtn.type = 'button'
+  closeBtn.textContent = '关闭'
+  closeBtn.title = '放弃本次修改并关闭 (Esc)'
+  closeBtn.setAttribute('aria-label', '关闭设置（不保存）')
+  closeBtn.onclick = () => abandon()
+  head.appendChild(headText)
+  head.appendChild(closeBtn)
+
+  const shell = document.createElement('div')
+  shell.className = 'settings-shell'
+  const nav = document.createElement('aside')
+  nav.className = 'settings-nav'
+  nav.setAttribute('aria-label', '设置分区')
+  const body = document.createElement('main')
+  body.className = 'settings-content'
+  shell.appendChild(nav)
+  shell.appendChild(body)
+  el.appendChild(head)
+  el.appendChild(shell)
+
+  const prefs: SettingsPrefs = { ...h.getPrefs() }
+  const general = createGeneral(h, prefs, markDirty)
+  const { gGeneral, gDocTags, autosave, recordRecent, paintDocTags } = general
+  const { gAppearance, gWorkspace, sidebarSwitch, statusbarSwitch, paintReading } = createAppearance(h, prefs)
+  const { gEditor, spell, fold, modeButtons, paintEditorModes } = createEditorSettings(h, prefs, markDirty)
+  const { gExport, gPage, exportSel, paperSel, marginSel } = createExportSettings()
+
+  const images = createImageSettings(h, prefs)
+  const { gImages, gS3 } = images
+  const files = createFileSettings(h, markDirty)
+  const { gVault, syncDetails, gHistory, historyLimit, historyDays } = files
+
+  // ---- 分区导航（对齐 Inkora：通用 / 外观 / 编辑器 / 图像 / 文件 / 导出）----
+  const categories: { id: string; label: string; hint: string; items: HTMLElement[] }[] = [
+    { id: 'general', label: '通用', hint: '启动、自动保存、标签', items: [gGeneral, gDocTags] },
+    { id: 'appearance', label: '外观', hint: '字号、版心、栏宽', items: [gAppearance, gWorkspace] },
+    { id: 'editor', label: '编辑器', hint: '拼写、标记、写作视图', items: [gEditor] },
+    { id: 'images', label: '图像', hint: '本地图片、云端图床', items: [gImages, gS3] },
+    { id: 'files', label: '文件', hint: '笔记库、对象存储、本机版本', items: [gVault, syncDetails, gHistory] },
+    { id: 'export', label: '导出', hint: '默认格式、打印与 PDF', items: [gExport, gPage] },
+  ]
+  const categoriesEl: HTMLElement[] = []
+  const navButtons: HTMLButtonElement[] = []
+  let activeCategory = 'general'
+  const categoryAlias: Record<string, string> = {
+    sync: 'files',
+    history: 'files',
+    // 旧「文件与图片」拆成图像 / 文件；深链到图像更贴近图床配置
+    images: 'images',
+  }
+
+  for (const cat of categories) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'settings-nav-item'
+    btn.dataset.category = cat.id
+    const label = document.createElement('span')
+    label.className = 'settings-nav-label'
+    label.textContent = cat.label
+    const hint = document.createElement('span')
+    hint.className = 'settings-nav-hint'
+    hint.textContent = cat.hint
+    btn.appendChild(label)
+    btn.appendChild(hint)
+    btn.onclick = () => setCategory(cat.id)
+    nav.appendChild(btn)
+    navButtons.push(btn)
+
+    const section = document.createElement('section')
+    section.className = 'settings-category'
+    section.dataset.category = cat.id
+    const catHead = document.createElement('div')
+    catHead.className = 'settings-category-head'
+    const h2 = document.createElement('h2')
+    h2.textContent = cat.label
+    catHead.appendChild(h2)
+    section.appendChild(catHead)
+    for (const item of cat.items) section.appendChild(item)
+    if (cat.id === 'files') {
+      const openTrash = document.createElement('button')
+      openTrash.type = 'button'
+      openTrash.className = 'settings-reset'
+      openTrash.textContent = '打开回收站…'
+      openTrash.onclick = () => {
+        // 走 abandon：释放 #app.inert、归还焦点，并丢弃未保存的设置修改。
+        abandon()
+        h.onOpenTrash()
+      }
+      section.appendChild(rowEl('文件回收站', hintEl('恢复或彻底删除已删除的文件'), openTrash))
+    }
+    body.appendChild(section)
+    categoriesEl.push(section)
+  }
+
+  function setCategory(id: string): void {
+    const resolved = categoryAlias[id] ?? id
+    activeCategory = categories.some((c) => c.id === resolved) ? resolved : 'general'
+    for (const b of navButtons) {
+      const on = b.dataset.category === activeCategory
+      b.classList.toggle('active', on)
+      b.setAttribute('aria-current', on ? 'page' : 'false')
+    }
+    for (const section of categoriesEl) {
+      section.hidden = section.dataset.category !== activeCategory
+    }
+    body.scrollTop = 0
+  }
+
+  // ---- 底部 ----
+  const foot = document.createElement('div')
+  foot.className = 'settings-page-foot'
+  const note = document.createElement('span')
+  note.className = 'settings-page-note'
+  note.textContent = '设置保存在本机'
+  const actions = document.createElement('div')
+  actions.className = 'settings-actions'
+  const resetBtn = document.createElement('button')
+  resetBtn.type = 'button'
+  resetBtn.className = 'settings-reset'
+  resetBtn.textContent = '重置应用设置'
+  resetBtn.id = 'settings-reset'
+  resetBtn.onclick = () => {
+    void askInApp('把应用设置恢复为默认值？阅读排版不会被重置。点完成才会写入。', '恢复默认').then((ok) => {
+      if (!ok) return
+      resetApp()
+      markDirty()
+    })
+  }
+  const saveBtn = document.createElement('button')
+  saveBtn.type = 'button'
+  saveBtn.className = 'settings-save'
+  saveBtn.textContent = '完成'
+  saveBtn.onclick = () => finish()
+  const cancelBtn = document.createElement('button')
+  cancelBtn.type = 'button'
+  cancelBtn.className = 'settings-reset'
+  cancelBtn.textContent = '取消'
+  cancelBtn.onclick = () => abandon()
+  actions.appendChild(resetBtn)
+  actions.appendChild(cancelBtn)
+  actions.appendChild(saveBtn)
+  foot.appendChild(note)
+  foot.appendChild(actions)
+  el.appendChild(foot)
+
+  let defaultFontSize = 16.5
+  let settingsDirty = false
+  let openedSnap: {
+    settings: Settings
+    prefs: SettingsPrefs
+    reading: ReadingView
+    modes: ReturnType<typeof h.getEditorModes>
+  } | null = null
+
+  function updateDirty(): void {
+    note.textContent = settingsDirty ? '有未保存更改 · 完成才写入，Esc 放弃' : '完成才写入。Esc 放弃这次修改'
+    note.classList.toggle('has-unsaved', settingsDirty)
+    saveBtn.classList.toggle('has-unsaved', settingsDirty)
+  }
+
+  function markDirty(): void {
+    if (settingsDirty) return
+    settingsDirty = true
+    updateDirty()
+  }
+
+  el.addEventListener('input', markDirty)
+  el.addEventListener('change', markDirty)
+  el.addEventListener('click', (e) => {
+    const target = e.target as HTMLElement
+    if (target.closest('.switch')) markDirty()
+  })
+
+  function paintPrefs(): void {
+    paintSwitch(sidebarSwitch, prefs.showSidebar)
+    paintSwitch(statusbarSwitch, prefs.showStatusbar)
+    paintSwitch(spell, prefs.spellcheck)
+    paintSwitch(fold, prefs.foldMarks !== false)
+    paintSwitch(recordRecent, prefs.recordRecent)
+    general.syncRecentControls()
+  }
+
+  function resetApp(): void {
+    Object.assign(prefs, {
+      mode: 'detailed',
+      colWidth: 744,
+      spellcheck: false,
+      autoUpload: true,
+      showOutline: true,
+      showSidebar: true,
+      sidebarTab: 'files',
+      sidebarWidth: 280,
+      exportFormat: 'html',
+      startup: 'last',
+      recordRecent: true,
+      showStatusbar: true,
+      foldMarks: true,
+    } satisfies SettingsPrefs)
+    syncReadingSelect(autosave, '0', '关闭')
+    exportSel.value = 'html'
+    paperSel.value = 'A4'
+    marginSel.value = '16mm'
+    syncReadingSelect(historyLimit, '100', '100 版')
+    syncReadingSelect(historyDays, '0', '永久')
+    images.load({})
+    files.resetSync()
+    paintPrefs()
+    h.onPrefsChange(prefs)
+  }
+
+  function collect(): Settings {
+    return {
+      font_size: defaultFontSize,
+      image_folder: images.folder,
+      autosave_secs: Number(autosave.value) || 0,
+      history_limit: Number(historyLimit.value) || 100,
+      history_days: Number(historyDays.value) || 0,
+      s3: images.readS3(),
+      sync: files.readSync(),
+      recent: [],
+      recent_hidden: !prefs.recordRecent,
+      notes_root: files.notesRoot,
+    }
+  }
+
+  function finish(): void {
+    settingsDirty = false
+    updateDirty()
+    h.onSave(collect(), general.pendingTags)
+  }
+
+  function abandon(): void {
+    const snap = openedSnap
+    el.hidden = true
+    setPageInert(false)
+    if (settingsReturnFocus?.isConnected) settingsReturnFocus.focus({ preventScroll: true })
+    if (snap) {
+      const now = h.getEditorModes()
+      for (const { id } of modeButtons) {
+        if (now[id] !== snap.modes[id]) h.onEditorAction(id)
+      }
+      h.onAbandon(snap.settings, snap.prefs, snap.reading)
+    }
+  }
+
+  return {
+    el,
+    show(s: Settings, category?: string): void {
+      openedSnap = {
+        modes: { ...h.getEditorModes() },
+        settings: JSON.parse(JSON.stringify(s)) as Settings,
+        prefs: JSON.parse(JSON.stringify(h.getPrefs())) as SettingsPrefs,
+        reading: JSON.parse(JSON.stringify(h.onGetReading())) as ReadingView,
+      }
+      if (category) activeCategory = category
+      defaultFontSize = s.font_size > 0 ? s.font_size : 16.5
+      Object.assign(prefs, h.getPrefs())
+      general.loadRecent(s.recent?.length ?? 0)
+      exportSel.value = prefs.exportFormat
+      const page = rememberedPage()
+      paperSel.value = page.paper
+      marginSel.value = page.margin
+      // 手改 settings.json 的非预设值要能原样回显，否则下拉落到首项、点完成就静默改掉。
+      const secs = s.autosave_secs ?? 0
+      syncReadingSelect(autosave, String(secs), secs === 0 ? '关闭' : `当前 ${secs} 秒`)
+      const limit = s.history_limit || 100
+      syncReadingSelect(historyLimit, String(limit), `当前 ${limit} 版`)
+      const days = s.history_days ?? 0
+      syncReadingSelect(historyDays, String(days), days === 0 ? '永久' : `当前 ${days} 天`)
+      paintReading()
+      images.load(s)
+      files.load(s)
+      paintPrefs()
+      paintDocTags(true)
+      paintEditorModes()
+      setCategory(activeCategory)
+      settingsDirty = false
+      updateDirty()
+      settingsReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      setPageInert(true)
+      el.hidden = false
+      requestAnimationFrame(() => {
+        if (el.hidden) return
+        navButtons.find((b) => b.dataset.category === activeCategory)?.focus({ preventScroll: true })
+      })
+    },
+    get clearRecent() { return general.clearRecent },
+    commitExportPreferences(): void {
+      prefs.exportFormat = exportSel.value as SettingsPrefs['exportFormat']
+      savePage(paperSel.value, marginSel.value)
+      h.onPrefsChange(prefs)
+    },
+    close(): void {
+      el.hidden = true
+      setPageInert(false)
+      if (settingsReturnFocus?.isConnected) settingsReturnFocus.focus({ preventScroll: true })
+    },
+    /** 关闭、取消和 Esc 放弃这次修改。完成才写入。 */
+    requestClose(): void {
+      abandon()
+    },
+    refreshDocTags(): void {
+      general.refreshDocTags()
+    },
+    get visible(): boolean {
+      return !el.hidden
+    },
+    collect,
+  }
+}

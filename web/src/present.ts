@@ -109,12 +109,10 @@ export function slidesFromDoc(
     const start = h.u16_start
     const end = i + 1 < heads.length ? heads[i + 1]!.u16_start : text.length
     const chunk = text.slice(start, end)
-    const lines = chunk.split(/\r?\n/)
-    const body = lines
-      .slice(1)
-      .join('\n')
-      .replace(/^#+\s+/gm, '')
-      .trim()
+    const lines = chunk.split(/\r?\n/).slice(1)
+    // setext 标题：标题下一行的 === / --- 是下划线，不是正文。
+    if (lines[0] && /^[ \t]*(?:=+|-+)[ \t]*$/.test(lines[0])) lines.shift()
+    const body = lines.join('\n').replace(/^#+\s+/gm, '').trim()
     out.push({ title: h.text, body, block: h.block })
   }
   return out

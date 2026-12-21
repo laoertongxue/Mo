@@ -7,7 +7,8 @@ const results = []
 const ok = (name, cond, detail = '') => results.push({ name, ok: !!cond, detail: String(detail) })
 const media = matchMedia('(prefers-reduced-motion: reduce)').matches
 if (!media) {
-  ok('reduced-motion emulated', true, 'skip: this Chrome run does not emulate reduce')
+  // 模拟不了就判失败，而不是用恒真结果冒充三条真实断言
+  ok('reduced-motion emulated', false, 'skip: this Chrome run does not emulate reduce')
 } else {
   const caret = getComputedStyle(document.querySelector('.md-caret'))
   const chev = getComputedStyle(document.querySelector('.tree-chev'))

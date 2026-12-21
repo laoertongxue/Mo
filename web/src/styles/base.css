@@ -1,0 +1,97 @@
+/*
+ * 高度估算器（web/src/virtual.ts）与这里的 CSS 变量**必须一一对应**：
+ * 每个块的高度估偏一点，几万个块累积起来滚动条就完全错了。
+ * 改一边的数字，记得改另一边。
+ *
+ * 配色只有一套：对齐 ivyNote（白纸 + 浅灰书架 + 常青绿）。颜色全部走变量。
+ */
+:root {
+  --md-font-size: 16.5px;
+  --md-line-h: calc(var(--md-font-size) * 1.8);
+  --md-code-size: 13.5px;
+  --md-code-line-h: calc(var(--md-code-size) * 1.72);
+  --md-gap: 18px;
+  --md-col-w: 744px;
+  --md-font: -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  --md-serif: "Songti SC", "Source Han Serif SC", "Noto Serif SC", "Palatino Linotype", serif;
+  --md-mono: "Cascadia Code", Consolas, "Courier New", monospace;
+
+  /* ivyNote 同款：白纸 + #f6f8fa 书架/工具区 + 常青绿强调色 + 发丝分隔线。 */
+  --bg: #ffffff;
+  --bg-bar: #f6f8fa;
+  --bg-panel: #ffffff;
+  --bg-outline: #f6f8fa;
+  --desk: #f6f8fa;
+  --paper: #ffffff;
+  --fg: #1d1f20;
+  --fg-dim: #54595e;
+  --fg-faint: #6b7176;
+  --border: #e6e8ea;
+  --border-soft: #eef0f2;
+  --accent: #2a7a55;
+  --accent-soft: #e9f4ee;
+  --code-bg: #f6f8fa;
+  --code-line: #eaeef0;
+  --quote: #dfe3e6;
+  --shadow: rgba(20, 24, 28, 0.1);
+  --statusbar-bg: #f6f8fa;
+  --chip-bg: #f2f4f5;
+  --tab-active: #f2f4f5;
+  --menu-bg: #ffffff;
+  --scrollbar: #d7dbdf;
+  --pill: #e4e6e7;
+  --pill-hover: #eef0f2;
+  --gold: #b8862b;
+  --danger: #b4453a;
+  --danger-muted: #a64d4d;
+  --alert-note-bg: #f2f5f3;
+  --alert-tip-bg: #f1f6f2;
+  --alert-important-bg: #f5f2fa;
+  --alert-warning-bg: #faf5ea;
+  --alert-caution-bg: #faf0ee;
+  --accent-alt: #7a5f9e;
+  --fg-icon-muted: #7a8187;
+  --mark-bg: #dff2e8;
+  --control-border: #c5cbd0;
+  --cell-outline: #b83a2e;
+  --ok: #2f7d4f;
+  --err: #b42318;
+  --shadow-dock: 0 6px 20px rgba(20, 24, 28, 0.08);
+  --shadow-menu: 0 14px 40px rgba(20, 24, 28, 0.14);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* [hidden] 必须真的隐藏（显式 display:flex 会盖掉 UA 的 display:none）。 */
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--md-font);
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--fg);
+  background: var(--bg);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font-family: inherit;
+}
+
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-height: 0;
+}

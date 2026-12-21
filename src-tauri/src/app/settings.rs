@@ -8,7 +8,7 @@ use super::atomic::atomic_write;
 use super::secrets;
 
 use serde::Serialize;
-use tauri::ipc::{IpcResponse, InvokeResponseBody};
+use tauri::ipc::{InvokeResponseBody, IpcResponse};
 
 /// 应用级设置。
 ///
@@ -39,6 +39,8 @@ pub struct Settings {
     /// 最近打开的文件（最多 20 条，新的在前）
     #[serde(default)]
     pub recent: Vec<String>,
+    #[serde(default)]
+    pub recent_hidden: bool,
     /// 笔记库目录。空 = 还没选。标签和星标不写进这个目录里的文件。
     #[serde(default)]
     pub notes_root: String,
@@ -56,6 +58,7 @@ impl Default for Settings {
             history_limit: 100,
             history_days: 0,
             recent: Vec::new(),
+            recent_hidden: false,
             notes_root: String::new(),
         }
     }
@@ -165,24 +168,11 @@ pub(crate) fn clear_test_data_dir() {
 
 /// 读设置；文件不存在 / 读失败 / JSON 损坏 → 返回**默认值**（不能崩）。
 pub fn load_settings() -> Settings {
-    let mut s = load_settings_from(&settings_path());
+    let path = settings_path();
+    let mut s = load_settings_from(&path);
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
-        // 老版本把 secret 写在文件里：读到时迁移到系统钥匙串。Linux 先试 Secret Service。
-        if !s.sync.secret_key.is_empty() {
-            let secret = s.sync.secret_key.clone();
-            if secrets::set_secret(&secret).is_ok() {
-                s.sync.secret_key.clear();
-            }
-        }
-        if let Ok(Some(_)) = secrets::get_secret() {
-            s.sync.secret_key.clear();
-            s.sync.has_secret = true;
-            s.sync.secret_in_file = false;
-        } else {
-            s.sync.has_secret = !s.sync.secret_key.is_empty();
-            s.sync.secret_in_file = s.sync.has_secret;
-        }
+        apply_keychain_state(&path, &mut s, secrets::set_secret, secrets::get_secret);
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
@@ -190,6 +180,67 @@ pub fn load_settings() -> Settings {
         s.sync.secret_in_file = s.sync.has_secret;
     }
     s
+}
+
+/// 老版本把 secret 写在文件里：读到时迁移到系统钥匙串（Linux 先试 Secret Service）。
+/// 明文已从内存清掉就回写清理后的设置，别让它长期留在 settings.json；写失败不阻塞启动。
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+fn apply_keychain_state(
+    path: &Path,
+    s: &mut Settings,
+    set_secret: impl FnOnce(&str) -> Result<(), String>,
+    get_secret: impl FnOnce() -> Result<Option<String>, String>,
+) {
+    let had_plaintext = !s.sync.secret_key.is_empty();
+    if had_plaintext {
+        let secret = s.sync.secret_key.clone();
+        if set_secret(&secret).is_ok() {
+            s.sync.secret_key.clear();
+        }
+    }
+    if let Ok(Some(_)) = get_secret() {
+        s.sync.secret_key.clear();
+        s.sync.has_secret = true;
+        s.sync.secret_in_file = false;
+    } else {
+        s.sync.has_secret = !s.sync.secret_key.is_empty();
+        s.sync.secret_in_file = s.sync.has_secret;
+    }
+    if had_plaintext && s.sync.secret_key.is_empty() {
+        let _ = save_settings_to(path, s);
+    }
+}
+
+/// 根据「是否提供新密钥」「钥匙串写入结果」「钥匙串里是否已有旧密钥」整理落盘设置。
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+fn apply_secret_on_save(
+    clean: &mut Settings,
+    provided: bool,
+    write: Result<(), String>,
+    had_secret: bool,
+) -> Result<(), String> {
+    match (provided, write) {
+        (true, Ok(())) => {
+            clean.sync.secret_key.clear();
+            clean.sync.has_secret = true;
+            clean.sync.secret_in_file = false;
+            Ok(())
+        }
+        // 已有旧密钥在钥匙串里：新密钥没写进去就不能清掉明文假装成功。
+        (true, Err(e)) if had_secret => Err(e),
+        (false, _) if had_secret => {
+            clean.sync.secret_key.clear();
+            clean.sync.has_secret = true;
+            clean.sync.secret_in_file = false;
+            Ok(())
+        }
+        // 钥匙串不可用且没有旧密钥（Linux）：保留文件明文兜底。
+        _ => {
+            clean.sync.has_secret = !clean.sync.secret_key.is_empty();
+            clean.sync.secret_in_file = clean.sync.has_secret;
+            Ok(())
+        }
+    }
 }
 
 /// 读设置（指定路径版，测试和"读另一个文件"用）。
@@ -207,19 +258,17 @@ pub fn save_settings(s: &Settings) -> Result<(), String> {
     let mut clean = s.clone();
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
-        let mut stored = false;
-        if !s.sync.secret_key.is_empty()
-            && secrets::set_secret(&s.sync.secret_key).is_ok() {
-                stored = true;
-            }
-        if stored || secrets::has_secret() {
-            clean.sync.secret_key.clear();
-            clean.sync.has_secret = true;
-            clean.sync.secret_in_file = false;
+        let provided = !s.sync.secret_key.is_empty();
+        let write = if provided {
+            secrets::set_secret(&s.sync.secret_key)
         } else {
-            clean.sync.has_secret = !clean.sync.secret_key.is_empty();
-            clean.sync.secret_in_file = clean.sync.has_secret;
-        }
+            Ok(())
+        };
+        let had_secret = match &write {
+            Ok(()) if provided => true,
+            _ => secrets::has_secret(),
+        };
+        apply_secret_on_save(&mut clean, provided, write, had_secret)?;
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
@@ -296,7 +345,8 @@ mod tests {
 
     /// 测试专用路径（**不碰**用户真实的 %APPDATA% 目录）。
     fn tmp_settings_path(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("md_editor_settings_{name}_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("md_editor_settings_{name}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("settings.json")
@@ -316,6 +366,7 @@ mod tests {
                 public_base: "https://cdn.example.com".to_string(),
             },
             recent: vec!["a.md".to_string(), "b.md".to_string()],
+            recent_hidden: true,
             ..Default::default()
         };
 
@@ -330,6 +381,7 @@ mod tests {
         assert_eq!(back.s3.region, s.s3.region);
         assert_eq!(back.s3.public_base, s.s3.public_base);
         assert_eq!(back.recent, s.recent);
+        assert!(back.recent_hidden);
 
         let _ = std::fs::remove_dir_all(p.parent().unwrap());
     }
@@ -337,8 +389,11 @@ mod tests {
     #[test]
     fn 缺字段的老配置文件能读() {
         let p = tmp_settings_path("partial");
-        std::fs::write(&p, r#"{"theme":"dark","code_theme":"monokai","image_folder":"img"}"#)
-            .unwrap();
+        std::fs::write(
+            &p,
+            r#"{"theme":"dark","code_theme":"monokai","image_folder":"img"}"#,
+        )
+        .unwrap();
 
         let s = load_settings_from(&p);
         assert_eq!(s.image_folder, "img", "旧主题字段被忽略，其余字段照常读取");
@@ -409,7 +464,10 @@ mod tests {
         save_settings_to(&p, &s).unwrap();
         let raw = std::fs::read_to_string(&p).unwrap();
         assert!(!raw.contains("\"theme\""), "旧 theme 字段不应再写回：{raw}");
-        assert!(!raw.contains("code_theme"), "旧 code_theme 字段不应再写回：{raw}");
+        assert!(
+            !raw.contains("code_theme"),
+            "旧 code_theme 字段不应再写回：{raw}"
+        );
         let back = load_settings_from(&p);
         assert_eq!(back.font_size, 16.0);
         assert_eq!(back.notes_root, "/tmp/notes");
@@ -425,7 +483,10 @@ mod tests {
     fn 最近文件超过20条会被截断() {
         let p = tmp_settings_path("recent");
         let many: Vec<String> = (0..30).map(|i| format!("f{i}.md")).collect();
-        let s = Settings { recent: many, ..Default::default() };
+        let s = Settings {
+            recent: many,
+            ..Default::default()
+        };
         save_settings_to(&p, &s).unwrap();
 
         let back = load_settings_from(&p);
@@ -438,5 +499,56 @@ mod tests {
     #[test]
     fn 设置文件路径以settings_json结尾() {
         assert!(settings_path().ends_with("settings.json"));
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn 钥匙串写新密钥失败时不清空明文也不假装成功() {
+        let mut clean = Settings::default();
+        clean.sync.secret_key = "new-secret".into();
+        let err =
+            apply_secret_on_save(&mut clean, true, Err("写钥匙串失败".into()), true).unwrap_err();
+        assert!(err.contains("钥匙串"));
+        assert_eq!(clean.sync.secret_key, "new-secret", "新密钥不能被静默丢掉");
+        assert!(!clean.sync.has_secret, "失败时不能标记已存");
+
+        let mut clean = Settings::default();
+        clean.sync.secret_key = "new-secret".into();
+        apply_secret_on_save(&mut clean, true, Ok(()), true).unwrap();
+        assert_eq!(clean.sync.secret_key, "");
+        assert!(clean.sync.has_secret);
+        assert!(!clean.sync.secret_in_file);
+
+        // 没有旧密钥且钥匙串不可用（Linux）：保留文件明文兜底。
+        let mut clean = Settings::default();
+        clean.sync.secret_key = "plain".into();
+        apply_secret_on_save(&mut clean, true, Err("无 Secret Service".into()), false).unwrap();
+        assert_eq!(clean.sync.secret_key, "plain");
+        assert!(clean.sync.secret_in_file);
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn 明文迁移进钥匙串后回写清理后的设置() {
+        let p = tmp_settings_path("migrate_clear");
+        let mut s = Settings::default();
+        s.sync.secret_key = "plain-secret".into();
+        save_settings_to(&p, &s).unwrap();
+        let mut loaded = load_settings_from(&p);
+        apply_keychain_state(
+            &p,
+            &mut loaded,
+            |_| Ok(()),
+            || Ok(Some("plain-secret".into())),
+        );
+        assert_eq!(loaded.sync.secret_key, "");
+        assert!(loaded.sync.has_secret);
+        assert!(!loaded.sync.secret_in_file);
+        let raw = std::fs::read_to_string(&p).unwrap();
+        assert!(!raw.contains("plain-secret"), "磁盘残留明文：{raw}");
+        let back = load_settings_from(&p);
+        assert_eq!(back.sync.secret_key, "");
+        assert!(back.sync.has_secret);
+        let _ = std::fs::remove_dir_all(p.parent().unwrap());
     }
 }

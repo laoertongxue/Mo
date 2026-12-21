@@ -186,7 +186,8 @@ fn rename_path_key_in(root: &Path, old: &str, new: &str) -> Result<(), String> {
 
 /// 保存一份快照；内容与最新版本相同则不重复写。
 pub fn snapshot(path: &str, bytes: &[u8], source: &str) -> Result<HistoryVersion, String> {
-    let settings = super::settings::load_settings_from(&super::settings::data_dir().join("settings.json"));
+    let settings =
+        super::settings::load_settings_from(&super::settings::data_dir().join("settings.json"));
     snapshot_in_with(
         &history_root(),
         path,
@@ -198,7 +199,12 @@ pub fn snapshot(path: &str, bytes: &[u8], source: &str) -> Result<HistoryVersion
 }
 
 #[cfg(test)]
-fn snapshot_in(root: &Path, path: &str, bytes: &[u8], source: &str) -> Result<HistoryVersion, String> {
+fn snapshot_in(
+    root: &Path,
+    path: &str,
+    bytes: &[u8],
+    source: &str,
+) -> Result<HistoryVersion, String> {
     snapshot_in_with(root, path, bytes, source, MAX_VERSIONS, 0)
 }
 
@@ -448,10 +454,19 @@ mod tests {
 
         let idx = load_index(&dir, file);
         let ids: Vec<&str> = idx.versions.iter().map(|v| v.id.as_str()).collect();
-        assert!(ids.contains(&"trashed-old"), "按天清理误删了回收站版本：{ids:?}");
-        assert!(version_file(&dir, "trashed-old").exists(), "回收站版本文件被删了");
+        assert!(
+            ids.contains(&"trashed-old"),
+            "按天清理误删了回收站版本：{ids:?}"
+        );
+        assert!(
+            version_file(&dir, "trashed-old").exists(),
+            "回收站版本文件被删了"
+        );
         assert!(ids.contains(&"live-recent"), "较新的版本不该被清：{ids:?}");
-        assert!(!ids.contains(&"live-old"), "超过保留天数的未删除版本应被清：{ids:?}");
+        assert!(
+            !ids.contains(&"live-old"),
+            "超过保留天数的未删除版本应被清：{ids:?}"
+        );
         assert!(!version_file(&dir, "live-old").exists());
         let _ = fs::remove_dir_all(&root);
     }
@@ -468,7 +483,10 @@ mod tests {
         let idx = load_index(&doc_dir(&root, new), new);
         assert_eq!(idx.path, new);
         let ids: Vec<&str> = idx.versions.iter().map(|v| v.id.as_str()).collect();
-        assert!(ids.contains(&v1.id.as_str()) && ids.contains(&v2.id.as_str()), "{ids:?}");
+        assert!(
+            ids.contains(&v1.id.as_str()) && ids.contains(&v2.id.as_str()),
+            "{ids:?}"
+        );
         assert_eq!(list_in(&root, new, false).unwrap().len(), 2);
         assert!(list_in(&root, old, false).unwrap().is_empty());
         let _ = fs::remove_dir_all(&root);
@@ -487,8 +505,14 @@ mod tests {
         assert!(ids.contains(&a.id.as_str()), "来源版本丢了：{ids:?}");
         assert!(ids.contains(&b.id.as_str()), "目标已有版本丢了：{ids:?}");
         assert_eq!(idx.versions.len(), 2);
-        assert_eq!(fs::read_to_string(version_file(&doc_dir(&root, new), &a.id)).unwrap(), "# from-src");
-        assert_eq!(fs::read_to_string(version_file(&doc_dir(&root, new), &b.id)).unwrap(), "# from-dst");
+        assert_eq!(
+            fs::read_to_string(version_file(&doc_dir(&root, new), &a.id)).unwrap(),
+            "# from-src"
+        );
+        assert_eq!(
+            fs::read_to_string(version_file(&doc_dir(&root, new), &b.id)).unwrap(),
+            "# from-dst"
+        );
         assert!(!doc_dir(&root, old).exists());
         let _ = fs::remove_dir_all(&root);
     }
@@ -499,11 +523,17 @@ mod tests {
         let old = "/tmp/none.md";
         let new = "/tmp/other.md";
         rename_path_key_in(&root, old, new).unwrap();
-        assert!(!doc_dir(&root, new).exists(), "没有旧历史时不应凭空建目标目录");
+        assert!(
+            !doc_dir(&root, new).exists(),
+            "没有旧历史时不应凭空建目标目录"
+        );
         let v = snapshot_in(&root, old, b"# one", "save").unwrap();
         rename_path_key_in(&root, old, old).unwrap();
         assert!(doc_dir(&root, old).exists());
-        assert!(list_in(&root, old, false).unwrap().iter().any(|x| x.id == v.id));
+        assert!(list_in(&root, old, false)
+            .unwrap()
+            .iter()
+            .any(|x| x.id == v.id));
         let _ = fs::remove_dir_all(&root);
     }
     #[test]
@@ -520,5 +550,4 @@ mod tests {
         crate::app::settings::clear_test_data_dir();
         let _ = fs::remove_dir_all(&d);
     }
-
 }

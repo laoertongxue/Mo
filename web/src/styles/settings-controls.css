@@ -1,0 +1,501 @@
+/* --- 设置：详细模式停靠 / 极简模式浮层 --- */
+#settings-panel {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-panel);
+}
+
+html[data-mode='detailed'] #settings-panel:not([hidden]) {
+  flex: none;
+  width: 380px;
+  border-left: 1px solid var(--border);
+}
+
+html[data-mode='minimal'] #settings-panel:not([hidden]) {
+  position: fixed;
+  top: 60px;
+  right: 20px;
+  z-index: 60;
+  width: 348px;
+  max-height: calc(100vh - 82px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 18px 48px var(--shadow);
+}
+
+.settings-head {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 15px 18px 12px;
+}
+
+.settings-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.settings-head .sub {
+  margin: 3px 0 0;
+  font-size: 11px;
+  color: var(--fg-faint);
+}
+
+.settings-close {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-faint);
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.settings-close:hover {
+  background: var(--code-bg);
+  color: var(--fg);
+}
+
+.settings-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 18px 10px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+}
+
+.settings-body::-webkit-scrollbar {
+  width: 9px;
+}
+
+.settings-body::-webkit-scrollbar-thumb {
+  background: var(--scrollbar);
+  border-radius: 999px;
+}
+
+.settings-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.settings-group {
+  margin: 0 0 15px;
+}
+
+.settings-group-label {
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--fg-faint);
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border-soft);
+  font-size: 12.5px;
+}
+
+.settings-row:last-child {
+  border-bottom: 0;
+}
+
+.settings-row > span:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+}
+
+.settings-row > :last-child { flex-shrink: 0; max-width: 55%; }
+.settings-row > .settings-path-ctl { flex-shrink: 1; flex-wrap: wrap; }
+.settings-row > .writing-modes { flex-wrap: wrap; justify-content: flex-end; }
+
+.settings-row .hint {
+  display: block;
+  margin-top: 1px;
+  font-size: 11px;
+  color: var(--fg-faint);
+}
+
+.settings-row input,
+.settings-row select {
+  flex: none;
+  max-width: 128px;
+  padding: 3px 8px;
+  font-family: inherit;
+  font-size: 11.5px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  outline: 0;
+}
+
+.settings-row input:focus,
+.settings-row select:focus {
+  border-color: var(--accent);
+}
+
+.settings-seg {
+  display: flex;
+  background: var(--chip-bg);
+  border-radius: 6px;
+  padding: 2px;
+  flex: none;
+}
+
+.settings-seg button {
+  border: 0;
+  background: transparent;
+  color: var(--fg-dim);
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.settings-seg button.on {
+  background: var(--tab-active);
+  color: var(--fg);
+  font-weight: 550;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.07);
+}
+
+.settings-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 18px 13px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.settings-foot .note {
+  font-size: 11px;
+  color: var(--fg-faint);
+}
+
+.settings-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.settings-save,
+.settings-reset {
+  padding: 5px 13px;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.settings-save {
+  border: 0;
+  background: var(--fg);
+  color: var(--paper);
+  border-radius: 0;
+}
+
+.settings-reset {
+  border: 0;
+  background: transparent;
+  color: var(--fg-dim);
+  padding: 5px 6px;
+}
+
+.settings-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-recent-row {
+  padding: 5px 6px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--fg-dim);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-recent-row:hover {
+  background: var(--code-bg);
+  color: var(--fg);
+}
+
+.settings-advanced {
+  border-top: 1px solid var(--border-soft);
+  margin-top: 4px;
+  padding-top: 8px;
+}
+
+.settings-advanced summary {
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--fg-faint);
+  list-style: none;
+}
+
+.settings-advanced summary::-webkit-details-marker {
+  display: none;
+}
+
+/* 设置面板：应用设置 / 阅读设置分开 */
+.settings-tabs {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  margin: 0 18px 8px;
+  padding: 2px;
+  background: var(--chip-bg);
+  border-radius: 7px;
+}
+
+.settings-tabs button {
+  flex: 1;
+  border: 0;
+  border-radius: 5px;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--fg-dim);
+  background: transparent;
+  cursor: pointer;
+}
+
+.settings-tabs button.on {
+  color: var(--fg);
+  background: var(--tab-active);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.07);
+  font-weight: 600;
+}
+
+.settings-pane {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-pane[hidden] {
+  display: none;
+}
+
+.settings-doc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 14px;
+  padding: 10px 11px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--code-bg);
+}
+
+.settings-doc-kicker {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--fg-faint);
+}
+
+.settings-doc-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-doc-note {
+  font-size: 11px;
+  color: var(--fg-faint);
+}
+
+.reading-font-seg button {
+  padding: 0 6px;
+}
+
+.settings-reading-tip {
+  margin-top: 2px;
+}
+
+html[data-mode='minimal']:has(#settings-panel:not([hidden])) #scroller {
+  padding-right: 372px;
+}
+.settings-reading-preview {
+  margin: 10px 0 14px;
+  padding: 12px 13px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.settings-reading-preview-label {
+  display: block;
+  margin-bottom: 7px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--fg-faint);
+}
+
+.settings-reading-preview-text {
+  margin: 0;
+  color: var(--fg);
+  font-family: var(--md-font);
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.settings-reading-preview-meta {
+  display: block;
+  margin-top: 9px;
+  font-size: 10.5px;
+  color: var(--fg-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* S3：全宽输入，避免长 URL 被截在 128px 里 */
+.settings-s3-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.settings-s3-head .settings-group-label {
+  margin: 0;
+}
+
+.settings-badge {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 15px;
+  color: var(--fg-faint);
+  background: var(--bg);
+}
+
+.settings-badge.on {
+  color: var(--accent);
+  border-color: var(--accent-soft);
+  background: var(--accent-soft);
+}
+
+.settings-field {
+  margin: 0 0 8px;
+  min-width: 0;
+}
+
+.settings-field label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--fg-dim);
+}
+
+.settings-field-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.settings-input-wide {
+  flex: none;
+  width: 100%;
+  max-width: none;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 3px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+
+.settings-input-wide::placeholder {
+  color: var(--fg-faint);
+  opacity: 0.7;
+}
+
+.settings-input-wide:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.settings-note {
+  margin: 7px 0 8px;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--fg-faint);
+}
+
+.settings-test-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+}
+
+.settings-test {
+  flex: none;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.settings-test:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.settings-test:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.settings-test-result {
+  flex: 1;
+  min-width: 0;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--fg-faint);
+  overflow-wrap: anywhere;
+}
+
+.settings-test-result.ok {
+  color: var(--ok);
+}
+
+.settings-test-result.err {
+  color: var(--err);
+}

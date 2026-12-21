@@ -36,19 +36,30 @@ pub fn render_block(doc: &Document, block: &Block, defs: &DocDefs) -> String {
 
     // 这块用到的定义（只拼这些：整篇几百个定义全拼上会让每块解析都变慢）。
     let used = used_labels(src);
-    let suffix = defs.suffix(doc, block.start_byte, &used);
-    let self_ref = defs.self_ref_in(block.start_byte, block.end_byte);
-    let combined = build_combined(src, &suffix, self_ref.as_deref());
+    let self_refs = defs.self_refs_in(block.start_byte, block.end_byte);
+    // 块内真实定义的脚注不需要占位后缀（容器块里可以有多条定义）。
+    let mut suffix_used = used.clone();
+    suffix_used.footnotes.retain(|l| {
+        !defs
+            .footnote(l)
+            .is_some_and(|d| d.start >= block.start_byte && d.start < block.end_byte)
+    });
+    let suffix = defs.suffix(doc, block.start_byte, &suffix_used);
+    let appended_fn = !self_refs.is_empty()
+        || suffix_used
+            .footnotes
+            .iter()
+            .any(|l| defs.footnote(l).is_some());
+    let combined = build_combined(src, &suffix, &self_refs);
 
     let arena = Arena::new();
     let root = parse_document(&arena, &combined, &opts);
     let mut html = String::new();
     comrak::format_html(root, &opts, &mut html).expect("写 HTML 失败");
 
-    // 拼在后面的定义产生的 HTML 要切掉（脚注区 / 自引用）。
-    // 只有真的拼了定义才可能产生要切的脚注区：源码自带 `<section class="footnotes">`
-    // 的普通 HTML 块不能被截断（R-07 用户内容丢失）。
-    if !suffix.is_empty() || self_ref.is_some() {
+    // 拼在后面的定义产生的 HTML 要切掉（脚注区 / 自引用）；只有确实拼了脚注
+    // 才可能生成脚注区，否则用户自带的 `<section class="footnotes">` 会被截断（R-07）。
+    if appended_fn {
         cut_appended(&mut html, defs, block.start_byte, block.end_byte, &used);
     }
     // 脚注编号改成**文档级**的（comrak 给的是这次解析里的顺序）。
@@ -121,7 +132,20 @@ fn find_tag_end(src: &str, lt: usize) -> Option<usize> {
 fn is_void_tag(name: &str) -> bool {
     matches!(
         name,
-        "img" | "hr" | "br" | "input" | "meta" | "link" | "source" | "area" | "base" | "col" | "embed" | "param" | "track" | "wbr"
+        "img"
+            | "hr"
+            | "br"
+            | "input"
+            | "meta"
+            | "link"
+            | "source"
+            | "area"
+            | "base"
+            | "col"
+            | "embed"
+            | "param"
+            | "track"
+            | "wbr"
     )
 }
 
@@ -173,7 +197,8 @@ fn single_html_root(src: &str) -> Option<(usize, usize, String)> {
             let closing = src[k..].starts_with("</");
             let ts = k + if closing { 2 } else { 1 };
             let mut te = ts;
-            while te < b.len() && (b[te].is_ascii_alphanumeric() || b[te] == b'-' || b[te] == b':') {
+            while te < b.len() && (b[te].is_ascii_alphanumeric() || b[te] == b'-' || b[te] == b':')
+            {
                 te += 1;
             }
             let tag = src[ts..te].to_ascii_lowercase();
@@ -218,13 +243,39 @@ fn single_html_root(src: &str) -> Option<(usize, usize, String)> {
     Some((i, end, name))
 }
 
+/// 序列化 HTML 里根标签的位置：跳过前导注释/空白，不能命中注释里的同名标签。
+fn root_tag_pos(html: &str, name: &str) -> Option<usize> {
+    let b = html.as_bytes();
+    let mut i = 0usize;
+    loop {
+        while i < b.len() && b[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i < b.len() && html[i..].starts_with("<!--") {
+            let e = html[i + 4..].find("-->")?;
+            i += 4 + e + 3;
+            continue;
+        }
+        break;
+    }
+    if b.get(i) != Some(&b'<') || b.get(i + 1) == Some(&b'/') {
+        return None;
+    }
+    let mut j = i + 1;
+    while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'-' || b[j] == b':') {
+        j += 1;
+    }
+    if !html[i + 1..j].eq_ignore_ascii_case(name) {
+        return None;
+    }
+    Some(i)
+}
+
 /// 给 HTML 块补 `data-src`：单根元素直接加到根标签上；多根/散文本包一层带 data-src 的 div。
 fn patch_html_block_src(html: &mut String, src: &str) {
     let total = u16_len(src);
     if let Some((start, end, name)) = single_html_root(src) {
-        let lower = html.to_ascii_lowercase();
-        let pat = format!("<{}", name);
-        if let Some(pos) = lower.find(&pat) {
+        if let Some(pos) = root_tag_pos(html, &name) {
             if let Some(tag_end) = find_tag_end(html, pos) {
                 if !html[pos..tag_end].contains("data-src=") {
                     let s = u16_len(&src[..start]);
@@ -423,20 +474,22 @@ fn render_refdef(src: &str) -> String {
 }
 
 /// 块源码 + 拼在后面的定义。
-fn build_combined(src: &str, suffix: &str, self_ref: Option<&str>) -> String {
-    if suffix.is_empty() && self_ref.is_none() {
+fn build_combined(src: &str, suffix: &str, self_refs: &[String]) -> String {
+    if suffix.is_empty() && self_refs.is_empty() {
         return src.to_string();
     }
     let mut s = String::with_capacity(src.len() + suffix.len() + 16);
     s.push_str(src);
     s.push_str("\n\n");
     s.push_str(suffix);
-    if let Some(r) = self_ref {
+    if !self_refs.is_empty() {
         // **必须空一行**：comrak 的脚注定义内容会延续到下一个空行为止，
         // 自引用紧贴着后缀里最后一个定义 → 会被吸进那个定义的内容里
         // → 没人引用它 → 定义被整个丢掉 → 这一块渲染成空。
         s.push('\n');
-        s.push_str(r);
+        for r in self_refs {
+            s.push_str(r);
+        }
         s.push('\n');
     }
     s
@@ -463,29 +516,40 @@ fn cut_appended(
     let Some(section) = html[..marker].rfind("<section") else {
         return;
     };
-    let Some(d) = defs.footnote_in(block_start, block_end) else {
+    let local: Vec<String> = defs
+        .footnotes
+        .iter()
+        .filter(|d| d.start >= block_start && d.start < block_end)
+        .map(|d| d.label.to_lowercase())
+        .collect();
+    if local.is_empty() {
         html.truncate(section);
         return;
-    };
+    }
     // 自引用是**最后**拼上去的 → 取脚注区之前的**最后一个**匹配，
-    // 免得块内容里也写了同名引用时删错。
-    let needle = format!("<a href=\"#fn-{}\"", href_label(&d.label));
-    let Some(rel) = html[..section].rfind(&needle) else {
-        return;
-    };
-    // 自引用独占一个段落 → 整段删掉（只删 <sup> 会留下空 <p> 撑高度）
-    if let Some(p_start) = html[..rel].rfind("<p") {
-        if let Some(p_end) = html[rel..].find("</p>") {
-            html.replace_range(p_start..rel + p_end + "</p>".len(), "");
+    // 免得块内容里也写了同名引用时删错；同块多条定义合在一个自引用段里。
+    let rel = local
+        .iter()
+        .filter_map(|label| {
+            let needle = format!("<a href=\"#fn-{}\"", href_label(label));
+            html[..section].rfind(&needle)
+        })
+        .max();
+    if let Some(rel) = rel {
+        // 自引用独占一个段落 → 整段删掉（只删 <sup> 会留下空 <p> 撑高度）
+        if let Some(p_start) = html[..rel].rfind("<p") {
+            if let Some(p_end) = html[rel..].find("</p>") {
+                html.replace_range(p_start..rel + p_end + "</p>".len(), "");
+            }
         }
     }
-    // 后缀里的占位定义（`[^x]: x`）也渲染成一条 `<li>` → 删掉，只留自己那条。
-    // 占位项的内容就是一个段落 → 第一个 `</li>` 就是配对的那个。
+    // 后缀里的占位定义（`[^x]: x`）也渲染成一条 `<li>` → 删掉；
+    // 块内真实定义的 `<li>`（容器里可能有多条）全部保留。
     for label in &used.footnotes {
         let Some(f) = defs.footnote(label) else {
             continue;
         };
-        if f.label == d.label {
+        if local.contains(&f.label.to_lowercase()) {
             continue;
         }
         let needle = format!("id=\"fn-{}\"", href_label(&f.label));
@@ -501,7 +565,9 @@ fn cut_appended(
         html.replace_range(li_start..at + rel_close + "</li>".len(), "");
     }
     // 回退箭头指向刚被删掉的自引用 → 死链，删掉
-    remove_elem(html, " class=\"footnote-backref\"");
+    while html.contains(" class=\"footnote-backref\"") {
+        remove_elem(html, " class=\"footnote-backref\"");
+    }
 }
 
 /// 删掉包含 `marker` 的那个元素（`<a …>…</a>`）。
@@ -567,11 +633,7 @@ fn patch_footnote_value(html: &mut String, defs: &DocDefs, used: &UsedDefs) {
             if html[at + needle.len()..].starts_with(" value=\"") {
                 continue;
             }
-            let rep = format!(
-                "id=\"fn-{}\" value=\"{}\"",
-                href_label(&f.label),
-                f.ix
-            );
+            let rep = format!("id=\"fn-{}\" value=\"{}\"", href_label(&f.label), f.ix);
             html.replace_range(at..at + needle.len(), &rep);
         }
     }
@@ -633,8 +695,7 @@ mod tests {
     use crate::doc::blocks::BlockIndex;
     use crate::doc::defs::DocDefs;
 
-    const GOLD: &str =
-        "中文标题 **粗体** 测试\n第二行 `代码` 尾部\n\n- 列表项 **加粗**\n";
+    const GOLD: &str = "中文标题 **粗体** 测试\n第二行 `代码` 尾部\n\n- 列表项 **加粗**\n";
 
     /// 渲染一个块（带文档级定义）。
     fn render_with_defs(doc: &Document, block: &Block) -> String {
@@ -657,49 +718,49 @@ mod tests {
     }
 
     /// 单块渲染必须与**整篇渲染**一致——这是文档级语义（脚注 / 引用定义）的根要求。
-///
-/// 逐个用例比较：各块渲染出来的脚注引用数之和 == 整篇解析出来的脚注引用数。
-/// 踩过的坑：相邻两行写两个脚注定义时，定义扫描器把第二个当成了第一个的续行
-/// → 第二个脚注没定义 → 它的引用退化成字面文本（与整篇解析不一致）。
-#[test]
-#[allow(non_snake_case)]
-fn 单块渲染与整篇解析一致_脚注的各种摆法() {
-    let cases = [
-        "见[^a] 与[^b]\n\n[^a]: A\n[^b]: B\n",
-        "见[^a] 与[^b]\n\n[^a]: A\n\n[^b]: B\n",
-        "见[^a]\n\n[^a]: A\n普通文字\n",
-        "见[^a]\n\n[^a]: A\n    缩进四格\n",
-        "见[^a] 与[^b]\n\n[^a]: A\n    缩进四格\n[^b]: B\n",
-        "见[^a]\n\n[^a]: A\n",
-        "见[^a] 与[^b] 与[^c]\n\n[^a]: A\n[^b]: B\n[^c]: C\n",
-        "见[^b]\n\n[^a]: A\n[^b]: B\n",
-    ];
-    for text in cases {
-        let doc = Document::new(text);
-        let idx = BlockIndex::build(&doc);
-        let defs = DocDefs::scan(doc.text());
-        let mut opts = crate::doc::options();
-        opts.render.sourcepos = false;
-        let arena = comrak::Arena::new();
-        let root = comrak::parse_document(&arena, text, &opts);
-        let mut whole = String::new();
-        comrak::format_html(root, &opts, &mut whole).unwrap();
-        let whole_refs = whole.matches("footnote-ref").count();
+    ///
+    /// 逐个用例比较：各块渲染出来的脚注引用数之和 == 整篇解析出来的脚注引用数。
+    /// 踩过的坑：相邻两行写两个脚注定义时，定义扫描器把第二个当成了第一个的续行
+    /// → 第二个脚注没定义 → 它的引用退化成字面文本（与整篇解析不一致）。
+    #[test]
+    #[allow(non_snake_case)]
+    fn 单块渲染与整篇解析一致_脚注的各种摆法() {
+        let cases = [
+            "见[^a] 与[^b]\n\n[^a]: A\n[^b]: B\n",
+            "见[^a] 与[^b]\n\n[^a]: A\n\n[^b]: B\n",
+            "见[^a]\n\n[^a]: A\n普通文字\n",
+            "见[^a]\n\n[^a]: A\n    缩进四格\n",
+            "见[^a] 与[^b]\n\n[^a]: A\n    缩进四格\n[^b]: B\n",
+            "见[^a]\n\n[^a]: A\n",
+            "见[^a] 与[^b] 与[^c]\n\n[^a]: A\n[^b]: B\n[^c]: C\n",
+            "见[^b]\n\n[^a]: A\n[^b]: B\n",
+        ];
+        for text in cases {
+            let doc = Document::new(text);
+            let idx = BlockIndex::build(&doc);
+            let defs = DocDefs::scan(doc.text());
+            let mut opts = crate::doc::options();
+            opts.render.sourcepos = false;
+            let arena = comrak::Arena::new();
+            let root = comrak::parse_document(&arena, text, &opts);
+            let mut whole = String::new();
+            comrak::format_html(root, &opts, &mut whole).unwrap();
+            let whole_refs = whole.matches("footnote-ref").count();
 
-        let mut sum = 0;
-        for b in &idx.blocks {
-            if b.kind == BlockKind::RefDef {
-                continue;
+            let mut sum = 0;
+            for b in &idx.blocks {
+                if b.kind == BlockKind::RefDef {
+                    continue;
+                }
+                sum += render_block(&doc, b, &defs).matches("footnote-ref").count();
             }
-            sum += render_block(&doc, b, &defs).matches("footnote-ref").count();
+            assert_eq!(
+                sum, whole_refs,
+                "输入 {:?}\n单块合计 {sum}，整篇 {whole_refs}\n整篇 HTML：{whole}",
+                text
+            );
         }
-        assert_eq!(
-            sum, whole_refs,
-            "输入 {:?}\n单块合计 {sum}，整篇 {whole_refs}\n整篇 HTML：{whole}",
-            text
-        );
     }
-}
 
     #[test]
     #[allow(non_snake_case)]
@@ -725,7 +786,11 @@ fn 单块渲染与整篇解析一致_脚注的各种摆法() {
             html
         );
         // 旧的行列属性必须换掉
-        assert!(!html.contains("data-sourcepos"), "还残留 data-sourcepos：{}", html);
+        assert!(
+            !html.contains("data-sourcepos"),
+            "还残留 data-sourcepos：{}",
+            html
+        );
         let _ = doc;
     }
 
@@ -740,7 +805,11 @@ fn 单块渲染与整篇解析一致_脚注的各种摆法() {
             .unwrap();
         let html = render_with_defs(&doc, list);
         // "- 列表项 **加粗**" 的 UTF-16 长度 = 1+1+3+1+2+2+2 = 12
-        assert!(html.contains(" data-src=\"0:12\""), "列表区间不对：{}", html);
+        assert!(
+            html.contains(" data-src=\"0:12\""),
+            "列表区间不对：{}",
+            html
+        );
     }
 
     // ---------- M3.1 脚注 / M3.2 引用式链接定义 ----------
@@ -811,7 +880,11 @@ fn 单块渲染与整篇解析一致_脚注的各种摆法() {
         assert!(html.contains("脚注内容"), "定义内容没渲染出来：{}", html);
         // 自引用（用来留住这个定义）不该露出来，也不能留下空 <p>
         assert!(!html.contains("fnref-n"), "自引用没删掉：{}", html);
-        assert!(!html.contains("footnote-backref"), "回退箭头是死链：{}", html);
+        assert!(
+            !html.contains("footnote-backref"),
+            "回退箭头是死链：{}",
+            html
+        );
         assert!(!html.contains("></p>"), "留下了空段落：{}", html);
     }
 
@@ -833,7 +906,11 @@ fn 单块渲染与整篇解析一致_脚注的各种摆法() {
                 .find(|b| b.source(&doc).starts_with(&format!("[^{}]", label)))
                 .expect("找不到脚注定义块");
             let html = render_block(&doc, def_block, &defs);
-            assert!(html.contains(&format!("id=\"fn-{}\"", label)), "没有锚点：{}", html);
+            assert!(
+                html.contains(&format!("id=\"fn-{}\"", label)),
+                "没有锚点：{}",
+                html
+            );
             assert!(html.contains(body), "内容没渲染出来：{}", html);
             // 编号是文档级的（每个定义块各自一个 <ol>，靠 value 对齐）
             assert!(
@@ -1052,7 +1129,10 @@ fn 单块渲染与整篇解析一致_脚注的各种摆法() {
         let idx = BlockIndex::build(&doc);
         let html = render_with_defs(&doc, &idx.blocks[0]);
         assert!(!html.contains("class=\"hl-"), "mermaid 被高亮了：{html}");
-        assert!(code_inner(&html).contains("graph TD"), "mermaid 源码丢了：{html}");
+        assert!(
+            code_inner(&html).contains("graph TD"),
+            "mermaid 源码丢了：{html}"
+        );
     }
 
     /// callout（`> [!NOTE]`）渲染成 comrak 的 alert 结构。
@@ -1069,10 +1149,7 @@ fn 单块渲染与整篇解析一致_脚注的各种摆法() {
             html.contains("class=\"markdown-alert markdown-alert-note\""),
             "没有渲染成 alert：{html}"
         );
-        assert!(
-            html.contains("markdown-alert-title"),
-            "缺标题：{html}"
-        );
+        assert!(html.contains("markdown-alert-title"), "缺标题：{html}");
         assert!(html.contains("这是提示内容"), "正文丢了：{html}");
         // 标记行不是正文 → 块内偏移区间仍覆盖整块
         assert!(html.contains("data-src="), "偏移信息丢了：{html}");
@@ -1152,8 +1229,14 @@ fn 单块渲染与整篇解析一致_脚注的各种摆法() {
                 html.contains(&format!("href=\"#fn-{enc}\"")),
                 "{label}: 引用 href 不对：{html}"
             );
-            assert!(html.contains("data-footnote-ref>2</a>"), "{label}: 编号应为 2：{html}");
-            assert!(!html.contains("data-footnote-ref>1</a>"), "{label}: 编号没改：{html}");
+            assert!(
+                html.contains("data-footnote-ref>2</a>"),
+                "{label}: 编号应为 2：{html}"
+            );
+            assert!(
+                !html.contains("data-footnote-ref>1</a>"),
+                "{label}: 编号没改：{html}"
+            );
             assert!(!html.contains("data-sourcepos"), "{label}: {html}");
 
             // 定义块：锚点带 value=2，自引用段落与回退箭头清掉，不留 data-sourcepos
@@ -1168,9 +1251,18 @@ fn 单块渲染与整篇解析一致_脚注的各种摆法() {
                 dhtml.contains(&format!("id=\"fn-{enc}\" value=\"2\"")),
                 "{label}: 定义锚点/value 不对：{dhtml}"
             );
-            assert!(!dhtml.contains("data-sourcepos"), "{label}: 自引用段没切掉：{dhtml}");
-            assert!(!dhtml.contains("fnref"), "{label}: 自引用 sup 残留：{dhtml}");
-            assert!(!dhtml.contains("footnote-backref"), "{label}: 回退箭头残留：{dhtml}");
+            assert!(
+                !dhtml.contains("data-sourcepos"),
+                "{label}: 自引用段没切掉：{dhtml}"
+            );
+            assert!(
+                !dhtml.contains("fnref"),
+                "{label}: 自引用 sup 残留：{dhtml}"
+            );
+            assert!(
+                !dhtml.contains("footnote-backref"),
+                "{label}: 回退箭头残留：{dhtml}"
+            );
             assert!(dhtml.contains("中文"), "{label}: 定义内容丢了：{dhtml}");
             assert!(!dhtml.contains("></p>"), "{label}: 留下空段：{dhtml}");
 
@@ -1285,11 +1377,7 @@ fn 单块渲染与整篇解析一致_脚注的各种摆法() {
         assert_eq!(defs.footnotes[0].label, "b");
         assert_eq!(defs.footnotes[0].ix, 1);
         for w in idx.blocks.windows(2) {
-            assert!(
-                w[0].end_byte <= w[1].start_byte,
-                "块重叠：{:?}",
-                idx.blocks
-            );
+            assert!(w[0].end_byte <= w[1].start_byte, "块重叠：{:?}", idx.blocks);
         }
 
         let first = idx
@@ -1337,7 +1425,11 @@ fn 单块渲染与整篇解析一致_脚注的各种摆法() {
         let idx = BlockIndex::build(&doc);
         let defs = DocDefs::scan(doc.text());
         let body = render_block(&doc, idx.blocks.last().unwrap(), &defs);
-        assert!(body.contains("href=\"http://example.com/a\""), "CRLF 多行引用定义未生效：{}", body);
+        assert!(
+            body.contains("href=\"http://example.com/a\""),
+            "CRLF 多行引用定义未生效：{}",
+            body
+        );
     }
 
     #[test]
@@ -1358,7 +1450,11 @@ fn 单块渲染与整篇解析一致_脚注的各种摆法() {
         let idx = BlockIndex::build(&doc);
         let defs = DocDefs::scan(doc.text());
         let last = render_block(&doc, idx.blocks.last().unwrap(), &defs);
-        assert!(!last.contains("href=\"http://example.com/a\""), "容器代码围栏里的定义被误收：{}", last);
+        assert!(
+            !last.contains("href=\"http://example.com/a\""),
+            "容器代码围栏里的定义被误收：{}",
+            last
+        );
         assert!(last.contains("[a]"), "{}", last);
     }
 
@@ -1375,13 +1471,85 @@ fn 单块渲染与整篇解析一致_脚注的各种摆法() {
         let i2 = BlockIndex::build(&d2);
         let defs2 = DocDefs::default();
         let h2 = render_block(&d2, &i2.blocks[0], &defs2);
-        assert!(h2.contains("md-html-block") && h2.contains("data-src=\"0:"), "{}", h2);
+        assert!(
+            h2.contains("md-html-block") && h2.contains("data-src=\"0:"),
+            "{}",
+            h2
+        );
         let table = "<table>\n<tr><td>x</td></tr>\n</table>\n";
         let d3 = Document::new(table);
         let i3 = BlockIndex::build(&d3);
         let defs3 = DocDefs::default();
         let h3 = render_block(&d3, &i3.blocks[0], &defs3);
         assert!(h3.starts_with("<table data-src=\"0:"), "{}", h3);
+    }
+
+    /// 同一容器块里多条脚注定义：每条都保留锚点/内容并补自引用，不能只留第一条。
+    #[test]
+    fn 同一容器块多条脚注定义都保留() {
+        let src = "> [^a]: 甲\n> [^b]: 乙\n\n正文[^a][^b]\n";
+        let doc = Document::new(src);
+        let idx = BlockIndex::build(&doc);
+        let defs = DocDefs::scan(src);
+        let quote = idx
+            .blocks
+            .iter()
+            .find(|b| b.source(&doc).contains("[^a]"))
+            .expect("找不到容器定义块");
+        let html = render_block(&doc, quote, &defs);
+        assert!(html.contains("id=\"fn-a\""), "缺 a 锚点：{html}");
+        assert!(html.contains("id=\"fn-b\""), "缺 b 锚点：{html}");
+        assert!(
+            html.contains("甲") && html.contains("乙"),
+            "定义内容丢了：{html}"
+        );
+        assert!(html.contains("value=\"1\""), "a 编号不对：{html}");
+        assert!(html.contains("value=\"2\""), "b 编号不对：{html}");
+        assert!(!html.contains("fnref"), "自引用没删掉：{html}");
+        assert!(!html.contains("footnote-backref"), "回退箭头残留：{html}");
+
+        let body = idx
+            .blocks
+            .iter()
+            .find(|b| b.source(&doc) == "正文[^a][^b]")
+            .expect("找不到正文块");
+        let bhtml = render_block(&doc, body, &defs);
+        assert!(bhtml.contains("href=\"#fn-a\""), "a 引用成死链：{bhtml}");
+        assert!(bhtml.contains("href=\"#fn-b\""), "b 引用成死链：{bhtml}");
+        assert!(bhtml.contains("data-footnote-ref>1</a>"), "{bhtml}");
+        assert!(bhtml.contains("data-footnote-ref>2</a>"), "{bhtml}");
+    }
+
+    /// 块有引用定义后缀但没拼脚注时，不能截断用户自带的 footnotes section（R-07 扩展）。
+    #[test]
+    fn 引用定义后缀不截断用户footnotes_section() {
+        let src = "<section class=\"footnotes\" data-footnotes>user [doc]</section>\n\n[doc]: https://example.com\n";
+        let doc = Document::new(src);
+        let idx = BlockIndex::build(&doc);
+        assert_eq!(idx.blocks[0].kind, BlockKind::HtmlBlock);
+        let defs = DocDefs::scan(src);
+        let html = render_block(&doc, &idx.blocks[0], &defs);
+        assert!(
+            html.contains("data-footnotes"),
+            "用户 section 被截断：{html}"
+        );
+        assert!(html.contains("user"), "用户内容丢了：{html}");
+    }
+
+    /// 前导注释里出现根标签名时，data-src 必须加在真正的根标签上，不能注入注释。
+    #[test]
+    fn 前导注释含根标签时data_src不注入注释() {
+        let src = "<!-- <div> note --> <div>内容</div>\n";
+        let doc = Document::new(src);
+        let idx = BlockIndex::build(&doc);
+        assert_eq!(idx.len(), 1, "{:?}", idx.blocks);
+        let html = render_block(&doc, &idx.blocks[0], &DocDefs::default());
+        assert!(
+            html.starts_with("<!-- <div> note --> <div data-src=\""),
+            "data-src 没落在真正根标签上：{html}"
+        );
+        assert_eq!(html.matches("data-src=").count(), 1, "{html}");
+        assert!(html.contains(">内容</div>"), "{html}");
     }
 
     /// R-13：脚注定义块自引用（一次 / 多次 / 非 ASCII）时 `<li>` 只能有一个 `value`。

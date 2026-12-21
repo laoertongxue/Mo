@@ -55,6 +55,7 @@ pub fn options() -> Options<'static> {
 pub struct TextIndex {
     line_byte: Vec<usize>,
     line_u16: Vec<usize>,
+    len: usize,
 }
 
 impl TextIndex {
@@ -71,7 +72,20 @@ impl TextIndex {
                 line_u16.push(u);
             }
         }
-        Self { line_byte, line_u16 }
+        Self {
+            line_byte,
+            line_u16,
+            len: s.len(),
+        }
+    }
+
+    /// 文本字节长度（sourcepos 越界时做 clamp）。
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
     }
 
     /// 第 `line` 行（1-based）的起始字节偏移。行号越界返回 `None`。
@@ -94,7 +108,10 @@ impl TextIndex {
     /// 落在多字节字符内部的偏移会下调到该字符的起点（不能切开字符）。
     pub fn utf16_at(&self, s: &str, byte: usize) -> usize {
         let byte = model::floor_char_boundary(s, byte);
-        let line = self.line_byte.partition_point(|&x| x <= byte).saturating_sub(1);
+        let line = self
+            .line_byte
+            .partition_point(|&x| x <= byte)
+            .saturating_sub(1);
         let ls = self.line_byte[line];
         let lu = self.line_u16[line];
         lu + s[ls..byte].chars().map(char::len_utf16).sum::<usize>()

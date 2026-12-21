@@ -14,8 +14,10 @@ export function resolveStartupSource(
   sessionPath: string | null,
   startup: string,
   recent: string[],
+  recordRecent = true,
 ): StartupSource {
   if (pending[0]) return { kind: 'path', path: pending[0] }
+  if (!recordRecent) return { kind: 'none' }
   if (sessionPath) return { kind: 'path', path: sessionPath }
   if (startup === 'last' && recent.length > 0) return { kind: 'recent', index: 0 }
   return { kind: 'none' }

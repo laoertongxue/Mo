@@ -43,7 +43,7 @@ export class ImeGuard {
   /** 组字起点（compositionstart 时的 selectionStart）。 */
   private composeAt = 0
   /** 同一轮 compositionend 后浏览器常再冒泡 input，避免重复提交。 */
-  private suppressInput = false
+  private confirmedValue: string | null = null
 
   constructor(
     private ta: HTMLTextAreaElement,
@@ -51,7 +51,7 @@ export class ImeGuard {
   ) {
     ta.addEventListener('compositionstart', (e) => {
       this.composing = true
-      this.suppressInput = false
+      this.confirmedValue = null
       this.composeAt = this.ta.selectionStart ?? 0
       this.opt.onComposing?.(true)
       // 部分输入法首键不发 compositionupdate，立刻补一帧。
@@ -67,16 +67,20 @@ export class ImeGuard {
     ta.addEventListener('compositionend', () => {
       this.composing = false
       // 先提交：上层把确认字画成 pending，再关组字态——中间不闪空。
-      this.suppressInput = true
+      this.confirmedValue = this.ta.value
       this.opt.onCommit(this.ta.value, this.ta.selectionStart ?? 0, 'ime-confirm')
       this.opt.onComposing?.(false)
       queueMicrotask(() => {
-        this.suppressInput = false
+        this.confirmedValue = null
       })
     })
 
     ta.addEventListener('input', () => {
-      if (this.composing || this.suppressInput) return
+      if (this.composing) return
+      // 同一轮 input 可能已经包含确认之后的下一键，只忽略内容相同的回声。
+      const duplicate = this.confirmedValue === this.ta.value
+      this.confirmedValue = null
+      if (duplicate) return
       this.opt.onCommit(this.ta.value, this.ta.selectionStart ?? 0, 'input')
     })
 

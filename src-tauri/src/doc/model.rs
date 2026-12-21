@@ -155,7 +155,9 @@ impl Document {
 
     /// 包含该 UTF-16 偏移的行号（1-based）。
     pub fn line_of_utf16(&self, utf16: usize) -> usize {
-        self.line_utf16_starts.partition_point(|&x| x <= utf16).max(1)
+        self.line_utf16_starts
+            .partition_point(|&x| x <= utf16)
+            .max(1)
     }
 
     // ---------- 编辑 ----------
@@ -193,6 +195,9 @@ impl Document {
         // 2.4 MB / 44k 行的文档每键一次全量拷贝 = 每键白扔 2.4 MB 的分配与内存带宽
         // （实测这一项就占掉按键→上屏的一半时间）。
         self.text.replace_range(start..end, with);
+        // 切开 `\r\n` 会留下裸 `\r`（comrak 当换行、行模型只认 `\n`）→ 就地归一成 `\n`，
+        // 字节长度不变，行首表增量更新无需额外长度换算。
+        normalize_bare_cr_after_replace(&mut self.text, start, with.len());
 
         // 受影响区间的起点：first_line 行的起点（其之前的内容未变）
         let p = self.line_start_byte(first_line);
@@ -226,12 +231,14 @@ impl Document {
 
         // 行首表：替换受影响的那一段，尾部整体加上 delta。
         let tail_at = (first_line - 1) + mid_starts.len();
-        self.line_starts.splice(first_line - 1..last_line, mid_starts);
+        self.line_starts
+            .splice(first_line - 1..last_line, mid_starts);
         for s in self.line_starts[tail_at..].iter_mut() {
             *s = (*s as isize + delta_byte) as usize;
         }
         let tail_at = (first_line - 1) + mid_u16.len();
-        self.line_utf16_starts.splice(first_line - 1..last_line, mid_u16);
+        self.line_utf16_starts
+            .splice(first_line - 1..last_line, mid_u16);
         for u in self.line_utf16_starts[tail_at..].iter_mut() {
             *u = (*u as isize + delta_u16) as usize;
         }
@@ -273,7 +280,8 @@ impl Document {
             let bytes = self.text.as_bytes();
             self.line_starts.windows(2).all(|w| w[0] < w[1])
                 && self.line_starts.iter().all(|s| *s <= self.text.len())
-                && self.line_starts
+                && self
+                    .line_starts
                     .iter()
                     .skip(1)
                     .all(|&s| s > 0 && bytes.get(s - 1) == Some(&b'\n'))
@@ -292,6 +300,25 @@ impl Document {
     /// 删除字节区间 `range`。
     pub fn delete(&mut self, range: Range<usize>) {
         self.replace(range, "");
+    }
+}
+
+/// 替换后只检查受影响的局部区间：插入内容或删除边界处可能产生裸 `\r`。
+fn normalize_bare_cr_after_replace(text: &mut String, start: usize, ins_len: usize) {
+    let new_end = start + ins_len;
+    let from = if start > 0 && text.as_bytes()[start - 1] == b'\r' {
+        start - 1
+    } else {
+        start
+    };
+    let to = (new_end + 1).min(text.len());
+    let mut i = floor_char_boundary(text, from);
+    while i < to && i < text.len() {
+        let bare = text.as_bytes()[i] == b'\r' && text.as_bytes().get(i + 1) != Some(&b'\n');
+        if bare {
+            text.replace_range(i..i + 1, "\n");
+        }
+        i += 1;
     }
 }
 
@@ -380,12 +407,7 @@ mod tests {
     fn 行首表与split_n一致() {
         for s in ["", "a", "a\n", "a\nb", "a\n\nb", "\n", "\n\n", "abc\ndef\n"] {
             let d = Document::new(s);
-            assert_eq!(
-                d.line_count(),
-                s.split('\n').count(),
-                "行数不一致: {:?}",
-                s
-            );
+            assert_eq!(d.line_count(), s.split('\n').count(), "行数不一致: {:?}", s);
         }
     }
 
@@ -417,7 +439,7 @@ mod tests {
         assert_eq!(d.len(), 6);
         assert_eq!(d.byte_to_utf16(6), 4);
         assert_eq!(d.utf16_to_byte(3), 5); // "a😀" = 1 + 2 unit → 结束于字节 5
-        // 落在代理对中间（utf16 offset 2）→ 取代理对起点（字节 1）
+                                           // 落在代理对中间（utf16 offset 2）→ 取代理对起点（字节 1）
         assert_eq!(d.utf16_to_byte(2), 1);
     }
 
@@ -463,17 +485,40 @@ mod tests {
         }
     }
 
+    /// P0 回归：切开 `\r\n` 时留下的裸 `\r` 必须就地归一，行首表仍与重建一致。
+    #[test]
+    fn 替换切开CRLF不留下裸CR() {
+        let mut d = Document::new("a\r\nb\r\nc");
+        let nl = d.text().find("\r\n").unwrap() + 1;
+        d.replace(nl..nl + 1, "");
+        assert!(
+            !d.text()
+                .as_bytes()
+                .iter()
+                .enumerate()
+                .any(|(i, &b)| { b == b'\r' && d.text().as_bytes().get(i + 1) != Some(&b'\n') }),
+            "留下裸 CR：{:?}",
+            d.text()
+        );
+        let fresh = Document::new(d.text());
+        assert_eq!(d.line_count(), fresh.line_count());
+        for i in 1..=d.line_count() {
+            assert_eq!(d.line_start_byte(i), fresh.line_start_byte(i));
+            assert_eq!(d.line_start_utf16(i), fresh.line_start_utf16(i));
+        }
+    }
+
     #[test]
     fn 编辑后行列换算仍然正确() {
         let mut d = Document::new(GOLD);
         d.insert(0, "前缀"); // 6 字节
-        // 插入发生在第 1 行行首 → 第 1 行被改写，行起点仍是 0；
-        // 但该行之后的字节列整体右移 6 字节，comrak 重新解析后列号也会 +6。
+                             // 插入发生在第 1 行行首 → 第 1 行被改写，行起点仍是 0；
+                             // 但该行之后的字节列整体右移 6 字节，comrak 重新解析后列号也会 +6。
         assert_eq!(d.sourcepos_start_to_byte(1, 1), 0);
         assert_eq!(d.sourcepos_start_to_byte(1, 7), 6); // "前缀" 占字节 0..6
         assert_eq!(&d.text()[6..19], "中文标题 ");
         assert_eq!(d.sourcepos_end_to_byte(1, 19), 19); // 原 end.column 13 → +6
-        // L2 起点同样右移 6 字节
+                                                        // L2 起点同样右移 6 字节
         assert_eq!(d.line_start_byte(2), 37);
         // UTF-16 侧同步
         assert_eq!(d.line_start_utf16(2), 15 + 2); // "前缀" = 2 unit

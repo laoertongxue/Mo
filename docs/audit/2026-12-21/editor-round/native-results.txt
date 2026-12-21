@@ -1,0 +1,57 @@
+PASS selection toolbar
+PASS reverse drag bold
+PASS single undo
+PASS multi bold
+PASS multi undo
+PASS source position
+PASS split size
+PASS tidy
+PASS tidy undo
+PASS jump no headings
+PASS quote
+PASS platform actions
+PASS phone
+PASS slash diagram
+PASS diagram undo
+PASS command diagram
+PASS command undo
+PASS first launch does not block the editor
+PASS smart paste
+PASS paste undo
+PASS fast enter
+PASS fast middle enter
+PASS IME replace
+PASS immediate bold typing
+PASS format between keystrokes
+PASS immediate source bold
+PASS move paragraph
+PASS move undo
+PASS surround selection
+PASS headings only
+PASS heading jump
+PASS multi IME replace
+PASS multi IME undo
+PASS rapid double enter
+PASS diagram source cursor
+PASS document text size
+PASS IME then ASCII
+PASS IME undo boundary
+PASS IME redo boundary
+PASS selection Enter
+PASS selection Enter undo
+PASS shift emoji
+PASS quick mouse drag
+PASS drag bold
+PASS format redo
+PASS triple click paragraph
+PASS tab selection reset
+PASS empty tab caret
+PASS source undo
+PASS source redo
+PASS double click word
+PASS backspace merges split paragraphs
+PASS selection shift Enter
+PASS macOS traffic light clearance
+PASS export settings geometry
+PASS render all diagram templates
+PASS save close reopen

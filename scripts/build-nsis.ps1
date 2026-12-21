@@ -39,6 +39,8 @@ $running = @(Get-Process Mo -ErrorAction SilentlyContinue)
 if ($running.Count -gt 0) {
   throw "墨 / Mo 正在运行（pid: $($running.Id -join ', ')），会锁住 exe 导致编译失败。请先关闭它再打包。"
 }
+# 清掉上一次的模板/产物，防止编译失败时继续 patch 旧模板打包
+if (Test-Path $nsisWork) { Remove-Item -Recurse -Force $nsisWork }
 $buildLog = Join-Path $env:TEMP 'md_tauri_build.log'
 Push-Location $root
 # 原生命令的 stderr 在 ErrorActionPreference=Stop 下会被 PowerShell 变成终止性错误，
@@ -49,8 +51,11 @@ $tauriExit = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
 Pop-Location
 Get-Content $buildLog -Tail 4 | ForEach-Object { Write-Host "  | $_" }
-Assert-True (Test-Path (Join-Path $nsisWork 'installer.nsi')) 'tauri 没有生成 NSIS 模板'
-Write-Host "  tauri 退出码 $tauriExit（预期非 0：插件被 Defender 隔离）"
+$logText = Get-Content $buildLog -Raw
+# 目录已在构建前清空：模板存在就说明源码编译已过、进入了打包阶段，不会拿旧 exe 硬打
+Assert-True (Test-Path (Join-Path $nsisWork 'installer.nsi')) 'tauri 没有在清空后的目录生成 NSIS 模板（源码编译失败或未进入打包阶段）'
+Assert-True ($tauriExit -eq 0 -or $logText -match 'makensis|nsis_tauri_utils|Plugin not found|Error in script') "tauri build 失败（退出码 $tauriExit），且不是预期的 NSIS 插件阶段失败；日志：$buildLog"
+Write-Host "  tauri 退出码 $tauriExit（非 0 时已确认是 NSIS 插件阶段失败）"
 
 # 2) 去插件化
 Write-Host '[2/4] 替换插件调用'
@@ -111,7 +116,8 @@ $out = Join-Path $nsisWork 'nsis-output.exe'
 # Defender 实时扫描偶尔会把 makensis 一起终止（访问冲突且无输出），重试几次即可。
 $exit = -1
 for ($attempt = 1; $attempt -le 3; $attempt++) {
-  $p = Start-Process -FilePath $makensis.FullName -ArgumentList '-V2', 'installer.nsi' -WorkingDirectory $nsisWork -Wait -PassThru -NoNewWindow -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+  # 模板写回时去掉了 BOM，必须显式告诉 makensis 按 UTF-8 读写，否则中文向导在 CP1252 下乱码
+  $p = Start-Process -FilePath $makensis.FullName -ArgumentList '-V2', '-INPUTCHARSET', 'UTF8', '-OUTPUTCHARSET', 'UTF8', 'installer.nsi' -WorkingDirectory $nsisWork -Wait -PassThru -NoNewWindow -RedirectStandardOutput $outFile -RedirectStandardError $errFile
   $exit = $p.ExitCode
   if ($exit -eq 0) { break }
   Write-Host "  makensis 第 $attempt 次失败（退出码 $exit），3 秒后重试"

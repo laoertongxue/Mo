@@ -1,0 +1,362 @@
+/* --- 笔记库：导航栏 + 列表栏 --- */
+#lib-nav {
+  width: auto;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 10px 14px;
+  border-right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+#lib-nav[hidden] {
+  display: none !important;
+}
+
+.lib-nav-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--fg-dim);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lib-nav-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lib-nav-label svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.lib-nav-btn em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--fg-faint);
+}
+
+.lib-nav-btn.on,
+.lib-nav-btn:hover {
+  background: var(--paper);
+  color: var(--fg);
+}
+
+.lib-nav-btn.on {
+  font-weight: 650;
+  box-shadow: inset 2px 0 0 var(--fg);
+}
+
+#lib-nav.in-tool .lib-nav-btn.on {
+  background: transparent;
+  color: var(--fg-dim);
+  font-weight: inherit;
+  box-shadow: none;
+}
+
+.lib-nav-btn.faint {
+  margin-top: auto;
+  color: var(--fg-faint);
+  font-size: 12px;
+}
+
+.lib-cap {
+  margin: 12px 8px 4px;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--fg-faint);
+  line-height: 1.45;
+}
+
+.lib-empty {
+  margin: 8px;
+  color: var(--fg-dim);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.lib-pick {
+  margin-top: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--fg);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+
+#lib-list {
+  width: auto;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.lib-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 12px 10px;
+}
+
+.lib-list-head strong {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--fg);
+}
+
+.lib-text {
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+#lib-cards {
+  overflow: auto;
+  padding: 0 8px 16px;
+  min-height: 0;
+}
+
+.lib-card {
+  position: relative;
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-top: 1px solid var(--border-soft);
+  border-radius: 0;
+  background: transparent;
+  padding: 8px 28px 9px 8px;
+  margin: 0;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+}
+
+.lib-card.on,
+.lib-card:hover {
+  background: var(--paper);
+}
+
+.lib-card-title {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.lib-card-preview,
+.lib-card-meta {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--fg-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lib-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.lib-card-tag {
+  display: inline-flex;
+  align-items: center;
+  max-width: 7.5em;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  color: var(--fg-dim);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lib-card-tag.more {
+  background: transparent;
+  color: var(--fg-faint);
+  padding-inline: 2px;
+}
+
+.settings-hint-block {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--fg-faint);
+  line-height: 1.45;
+}
+
+.settings-doc-tags-title {
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.settings-doc-tags-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.settings-tag-chip {
+  border: 0;
+  border-radius: 999px;
+  padding: 3px 10px;
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.settings-tag-chip:hover {
+  background: color-mix(in srgb, var(--danger-muted) 18%, transparent);
+  color: var(--danger-muted);
+}
+
+.settings-tag-input {
+  min-width: 9em;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 0;
+  outline: none;
+}
+
+.lib-ctx-menu {
+  position: fixed;
+  z-index: 80;
+  min-width: 148px;
+  padding: 6px;
+  box-shadow: 0 10px 28px color-mix(in srgb, #000 16%, transparent);
+}
+
+.lib-ctx-menu button.danger {
+  color: var(--danger-muted);
+}
+
+.lib-star {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  color: var(--fg-faint);
+  cursor: pointer;
+}
+
+.lib-star.on {
+  color: var(--gold);
+}
+
+/* --- 右侧大纲浮层：只跟当前文档走 --- */
+body:has(#welcome:not([hidden])) #outline-panel {
+  display: none !important;
+}
+
+#outline-panel .panel-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--fg-faint);
+  border: 0;
+}
+
+.outline-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.outline-close {
+  padding: 0 2px;
+  line-height: 1;
+  font-size: 15px;
+}
+
+.outline-list {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.outline-row {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 5px;
+  font-size: 12.5px;
+  color: var(--fg-dim);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.outline-row:hover {
+  background: var(--code-bg);
+  color: var(--fg);
+}
+
+.outline-row[data-level='1'] {
+  font-weight: 600;
+  color: var(--fg);
+  margin-top: 4px;
+}
+
+.outline-row[data-level='2'] {
+  padding-left: 28px;
+}
+
+.outline-row[data-level='3'] {
+  padding-left: 40px;
+  font-size: 12px;
+}
+
+.outline-row[data-level='4'],
+.outline-row[data-level='5'],
+.outline-row[data-level='6'] {
+  padding-left: 48px;
+  font-size: 12px;
+}

@@ -1,0 +1,428 @@
+/* --- 编辑器顶部：标签行 + 面包屑/动作行（对齐 ivyNote） --- */
+#topbar {
+  flex: none;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  position: relative;
+  z-index: 20;
+  gap: 8px;
+  padding: 10px 16px 2px;
+  background: var(--bg);
+}
+
+#docbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+  padding: 2px 16px 8px 20px;
+  background: var(--bg);
+  position: relative;
+  z-index: 19;
+}
+
+#crumb {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--md-font);
+  font-size: 12.5px;
+  color: var(--fg-faint);
+  letter-spacing: 0.01em;
+}
+
+.docbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+html[data-sidebar='1'] #icon-sidebar {
+  display: none !important;
+}
+
+.icon-btn svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#icon-source[aria-pressed='true'] {
+  color: var(--fg);
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.tabs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 560px;
+  overflow: hidden;
+  flex: none;
+}
+
+.topbar-spacer {
+  flex: 1;
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.topbar-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+  margin: 0 3px;
+  flex: none;
+}
+
+.save-state {
+  font-size: 11.5px;
+  color: var(--fg-faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  margin-right: 4px;
+}
+
+html[data-mode='detailed'] .save-state {
+  display: none;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  flex: none;
+  max-width: 180px;
+  min-width: 0;
+  gap: 0;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--fg-dim);
+  white-space: nowrap;
+  cursor: pointer;
+  background: transparent;
+  box-shadow: none;
+}
+
+.tab:hover {
+  color: var(--fg);
+  background: var(--pill-hover);
+}
+
+.tab.cur {
+  background: var(--tab-active);
+  color: var(--fg);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.8;
+  flex: none;
+}
+
+.tab-x {
+  opacity: 0;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 1px;
+}
+
+.tab:hover .tab-x {
+  opacity: 0.7;
+}
+
+.tab.cur .tab-x {
+  opacity: 0.38;
+}
+
+.tab-x:hover {
+  opacity: 1;
+  color: var(--accent);
+}
+
+.tab-add {
+  width: 25px;
+  height: 25px;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  color: var(--fg-dim);
+  font-size: 14px;
+  margin-left: 4px;
+  flex: none;
+  cursor: pointer;
+}
+
+.tab-add:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.modeseg {
+  display: flex;
+  gap: 10px;
+  background: transparent;
+  padding: 0;
+  flex: none;
+}
+
+.modeseg button {
+  border: 0;
+  background: transparent;
+  color: var(--fg-dim);
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 0;
+  cursor: pointer;
+  font-size: 0;
+  line-height: 0;
+}
+
+.modeseg button::before {
+  font-size: 15px;
+  line-height: 28px;
+}
+
+#mode-minimal::before {
+  content: "–";
+}
+
+#mode-detailed::before {
+  content: "☰";
+}
+
+.modeseg button.on {
+  background: transparent;
+  color: var(--fg);
+  box-shadow: none;
+}
+
+.modeseg button:hover {
+  color: var(--fg);
+}
+
+.icon-btn {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-dim);
+  cursor: pointer;
+  flex: none;
+}
+
+.icon-btn:hover {
+  background: var(--code-bg);
+  color: var(--fg);
+}
+
+.icon-btn svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.more-wrap {
+  position: relative;
+}
+
+.menu {
+  position: absolute;
+  top: 32px;
+  right: 0;
+  min-width: 220px;
+  background: var(--menu-bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-menu);
+  padding: 6px;
+  z-index: 61;
+  max-height: min(calc(100vh - 124px), 640px);
+  overflow-y: auto;
+}
+
+.menu button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu button:hover {
+  background: var(--pill-hover);
+}
+
+.menu kbd {
+  font-family: var(--md-mono);
+  font-size: 10.5px;
+  color: var(--fg-faint);
+}
+
+.menu-sep {
+  height: 1px;
+  background: var(--border-soft);
+  margin: 5px 4px;
+}
+
+/* --- 上下文栏（详细模式）--- */
+.contextbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+html[data-mode='minimal'] .contextbar {
+  display: none;
+}
+
+.contextbar .spacer {
+  flex: 1;
+}
+
+.crumb {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--md-font);
+  font-size: 16px;
+  color: var(--fg);
+  overflow: hidden;
+}
+
+.crumb b {
+  font-weight: 550;
+  color: var(--fg);
+}
+
+.crumb .sep {
+  color: var(--fg-faint);
+}
+
+.ctx-stat {
+  font-family: var(--md-mono);
+  font-size: 11px;
+  color: var(--fg-faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ctx-stat + .ctx-stat::before {
+  content: '·';
+  margin-right: 7px;
+  color: var(--fg-faint);
+}
+
+.ctx-saved {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--fg-faint);
+  white-space: nowrap;
+}
+
+.ctx-saved i {
+  display: none;
+}
+
+.ctx-saved.dirty i {
+  background: var(--gold);
+}
+
+.ctx-stat,
+.ctx-saved {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ctx-saved::before {
+  content: "·";
+  margin-right: 8px;
+  color: var(--fg-faint);
+}
+
+.modeseg2 {
+  display: flex;
+  gap: 10px;
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  flex: none;
+}
+
+.modeseg2 button {
+  border: 0;
+  background: transparent;
+  color: var(--fg-dim);
+  font-size: 13px;
+  line-height: 20px;
+  padding: 0;
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.modeseg2 button.on {
+  background: transparent;
+  color: var(--accent);
+  font-weight: 650;
+  box-shadow: none;
+}

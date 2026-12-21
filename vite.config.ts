@@ -13,5 +13,17 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     target: 'chrome120',
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          // Keep editor UI separate from document rendering and lazy vendor code.
+          includeDependenciesRecursively: true,
+          groups: [
+            { name: 'editor-ui', test: /[\\/]src[\\/](ui|present|mindmap|library|tags|writing|writing-ui|shortcuts)\.ts$/ },
+            { name: 'editor-core', test: /[\\/]src[\\/](virtual|markup-edit|caret|caret-project|inline-format|details-source|paragraph|list-enter|edit-burst|editing|save-state|save-cadence|draft-key)\.ts$/ },
+          ],
+        },
+      },
+    },
   },
 })

@@ -5,7 +5,15 @@
 <div id="app"><button id="trigger" type="button">打开设置</button></div>
 <script type="module">
 import '/src/style.css'
-import { createSettingsPage } from '/src/ui.ts'
+import {
+  askInApp,
+  createContextMenu,
+  createExportPanel,
+  createSearchPanel,
+  createSettingsPage,
+  createUploadPanel,
+  renderTabs,
+} from '/src/ui.ts'
 import { clearSpanMarks, isTextEntryTarget } from '/src/editor-context.ts'
 
 const results = []
@@ -14,6 +22,80 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
 
 async function main() {
+  {
+    const { reviewSync } = await import('/src/sync/review.ts')
+    const plan = {
+      pending_plan: 'plan', sync_target: '/notes ↔ remote/bucket', errors: [],
+      pending_deletes: 13, pending_delete_names: Array.from({length:13},(_,i)=>'删除远端：'+i+'<a>.md'),
+      planned_uploads: 0, planned_upload_names: [], planned_downloads: 0, planned_download_names: [],
+      planned_conflicts: 0, planned_conflict_names: [], planned_skip_names: [],
+    }
+    const panel = () => document.querySelector('.sync-review')
+    const pending = reviewSync(plan, false)
+    ok('同步确认完整展示且默认取消', panel().querySelectorAll('li').length === 13 &&
+      !panel().querySelector('a') && document.activeElement.textContent === '取消')
+    panel().querySelector('button').click()
+    ok('取消同步关闭窗口', !(await pending) && !panel())
+    const changed = reviewSync(plan, true)
+    ok('变化后必须重新确认', panel().textContent.includes('重新核对'))
+    panel().querySelector('.sync-delete').click()
+    ok('明确确认才允许执行', await changed)
+    for (const bad of [{pending_deletes:14}, {errors:['读取失败']}]) {
+      const blocked = reviewSync({...plan,...bad}, false)
+      ok('同步异常禁止执行', panel().querySelectorAll('button').length === 1)
+      panel().querySelector('button').click()
+      ok('阻止同步', !(await blocked))
+    }
+  }
+  // 书架独立夹具，使用窄窗实际宽度，不依赖本地笔记库。
+  {
+    const { createLibrary } = await import('/src/library.ts')
+    const lib = createLibrary({ onOpen() {}, onPickRoot() {}, onTrash() {} })
+    const tree = lib.el
+    tree.style.cssText = 'position:fixed;top:0;left:0;width:236px;height:300px;overflow:auto'
+    document.body.appendChild(tree)
+    const find = (selector) => tree.querySelector(selector)
+    const left = (selector) => find(selector + ' .tree-label').getBoundingClientRect().left
+    const note = (file, title = '临时文档') => ({
+      path: '/notes/' + file, title, starred: true, tags: [], modified_ms: 0, preview: '',
+    })
+    const deep = 'a/b/c/d/e/f/g/h/'
+    const cards = [note(deep + 'A.md'), note(deep + 'B.md'), note('root.md'),
+      ...Array.from({ length: 100 }, (_, i) => note(i + '.md', '笔记' + i))]
+    cards[1].tags = ['工作']
+    lib.setRoot('/notes')
+    lib.setNotes(cards)
+    lib.setActive('/notes/root.md')
+    ok('shelf defaults to current directory', find('.tree-root').textContent.includes('当前目录 · notes'))
+    ok('only folders disclose', !find('.tree-cat .tree-chev, .tree-tag .tree-chev') &&
+      find('.tree-folder[aria-expanded=true] .tree-chev') && find('.tree-cat[aria-pressed=true]'))
+    const x = left('.tree-note.on')
+    ok('root notes align with folders below scope', x === left('.tree-folder') && x > left('.tree-cat'))
+    ok('current note has distinct fill', getComputedStyle(find('.tree-note.on')).backgroundColor !==
+      getComputedStyle(find('.tree-cat.on')).backgroundColor)
+    ok('deep starred note retains title width', find('.tree-note .tree-label').clientWidth >= 80)
+    ok('duplicate titles include filename and path', cards.slice(0, 3).every(({ path }) => {
+      const row = find('[data-path="' + path + '"]')
+      return row.title.includes(path.slice(7)) && row.getAttribute('aria-label') === row.title &&
+        row.querySelector('.tree-path').offsetHeight > 0
+    }))
+    find('[data-focus-key="cat:untagged"]').click()
+    ok('root note stays aligned in filter', x === left('.tree-note.on'))
+    lib.setRoot('/notes', 'vault')
+    lib.setActive('/notes-other/out.md')
+    ok('vault checks directory boundary', find('.tree-root').textContent.includes('笔记库 · notes') &&
+      find('.tree-root strong'))
+    lib.setActive('/notes/99.md')
+    tree.scrollTop = 0
+    lib.focusActive()
+    const focused = find('.tree-note.on')
+    ok('explicit focus reveals current note', document.activeElement === focused &&
+      focused.getBoundingClientRect().bottom <= tree.getBoundingClientRect().bottom + 1)
+    tree.scrollTop = 120
+    lib.setNotes(cards)
+    ok('refresh preserves shelf scroll', tree.scrollTop === 120)
+    tree.remove()
+  }
   const modes = { focus: false, typewriter: false, zen: false }
   const doc = { path: '/tmp/a.md', title: '演示', tags: ['旧'] }
   let saved = null
@@ -38,7 +120,6 @@ async function main() {
     onAbandon: () => { abandonCount++ },
     onEditorAction: (id) => { modes[id] = !modes[id] },
     getEditorModes: () => ({ ...modes }),
-    onOpenExport: () => {}, onQuickExport: () => {},
     onTestS3: async () => 'ok', onTestSync: async () => 'ok',
     onPickSyncRoot: async () => null, onPickNotesRoot: async () => null, onOpenTrash: () => {},
     onGetDocTags: () => ({ ...doc, tags: [...doc.tags] }),
@@ -65,7 +146,9 @@ async function main() {
   ok('app inert while open', document.getElementById('app').inert === true)
 
   // 写作视图按钮：状态回显 + 点击后即时同步
-  const modeBtn = (label) => [...page.el.querySelectorAll('button')].find((b) => b.textContent === label && b.closest('.quick-export'))
+  const modeBtn = (label) => [...page.el.querySelectorAll('button')].find((b) => b.textContent === label && b.closest('.writing-modes'))
+  const foldButton = page.el.querySelector('[aria-label="行内标记在光标离开后收起"]')
+  ok('fold switch reflects enabled default',foldButton?.getAttribute('aria-checked') === 'true')
   const bw = modeBtn('打字机')
   ok('mode button initial aria-pressed=false', bw && bw.getAttribute('aria-pressed') === 'false')
   bw?.click()
@@ -100,12 +183,62 @@ async function main() {
   trigger.focus()
   page.show(settings, 'general')
   await frame(); await sleep(20)
+  bw.click()
   setTag('取消掉的')
   await sleep(20)
   page.requestClose()
   await sleep(20)
+  ok('cancel rolls writing mode back',modes.typewriter===true)
   ok('cancel discards staged tags', saved === null && abandonCount === 1 && immediateApply === 0)
   ok('cancel releases inert + restores focus', document.getElementById('app').inert === false && document.activeElement === trigger)
+
+  const withHistory = { ...settings, recent: ['A.md', 'B.md'] }
+  page.show(withHistory, 'general')
+  const historySwitch = page.el.querySelector('[aria-label="记录最近打开的文件"]')
+  const clearHistory = [...page.el.querySelectorAll('button')].find(b=>b.textContent==='清空最近记录')
+  historySwitch.click()
+  clearHistory.click()
+  ok('关闭记录暂停恢复并暂存清空', selText(o=>o.value==='last').disabled && page.clearRecent)
+  page.requestClose()
+  page.show(withHistory, 'general')
+  ok('放弃清空仍保留两份历史', !page.clearRecent && !clearHistory.disabled && !selText(o=>o.value==='last').disabled)
+  historySwitch.click()
+  finishBtn.click()
+  ok('停止记录不要求清空', saved.s.recent_hidden && !page.clearRecent)
+  saved = null
+  page.show(settings,'export')
+  await frame()
+  const exportPage = page.el.querySelector('.settings-category[data-category="export"]')
+  const [format,paper,margin] = exportPage.querySelectorAll('select')
+  ok('export preferences have three independent labels', new Set([format,paper,margin].map(s=>s.getAttribute('aria-labelledby'))).size===3)
+  ok('export settings have no duplicate execution buttons', !exportPage.querySelector('button'))
+  const initialPaper=paper.value
+  const initialMargin=margin.value
+  paper.value=initialPaper==='A4'?'Letter':'A4'
+  margin.value='24mm'
+  paper.dispatchEvent(new Event('change',{bubbles:true}))
+  margin.dispatchEvent(new Event('change',{bubbles:true}))
+  page.requestClose()
+  page.show(settings,'export')
+  ok('cancel rolls back PDF paper and margin',paper.value===initialPaper && margin.value===initialMargin)
+  paper.value='Letter'
+  margin.value='20mm'
+  page.commitExportPreferences()
+  page.close()
+  page.show(settings,'export')
+  ok('PDF paper and margin persist after commit',paper.value==='Letter' && margin.value==='20mm')
+  page.close()
+  const narrow=document.createElement('div')
+  narrow.style.cssText='position:fixed;inset:0;width:760px;height:480px;overflow:hidden'
+  const shell=new DOMParser().parseFromString(await (await fetch('/index.html')).text(),'text/html')
+  const welcome=shell.querySelector('#welcome')
+  welcome.hidden=false
+  narrow.append(welcome)
+  document.body.append(narrow)
+  await frame()
+  const group=welcome.querySelector('.welcome-actions')
+  ok('short window keeps all three actions intact',group.clientHeight>=group.scrollHeight-1 && group.clientHeight>110 && group.children.length===3)
+  narrow.remove()
 
   // ---- DOM 级布局回归：任务列表、状态栏空槽、dock ----
   const fixture = document.createElement('div')
@@ -175,6 +308,134 @@ async function main() {
   document.body.appendChild(ov)
   clearSpanMarks(ov)
   ok('clearSpanMarks removes only old span marks', ov.querySelectorAll('.md-sel').length === 0 && ov.querySelectorAll('.keep-me').length === 1)
+
+  // ---- 第五轮：设置页/弹层可访问性、非预设值、标签滚动、上传面板、打印选择器 ----
+  const weird = { ...settings, autosave_secs: 45, history_limit: 300, history_days: 60 }
+  trigger.focus()
+  page.show(weird, 'general')
+  await frame(); await sleep(20)
+  const roundTrip = page.collect()
+  ok('non-preset settings round-trip', roundTrip.autosave_secs === 45 && roundTrip.history_limit === 300 && roundTrip.history_days === 60, JSON.stringify({ a: roundTrip.autosave_secs, l: roundTrip.history_limit, d: roundTrip.history_days }))
+  const switches = [...page.el.querySelectorAll('button[role="switch"]')]
+  ok('settings switches have aria-label', switches.length > 0 && switches.every((b) => (b.getAttribute('aria-label') || '').length > 0))
+  const labelled = [...page.el.querySelectorAll('select[aria-labelledby], input[aria-labelledby]')]
+  ok('settings controls bound to row labels', labelled.length > 0 && labelled.every((c) => (document.getElementById(c.getAttribute('aria-labelledby'))?.textContent || '').length > 0))
+  const fontBtns = [...page.el.querySelectorAll('#reading-in-appearance .reading-font-seg button')]
+  ok('reading font buttons expose aria-pressed', fontBtns.length === 4 && fontBtns.every((b) => b.getAttribute('aria-pressed') === 'true' || b.getAttribute('aria-pressed') === 'false'))
+  document.documentElement.dataset.platform = 'macos'
+  await frame()
+  const macHead = page.el.querySelector('.settings-page-head').getBoundingClientRect()
+  const macClose = page.el.querySelector('.settings-page-close').getBoundingClientRect()
+  ok('macOS settings head grows (no 6px content box)', macHead.height >= 64 && macClose.bottom <= macHead.bottom + 1, `${macHead.height} / close bottom ${macClose.bottom} vs ${macHead.bottom}`)
+  delete document.documentElement.dataset.platform
+
+  // 弹层：初始焦点、Esc 关最上层、归还焦点；设置页保持打开、inert 不变
+  const navActive = document.activeElement
+  let escapedToGlobal = 0
+  const onGlobalEsc = (e) => { if (e.key === 'Escape') escapedToGlobal++ }
+  document.addEventListener('keydown', onGlobalEsc)
+  const pendingAsk = askInApp('确认一下', '确定')
+  await frame()
+  const askBox = document.querySelector('.modal-box[role="dialog"]')
+  ok('askInApp gets dialog semantics + initial focus', !!askBox && askBox.getAttribute('aria-modal') === 'true' && askBox.contains(document.activeElement) && document.activeElement.textContent === '取消', document.activeElement?.textContent)
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  const askResult = await pendingAsk
+  await frame()
+  document.removeEventListener('keydown', onGlobalEsc)
+  ok('askInApp Esc cancels without closing settings', askResult === false && page.visible && document.getElementById('app').inert === true)
+  ok('askInApp Esc does not leak to global Esc handler', escapedToGlobal === 0, `leaked=${escapedToGlobal}`)
+  ok('askInApp returns focus to settings control', document.activeElement === navActive, document.activeElement?.textContent)
+
+  // 回收站入口释放 inert 并归还焦点
+  trigger.focus()
+  ;[...page.el.querySelectorAll('button')].find((b) => b.textContent === '打开回收站…')?.click()
+  await frame()
+  ok('trash entry releases inert + restores focus', page.el.hidden && document.getElementById('app').inert === false && document.activeElement === trigger)
+
+  // 导出面板 dialog / Esc
+  const expTrigger = document.createElement('button')
+  document.body.appendChild(expTrigger)
+  expTrigger.focus()
+  const exp = createExportPanel(() => {})
+  document.body.appendChild(exp.el)
+  exp.show()
+  ok('export panel dialog + initial focus', exp.el.getAttribute('role') === 'dialog' && exp.el.getAttribute('aria-modal') === 'true' && exp.el.contains(document.activeElement))
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await frame()
+  ok('export panel Esc closes + restores focus', !exp.visible && document.activeElement === expTrigger)
+  exp.el.remove(); expTrigger.remove()
+
+  // 右键菜单：menuitem 按钮 + 方向键 + Esc 归还焦点
+  const ctxTrigger = document.createElement('button')
+  document.body.appendChild(ctxTrigger)
+  ctxTrigger.focus()
+  const picked = []
+  const ctx = createContextMenu([{ label: '甲', onPick: () => picked.push('甲') }, { sep: true }, { label: '乙', onPick: () => picked.push('乙') }])
+  document.body.appendChild(ctx.el)
+  ctx.show(10, 10)
+  const firstItem = document.activeElement
+  ok('context menu focuses first menuitem', firstItem?.getAttribute('role') === 'menuitem' && firstItem.textContent === '甲')
+  firstItem.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+  ok('context menu arrow down moves to next item', document.activeElement?.textContent === '乙', document.activeElement?.textContent)
+  document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  ok('context menu Esc closes + restores focus', !ctx.visible && document.activeElement === ctxTrigger)
+  ctx.el.remove(); ctxTrigger.remove()
+
+  // 搜索命中行是按钮
+  const sp = createSearchPanel({ onQuery() {}, onClose() {}, onPrev() {}, onNext() {}, onReplace() {}, onReplaceAll() {} })
+  document.body.appendChild(sp.el)
+  sp.setResults([{ title: '命中', detail: '行 1', onPick() {} }], 1)
+  ok('search result rows are buttons', document.querySelector('#search-panel .panel-row')?.tagName === 'BUTTON')
+  sp.el.remove()
+
+  // 上传面板：中文状态、失败重试、关闭
+  let retriedId = ''
+  const up = createUploadPanel((id) => { retriedId = id })
+  document.body.appendChild(up.el)
+  up.setTasks([{ id: 'u1', name: 'a.png', state: 'uploading', progress: 0.5 }])
+  ok('upload panel maps state to Chinese', !up.el.hidden && up.el.textContent.includes('上传中…'), up.el.textContent)
+  up.setTasks([{ id: 'u1', name: 'a.png', state: 'error', progress: 0, error: 'Error: 网络断了' }])
+  const retryBtn = up.el.querySelector('.upload-retry')
+  ok('upload failure keeps Chinese error + retry', up.el.textContent.includes('失败：网络断了') && !!retryBtn)
+  retryBtn?.click()
+  ok('upload retry invokes callback', retriedId === 'u1')
+  up.el.querySelector('.upload-close')?.click()
+  ok('upload panel has close button', up.el.hidden)
+  up.setTasks([])
+  ok('upload panel hides when queue empty', up.el.hidden)
+  up.el.remove()
+
+  // 标签溢出时当前标签滚进可视区
+  const tabHost = document.createElement('div')
+  tabHost.id = 'tabs'
+  tabHost.className = 'tabs'
+  tabHost.style.cssText = 'display:flex;width:120px;overflow-x:auto'
+  document.body.appendChild(tabHost)
+  const many = Array.from({ length: 12 }, (_, i) => ({ id: `t${i}`, title: `文档 ${i}`, dirty: false }))
+  renderTabs(tabHost, many, 't11', () => {}, () => {})
+  await frame()
+  ok('current overflowing tab scrolls into view', tabHost.scrollLeft > 0, `scrollLeft=${tabHost.scrollLeft}`)
+  tabHost.remove()
+
+  // 打印分页选择器命中真实类名
+  const stage = document.createElement('div')
+  stage.id = 'print-root'
+  stage.innerHTML = '<div class="blk"><div class="markdown-alert">a</div><div class="md-math-display">b</div><div class="md-mermaid">c</div></div>'
+  document.body.appendChild(stage)
+  document.documentElement.dataset.printing = '1'
+  const breaks = ['.markdown-alert', '.md-math-display', '.md-mermaid'].map((s) => getComputedStyle(stage.querySelector(s)).breakInside)
+  delete document.documentElement.dataset.printing
+  stage.remove()
+  ok('print break-inside hits real alert/math/mermaid', breaks.every((b) => b === 'avoid'), JSON.stringify(breaks))
+
+  // hidden 优先于 #reading-popover.docked 的 display:flex
+  const hiddenDock = document.createElement('div')
+  hiddenDock.id = 'reading-popover'
+  hiddenDock.className = 'docked'
+  hiddenDock.hidden = true
+  document.body.appendChild(hiddenDock)
+  ok('hidden docked reading popover stays hidden', getComputedStyle(hiddenDock).display === 'none', getComputedStyle(hiddenDock).display)
+  hiddenDock.remove()
 }
 main().then(async () => {
   await fetch('http://127.0.0.1:1421/result', { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ kind: 'ui', results }) })

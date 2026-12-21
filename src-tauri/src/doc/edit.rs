@@ -311,6 +311,11 @@ fn touches_footnote_ref(text: &str, region: (usize, usize), from: usize, to: usi
     false
 }
 
+/// 编辑区是不是碰到了容器闭合可识别性相关的 HTML 记号。
+fn html_container_marker(s: &str) -> bool {
+    super::blocks::html_container_tag_marker(s)
+}
+
 /// 编辑区（新文本）里有没有 HTML 块的边界记号。
 ///
 /// 用字节级子串判断（只在编辑区里找，区域很短），宁可多扫一次定义：
@@ -434,16 +439,12 @@ pub enum MergeMode {
 
 /// 一次简单插入：纯插入一个字符、不含换行。
 fn simple_insert(removed: &str, inserted: &str) -> bool {
-    removed.is_empty()
-        && inserted.chars().count() == 1
-        && !inserted.contains(['\n', '\r'])
+    removed.is_empty() && inserted.chars().count() == 1 && !inserted.contains(['\n', '\r'])
 }
 
 /// 一次简单删除：纯删除一个字符、不含换行。
 fn simple_delete(removed: &str, inserted: &str) -> bool {
-    inserted.is_empty()
-        && removed.chars().count() == 1
-        && !removed.contains(['\n', '\r'])
+    inserted.is_empty() && removed.chars().count() == 1 && !removed.contains(['\n', '\r'])
 }
 
 /// 文档 + 块索引 + 撤销栈。
@@ -512,7 +513,11 @@ impl Editor {
     /// - undo / redo、非 merge 编辑之后，合并链清空（下一键重新开一组）；
     /// - 合并只改栈顶那一帧，栈长度不增长（不会提前挤掉 1024 步上限里的旧历史）。
     pub fn edit_with_merge(&mut self, start: u32, end: u32, text: &str, merge: bool) -> EditOut {
-        let mode = if merge { MergeMode::Merge } else { MergeMode::Off };
+        let mode = if merge {
+            MergeMode::Merge
+        } else {
+            MergeMode::Off
+        };
         self.edit_with_mode(start, end, text, mode)
     }
 
@@ -723,8 +728,7 @@ impl Editor {
                 .is_some_and(|b| *a >= b.start_byte && *a < b.end_byte)
         }) && self.index.blocks.last().is_some_and(|b| {
             let src = b.source(&self.doc);
-            src.contains('\u{200b}')
-                && src.chars().all(|c| c == '\u{200b}' || c.is_whitespace())
+            src.contains('\u{200b}') && src.chars().all(|c| c == '\u{200b}' || c.is_whitespace())
         });
         if !self.rewrite_history_for_scrub(&spans) {
             self.undo.clear();
@@ -785,11 +789,7 @@ impl Editor {
             let s = ch.start;
             let li = ch.inserted.len();
             let lr = ch.removed.len();
-            let before: usize = p
-                .iter()
-                .filter(|(_, b)| *b <= s)
-                .map(|(a, b)| b - a)
-                .sum();
+            let before: usize = p.iter().filter(|(_, b)| *b <= s).map(|(a, b)| b - a).sum();
             let mut next: Vec<(usize, usize)> = Vec::new();
             let mut strip: Vec<(usize, usize)> = Vec::new();
             for &(a, b) in &p {
@@ -816,11 +816,7 @@ impl Editor {
             let s = ch.start;
             let lr = ch.removed.len();
             let li = ch.inserted.len();
-            let before: usize = p
-                .iter()
-                .filter(|(_, b)| *b <= s)
-                .map(|(a, b)| b - a)
-                .sum();
+            let before: usize = p.iter().filter(|(_, b)| *b <= s).map(|(a, b)| b - a).sum();
             let mut next: Vec<(usize, usize)> = Vec::new();
             let mut strip: Vec<(usize, usize)> = Vec::new();
             for &(a, b) in &p {
@@ -854,7 +850,21 @@ impl Editor {
         let (bs, bend) = self.blocks_around(start, end);
         // 改之前那一片的事实——改完就找不回来了。
         let before = self.before_edit(start, end, removed, inserted);
+        // HTML 容器跨块合并依赖全文找闭标签：编辑区落在 HTML 块 / 容器记号上时
+        // 增量窗口看不到远处的闭块 → 回退整篇重建（避免与全量结果分叉）。
+        let has_container = self.index.blocks.iter().any(|b| {
+            b.kind == BlockKind::HtmlBlock
+                && super::blocks::container_open(b.source(&self.doc)).is_some()
+        });
+        let old_region = edited_region(self.doc.text(), start, removed.len());
+        let old_marker = html_container_marker(&self.doc.text()[old_region.0..old_region.1]);
         self.doc.replace(start..end, inserted);
+        let new_region = edited_region(self.doc.text(), start, inserted.len());
+        let container_html_merge = has_container
+            && (old_marker
+                || html_container_marker(removed)
+                || html_container_marker(inserted)
+                || html_container_marker(&self.doc.text()[new_region.0..new_region.1]));
         let delta = inserted.len() as isize - removed.len() as isize;
         let defs_changed = self.refresh_defs(start, end, delta, inserted.len(), &before);
         let new_end = start + inserted.len();
@@ -876,7 +886,7 @@ impl Editor {
         // 会把"滚动中输入"顶到几百毫秒）。
         let tail_verbatim_changed =
             !before.struct_changed && self.tail_verbatim_changed(start, inserted.len(), &before);
-        let rebuild_all = before.struct_changed || tail_verbatim_changed;
+        let rebuild_all = before.struct_changed || tail_verbatim_changed || container_html_merge;
         let (win_from, win_old_len, win_new_len) = if rebuild_all {
             let old_len = self.index.len();
             self.index = BlockIndex::build(&self.doc);
@@ -1355,8 +1365,8 @@ impl Editor {
         }
         // 3. 编辑区（新旧两版）里有定义行 → 那一行的内容变了
         if !dirty {
-            dirty = before.has_def_line
-                || text[region.0..region.1].lines().any(line_looks_like_def);
+            dirty =
+                before.has_def_line || text[region.0..region.1].lines().any(line_looks_like_def);
         }
         // 3b. 编辑区在某个定义头的续行区里（多行目标 / 标题由非法变合法）：
         //     之前没有 DocDefs 条目可重叠 → 规则 1/3/4/5 都看不到（R-08）。
@@ -1519,11 +1529,7 @@ impl Editor {
             in_html_block: self.region_in_html_block(region),
             near_html_block: self.region_near_html_block(region),
             fn_ref_in_block: self.region_block_has_fn_ref(region),
-            touches_container_prefix: region_touches_container_prefix(
-                text,
-                start,
-                removed.len(),
-            ),
+            touches_container_prefix: region_touches_container_prefix(text, start, removed.len()),
             alert_lines: text[region.0..region.1]
                 .lines()
                 .map(is_alert_line)
@@ -1534,9 +1540,7 @@ impl Editor {
     /// 旧编辑区所在的块源码里有没有 `[^`（脚注引用可能被行内结构改动影响）。
     fn region_block_has_fn_ref(&self, region: (usize, usize)) -> bool {
         self.index.blocks.iter().any(|b| {
-            b.start_byte < region.1
-                && b.end_byte > region.0
-                && b.source(&self.doc).contains("[^")
+            b.start_byte < region.1 && b.end_byte > region.0 && b.source(&self.doc).contains("[^")
         })
     }
 
@@ -1546,9 +1550,7 @@ impl Editor {
         let sl = text[..region.0.min(text.len())].matches('\n').count() + 1;
         let el = text[..region.1.min(text.len())].matches('\n').count() + 1;
         self.index.blocks.iter().any(|b| {
-            b.kind == BlockKind::HtmlBlock
-                && b.start_line <= el + 1
-                && b.end_line + 1 >= sl
+            b.kind == BlockKind::HtmlBlock && b.start_line <= el + 1 && b.end_line + 1 >= sl
         })
     }
 
@@ -2136,7 +2138,10 @@ mod tests {
             e.defs.footnotes
         );
         assert_eq!(e.defs.footnotes[0].label, "f");
-        assert_eq!(e.defs.footnotes[0].start, "| a | b |\n| --- | --- |\n".len());
+        assert_eq!(
+            e.defs.footnotes[0].start,
+            "| a | b |\n| --- | --- |\n".len()
+        );
         // 定义块可见 + 引用解析成 sup
         let html = e.blocks_html(0, e.index.len()).join("\n");
         assert!(html.contains("脚注"), "定义行要可见：{html}");
@@ -2603,7 +2608,9 @@ mod tests {
         assert_eq!(out.block_count, 1, "注释并入表格，不能多出 HtmlBlock");
         assert_eq!(e.index.blocks[0].kind, BlockKind::Table);
         assert!(e.doc.text().contains("<!-- mo-cols: 180,0 -->"));
-        assert!(e.index.blocks[0].source(&e.doc).contains("<!-- mo-cols: 180,0 -->"));
+        assert!(e.index.blocks[0]
+            .source(&e.doc)
+            .contains("<!-- mo-cols: 180,0 -->"));
         matches_rebuild(&e);
         let html = e.blocks_html(0, 1).join("");
         assert!(html.contains("<table"), "{html}");
@@ -2614,7 +2621,9 @@ mod tests {
         let out = e.edit(at, at + 5, "240,0");
         assert_eq!(out.block_count, 1, "改列宽后不能多块：{:?}", e.index.blocks);
         assert_eq!(e.index.blocks[0].kind, BlockKind::Table);
-        assert!(e.index.blocks[0].source(&e.doc).contains("<!-- mo-cols: 240,0 -->"));
+        assert!(e.index.blocks[0]
+            .source(&e.doc)
+            .contains("<!-- mo-cols: 240,0 -->"));
         matches_rebuild(&e);
 
         // 撤销列宽修改 / 撤销追加注释
@@ -2641,7 +2650,11 @@ mod tests {
         let at = e.doc.byte_to_utf16(e.doc.text().find("-->").unwrap()) as u32;
         let out = e.edit(at, at + 3, "--x>");
         assert!(out.defs_changed, "注释未闭合吞掉脚注定义 → 必须重扫");
-        assert!(e.defs.footnotes.is_empty(), "脚注定义不该还在：{:?}", e.defs.footnotes);
+        assert!(
+            e.defs.footnotes.is_empty(),
+            "脚注定义不该还在：{:?}",
+            e.defs.footnotes
+        );
         matches_rebuild(&e);
     }
 
@@ -2795,7 +2808,11 @@ mod tests {
             e.edit_with_merge(pos, pos, "a", true);
         }
         assert_eq!(e.doc.text().chars().count(), 2010);
-        assert_eq!(e.undo.len(), 11, "2000 次连续输入只占 1 帧（总 11 帧），上限不膨胀");
+        assert_eq!(
+            e.undo.len(),
+            11,
+            "2000 次连续输入只占 1 帧（总 11 帧），上限不膨胀"
+        );
         assert!(e.undo.len() <= UNDO_LIMIT);
         e.undo().unwrap();
         assert_eq!(e.doc.text(), "xxxxxxxxxx", "一次撤销还原整串输入");
@@ -3020,7 +3037,8 @@ mod tests {
         );
 
         // 关闭：移除 open 属性 → 渲染闭合 → undo 恢复 open
-        let mut c = Editor::new("<details open>\n<summary>标题</summary>\n\n内容一段\n\n</details>");
+        let mut c =
+            Editor::new("<details open>\n<summary>标题</summary>\n\n内容一段\n\n</details>");
         c.edit(8, 13, "");
         assert_eq!(
             c.doc.text(),
@@ -3039,6 +3057,70 @@ mod tests {
             "undo 应恢复 open 属性: {:?}",
             c.doc.text()
         );
+    }
+
+    /// P0 回归：CRLF 文档里切掉 `\n` 后不能 panic，块索引/渲染仍与整篇重建一致。
+    #[test]
+    fn CRLF切开换行后不panic且索引与重建一致() {
+        let src = "标题\r\n\r\n正文段落\r\n第二行\r\n\r\n> [^a]: 甲\r\n> [^b]: 乙\r\n\r\n正文[^a][^b]\r\n";
+        for at_text in ["标题\r", "正文段落\r", "> [^a]: 甲\r"] {
+            let mut e = Editor::new(src);
+            let at = utf16_len(&src[..src.find(at_text).unwrap() + at_text.len()]) as u32;
+            e.edit(at, at + 1, "");
+            assert!(
+                !e.doc
+                    .text()
+                    .bytes()
+                    .collect::<Vec<_>>()
+                    .windows(2)
+                    .any(|w| w[0] == b'\r' && w[1] != b'\n')
+                    && !e.doc.text().ends_with('\r'),
+                "留下裸 CR：{:?}",
+                e.doc.text()
+            );
+            let fresh = BlockIndex::build(&e.doc);
+            let got: Vec<_> = e
+                .index
+                .blocks
+                .iter()
+                .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
+                .collect();
+            let want: Vec<_> = fresh
+                .blocks
+                .iter()
+                .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
+                .collect();
+            assert_eq!(got, want, "增量索引与整篇重建不一致：{:?}", e.doc.text());
+            // 渲染/meta/源码切片都不能 panic
+            for b in &e.index.blocks {
+                let _ = b.source(&e.doc);
+                let _ = meta_of(&e.doc, b);
+                let _ = render_block(&e.doc, b, &e.defs);
+            }
+        }
+    }
+
+    /// 编辑解除 HTML 容器闭合的注释阻塞后，增量索引必须与整篇重建（合并成 1 块）一致。
+    #[test]
+    fn 注释阻塞容器闭合被解除后索引与整篇一致() {
+        let src = "<div>\n前文 <!-- 注释\n\n段落一\n\n段落二\n\n段落三\n\n</div>\n";
+        let mut e = Editor::new(src);
+        let before = BlockIndex::build(&e.doc);
+        assert!(
+            before.len() > 1,
+            "前置：未闭合注释阻塞跨块合并：{:?}",
+            before.blocks
+        );
+        let at = utf16_len(&src[..src.find("<!--").unwrap()]) as u32;
+        e.edit(at, at + 4, "xx");
+        matches_rebuild(&e);
+        assert_eq!(
+            e.index.len(),
+            1,
+            "解除阻塞后应合并成 1 个 HtmlBlock：{:?}",
+            e.index.blocks
+        );
+        assert_eq!(e.index.blocks[0].kind, BlockKind::HtmlBlock);
     }
 
     #[test]
@@ -3189,7 +3271,11 @@ mod tests {
         let mut e = Editor::new("A\r\nB\r\n");
         let out = e.edit(1, 1, "x\r\r\ny");
         assert_eq!(e.doc.text(), "Ax\r\ny\r\nB\r\n");
-        assert!(!e.doc.text().contains("\r\n\r\n"), "多出空行：{:?}", e.doc.text());
+        assert!(
+            !e.doc.text().contains("\r\n\r\n"),
+            "多出空行：{:?}",
+            e.doc.text()
+        );
         assert_eq!(e.index.len(), 1, "应仍是一段：{:?}", e.doc.text());
         assert_eq!(out.block_count, 1);
         matches_rebuild(&e);
@@ -3320,10 +3406,7 @@ mod tests {
         assert!(out.full, "全选替换整篇必须 full=true");
         assert!(out.html.is_empty(), "full 时 html 必须为空");
         assert_eq!(out.meta.len(), 50);
-        assert_eq!(
-            (out.win_from, out.win_old_len, out.win_new_len),
-            (0, 2, 50)
-        );
+        assert_eq!((out.win_from, out.win_old_len, out.win_new_len), (0, 2, 50));
         matches_rebuild(&e);
     }
 
@@ -3382,7 +3465,7 @@ mod tests {
         matches_rebuild(&e);
     }
 
-fn matches_rebuild(e: &Editor) {
+    fn matches_rebuild(e: &Editor) {
         let fresh = Document::new(e.doc.text());
         assert_eq!(e.doc.line_count(), fresh.line_count(), "{:?}", e.doc.text());
         for i in 1..=e.doc.line_count() {
@@ -3435,8 +3518,16 @@ fn matches_rebuild(e: &Editor) {
         let at = e.doc.byte_to_utf16(src.find("-->").unwrap()) as u32;
         let out = e.edit(at, at + 3, "--x>");
         assert!(out.defs_changed, "结束标记改坏 → 必须重扫定义");
-        assert!(e.defs.footnotes.is_empty(), "注释吞到文末 → 脚注定义不该还在：{:?}", e.defs.footnotes);
-        assert_eq!(e.footnote_block("f"), None, "footnote_block 不能指向 HTML 块");
+        assert!(
+            e.defs.footnotes.is_empty(),
+            "注释吞到文末 → 脚注定义不该还在：{:?}",
+            e.defs.footnotes
+        );
+        assert_eq!(
+            e.footnote_block("f"),
+            None,
+            "footnote_block 不能指向 HTML 块"
+        );
         let html = e.blocks_html(0, 1).join("");
         assert!(!html.contains("footnote-ref"), "块 0 应退回字面：{html}");
         assert!(html.contains("正文[^f]"), "块 0 应退回字面：{html}");
@@ -3453,13 +3544,41 @@ fn matches_rebuild(e: &Editor) {
     #[test]
     fn HTML1至5类块结束标记被改坏后定义要重扫() {
         let cases: &[(&str, &str, &str)] = &[
-            ("<script>\nvar a = 1; </script>\n段落\n\n[^f]: 脚注\n\n正文[^f]\n", "</script>", "</scrip>"),
-            ("<style>\nbody { color: red; }</style>\n段落\n\n[^f]: 脚注\n\n正文[^f]\n", "</style>", "</styl>"),
-            ("<pre>\ncode</pre>\n段落\n\n[^f]: 脚注\n\n正文[^f]\n", "</pre>", "</pr>"),
-            ("<textarea>\n文本</textarea>\n段落\n\n[^f]: 脚注\n\n正文[^f]\n", "</textarea>", "</textare>"),
-            ("<![CDATA[\nfoo\n]]>\n段落\n\n[^f]: 脚注\n\n正文[^f]\n", "]]>", "]]x"),
-            ("<?php\nfoo\n?>\n段落\n\n[^f]: 脚注\n\n正文[^f]\n", "?>", "?x"),
-            ("<!DOCTYPE html\nfoo>\n段落\n\n[^f]: 脚注\n\n正文[^f]\n", "foo>", "foox"),
+            (
+                "<script>\nvar a = 1; </script>\n段落\n\n[^f]: 脚注\n\n正文[^f]\n",
+                "</script>",
+                "</scrip>",
+            ),
+            (
+                "<style>\nbody { color: red; }</style>\n段落\n\n[^f]: 脚注\n\n正文[^f]\n",
+                "</style>",
+                "</styl>",
+            ),
+            (
+                "<pre>\ncode</pre>\n段落\n\n[^f]: 脚注\n\n正文[^f]\n",
+                "</pre>",
+                "</pr>",
+            ),
+            (
+                "<textarea>\n文本</textarea>\n段落\n\n[^f]: 脚注\n\n正文[^f]\n",
+                "</textarea>",
+                "</textare>",
+            ),
+            (
+                "<![CDATA[\nfoo\n]]>\n段落\n\n[^f]: 脚注\n\n正文[^f]\n",
+                "]]>",
+                "]]x",
+            ),
+            (
+                "<?php\nfoo\n?>\n段落\n\n[^f]: 脚注\n\n正文[^f]\n",
+                "?>",
+                "?x",
+            ),
+            (
+                "<!DOCTYPE html\nfoo>\n段落\n\n[^f]: 脚注\n\n正文[^f]\n",
+                "foo>",
+                "foox",
+            ),
         ];
         for &(src, from, to) in cases {
             let mut e = Editor::new(src);
@@ -3467,7 +3586,11 @@ fn matches_rebuild(e: &Editor) {
             let at = e.doc.byte_to_utf16(src[..src.rfind(from).unwrap()].len()) as u32;
             let out = e.edit(at, at + from.len() as u32, to);
             assert!(out.defs_changed, "{src:?} → 必须重扫定义");
-            assert!(e.defs.footnotes.is_empty(), "{src:?} → 定义应落进未闭合 HTML 块：{:?}", e.defs.footnotes);
+            assert!(
+                e.defs.footnotes.is_empty(),
+                "{src:?} → 定义应落进未闭合 HTML 块：{:?}",
+                e.defs.footnotes
+            );
             matches_rebuild(&e);
         }
     }
@@ -3486,7 +3609,11 @@ fn matches_rebuild(e: &Editor) {
             let at = e.doc.byte_to_utf16(src.find(at_s).unwrap()) as u32;
             let out = e.edit(at, at + at_s.len() as u32, to);
             assert!(out.defs_changed, "{src:?} → 必须重扫定义");
-            assert!(e.defs.footnotes.is_empty(), "{src:?}: {:?}", e.defs.footnotes);
+            assert!(
+                e.defs.footnotes.is_empty(),
+                "{src:?}: {:?}",
+                e.defs.footnotes
+            );
             matches_rebuild(&e);
         }
     }

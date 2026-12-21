@@ -132,10 +132,6 @@ function rowCellRanges(line: string): { start: number; end: number }[] {
   return segs
 }
 
-function rowCellTexts(line: string): string[] {
-  return rowCellRanges(line).map((r) => line.slice(r.start, r.end).trim())
-}
-
 function outerPipes(line: string): { left: boolean; right: boolean } {
   const first = line.length - line.trimStart().length
   const trimmed = line.trimEnd()
@@ -1206,11 +1202,6 @@ function applyEdits(src: string, edits: Edit[]): string {
   let out = src
   for (const e of sorted) out = out.slice(0, e.start) + e.text + out.slice(e.end)
   return out
-}
-
-/** 直接属于该表的行/格（不含嵌套表内）。 */
-function htmlDirectCells(info: HtmlTableInfo): HtmlCellInfo[] {
-  return info.rows.flatMap((r) => r.cells)
 }
 
 /** 插列的视觉列目标：边界落在任意跨列单元格内部时，挪到这些跨列格之后的最大列尾（F-09）。 */

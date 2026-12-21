@@ -74,7 +74,17 @@ pub struct Block {
 impl Block {
     /// 块在原文中的字节切片（保持原始换行符）。
     pub fn source<'a>(&self, doc: &'a Document) -> &'a str {
-        &doc.text()[self.start_byte..self.end_byte]
+        // 防御性 clamp：sourcepos 来自 comrak，行/列口径与行模型一旦有偏差就不再崩溃。
+        let text = doc.text();
+        let mut s = self.start_byte.min(text.len());
+        while s > 0 && !text.is_char_boundary(s) {
+            s -= 1;
+        }
+        let mut e = self.end_byte.min(text.len()).max(s);
+        while e > s && !text.is_char_boundary(e) {
+            e -= 1;
+        }
+        &text[s..e]
     }
 }
 
@@ -483,8 +493,9 @@ fn sp_bytes(idx: &TextIndex, sl: usize, sc: usize, el: usize, ec: usize) -> Opti
     if sl == 0 || el == 0 || sc == 0 || ec == 0 {
         return None;
     }
-    let start = idx.line_byte(sl)? + (sc - 1);
-    let end = idx.line_byte(el)? + ec;
+    let max = idx.len();
+    let start = (idx.line_byte(sl)? + (sc - 1)).min(max);
+    let end = (idx.line_byte(el)? + ec).min(max).max(start);
     Some((start, end))
 }
 
@@ -1785,34 +1796,67 @@ fn find_matching_html_close(src: &str, from: usize, tag: &str) -> Option<usize> 
     None
 }
 
+const CONTAINER_TAGS: &[&str] = &[
+    "details",
+    "div",
+    "section",
+    "article",
+    "aside",
+    "figure",
+    "figcaption",
+    "table",
+    "blockquote",
+    "ul",
+    "ol",
+    "li",
+    "dl",
+    "dt",
+    "dd",
+    "header",
+    "footer",
+    "main",
+    "nav",
+    "form",
+    "fieldset",
+    "dialog",
+    "center",
+    "pre",
+];
+
+/// 编辑区是否碰到了会影响容器合并判定的 HTML 记号（注释/容器开闭标签）。
+pub(crate) fn html_container_tag_marker(s: &str) -> bool {
+    if s.contains("<!--") || s.contains("-->") {
+        return true;
+    }
+    if !s.contains('<') {
+        return false;
+    }
+    let lower = s.to_ascii_lowercase();
+    let b = lower.as_bytes();
+    let mut i = 0usize;
+    while i < b.len() {
+        if b[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        let mut ns = i + 1;
+        if b.get(ns) == Some(&b'/') {
+            ns += 1;
+        }
+        let mut j = ns;
+        while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'-' || b[j] == b':') {
+            j += 1;
+        }
+        if j > ns && CONTAINER_TAGS.contains(&&lower[ns..j]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// 顶层 `HtmlBlock` 源码是否以块级容器开标签开始：`(小写标签名, 开标签结束偏移)`。
-fn container_open(src: &str) -> Option<(String, usize)> {
-    const CONTAINER_TAGS: &[&str] = &[
-        "details",
-        "div",
-        "section",
-        "article",
-        "aside",
-        "figure",
-        "figcaption",
-        "table",
-        "blockquote",
-        "ul",
-        "ol",
-        "li",
-        "dl",
-        "dt",
-        "dd",
-        "header",
-        "footer",
-        "main",
-        "nav",
-        "form",
-        "fieldset",
-        "dialog",
-        "center",
-        "pre",
-    ];
+pub(crate) fn container_open(src: &str) -> Option<(String, usize)> {
     let b = src.as_bytes();
     let mut i = 0usize;
     while i < b.len() && b[i].is_ascii_whitespace() {
@@ -1838,44 +1882,50 @@ fn container_open(src: &str) -> Option<(String, usize)> {
 /// 找不到匹配闭标签时**不合并**：未闭合容器若一路吞到文末，会把整篇文档变成
 /// 一个巨型块（虚拟化/编辑都废了）；只处理「确实闭合」的容器。
 fn merge_html_containers(blocks: &mut Vec<Block>, text: &str) {
+    // 未闭合容器每次都要扫剩余文本 → 先查原文是否真有对应闭标签（小写全文只建一次）。
+    let mut lower: Option<String> = None;
+    let mut last_close: std::collections::HashMap<String, Option<usize>> =
+        std::collections::HashMap::new();
+    let mut out: Vec<Block> = Vec::with_capacity(blocks.len());
     let mut i = 0usize;
     while i < blocks.len() {
-        let b = blocks[i];
-        if b.kind != BlockKind::HtmlBlock {
-            i += 1;
-            continue;
-        }
-        let src = &text[b.start_byte..b.end_byte];
-        let Some((tag, open_end)) = container_open(src) else {
-            i += 1;
-            continue;
-        };
-        // 块内已经闭合 → 不需要跨块合并（也避免未闭合容器每次把扫描拖到文末）。
-        if find_matching_html_close(src, open_end, &tag).is_some() {
-            i += 1;
-            continue;
-        }
-        let Some(close_end) = find_matching_html_close(text, b.start_byte + open_end, &tag) else {
-            i += 1;
-            continue;
-        };
-        // 闭标签所在（或跨到的最后一个）顶层块：起点早于闭标签末尾的都并进来。
-        let mut j = i;
-        while j + 1 < blocks.len() && blocks[j + 1].start_byte < close_end {
-            j += 1;
-        }
-        // 闭标签后同一 comrak 块里的尾随内容（如尾随注释）属于这一块，块尾不切进去。
-        let end = close_end.max(blocks[j].end_byte);
-        if j > i || end > blocks[i].end_byte {
-            blocks[i].start_line = idx_line_of_byte(text, blocks[i].start_byte);
-            blocks[i].end_byte = end;
-            blocks[i].end_line = idx_line_of_byte(text, end);
-            if j > i {
-                blocks.drain(i + 1..=j);
+        let mut b = blocks[i];
+        let mut merged_to = i;
+        if b.kind == BlockKind::HtmlBlock {
+            let src = &text[b.start_byte..b.end_byte];
+            if let Some((tag, open_end)) = container_open(src) {
+                // 块内已经闭合 → 不需要跨块合并（也避免未闭合容器每次把扫描拖到文末）。
+                if find_matching_html_close(src, open_end, &tag).is_none() {
+                    let from = b.start_byte + open_end;
+                    let close = *last_close.entry(tag.clone()).or_insert_with(|| {
+                        let lo = lower.get_or_insert_with(|| text.to_ascii_lowercase());
+                        lo.rfind(&format!("</{tag}"))
+                    });
+                    if close.is_some_and(|pos| pos >= from) {
+                        if let Some(close_end) = find_matching_html_close(text, from, &tag) {
+                            // 闭标签所在（或跨到的最后一个）顶层块：起点早于闭标签末尾的都并进来。
+                            let mut j = i;
+                            while j + 1 < blocks.len() && blocks[j + 1].start_byte < close_end {
+                                j += 1;
+                            }
+                            // 闭标签后同一 comrak 块里的尾随内容（如尾随注释）属于这一块，块尾不切进去。
+                            let end = close_end.max(blocks[j].end_byte);
+                            if j > i || end > b.end_byte {
+                                b.start_line = idx_line_of_byte(text, b.start_byte);
+                                b.end_byte = end;
+                                b.end_line = idx_line_of_byte(text, end);
+                            }
+                            merged_to = j;
+                        }
+                    }
+                }
             }
         }
-        i += 1;
+        i = merged_to + 1;
+        out.push(b);
     }
+    // 逐个 drain 是 O(n²)；一次重建整个块表。
+    *blocks = out;
 }
 
 /// 从开标签源码里解析 `colspan`（大小写不敏感；缺省/非法为 1，上限 1000）。
@@ -2298,7 +2348,12 @@ fn img_tag_has_known_box(tag: &str) -> bool {
         return true;
     }
     let src = tag_attr(tag, "src").unwrap_or_default();
-    let src = src.split(['?', '#']).next().unwrap_or("").trim().to_ascii_lowercase();
+    let src = src
+        .split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
     if src.starts_with("http://")
         || src.starts_with("https://")
         || src.starts_with("data:")
@@ -2307,9 +2362,11 @@ fn img_tag_has_known_box(tag: &str) -> bool {
     {
         return true;
     }
-    [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".avif", ".ico"]
-        .iter()
-        .any(|ext| src.ends_with(ext))
+    [
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".avif", ".ico",
+    ]
+    .iter()
+    .any(|ext| src.ends_with(ext))
 }
 
 /// 一张 `<img>` 的展示尺寸（CSS `#content img{max-width:100%}` 夹到默认版心）。
@@ -2687,9 +2744,8 @@ fn math_line_height(line: &str) -> f32 {
         return 0.0;
     }
     let mut h = 22.8f32;
-    let n_frac = s.matches("\\frac").count()
-        + s.matches("\\dfrac").count()
-        + s.matches("\\tfrac").count();
+    let n_frac =
+        s.matches("\\frac").count() + s.matches("\\dfrac").count() + s.matches("\\tfrac").count();
     if n_frac > 0 || s.contains("\\binom") || s.contains("\\dbinom") || s.contains("\\tbinom") {
         h = h.max(if n_frac >= 2 { 38.0 } else { 32.5 });
     }
@@ -3015,7 +3071,10 @@ fn html_colgroup_widths(src: &str, from: usize, to: usize, cols: usize) -> Optio
     while let Some(pos) = find_ci(&inner[i..], "<col") {
         let at = i + pos;
         let after = inner.as_bytes().get(at + 4).copied();
-        if !matches!(after, None | Some(b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'>')) {
+        if !matches!(
+            after,
+            None | Some(b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'>')
+        ) {
             i = at + 4;
             continue;
         }
@@ -3344,7 +3403,11 @@ fn main() {
         let src = SAMPLE.replace('\n', "\r\n");
         let (doc, idx) = index_of(&src);
         // 多行块里的换行符仍是 \r\n，没被改写成 \n
-        let multi: Vec<&Block> = idx.blocks.iter().filter(|b| b.end_line > b.start_line).collect();
+        let multi: Vec<&Block> = idx
+            .blocks
+            .iter()
+            .filter(|b| b.end_line > b.start_line)
+            .collect();
         assert!(!multi.is_empty(), "样本里应该有多行块");
         for b in &multi {
             let s = b.source(&doc);
@@ -3368,8 +3431,7 @@ fn main() {
     /// 语义有任何出入，这条断言会立刻炸掉，而不是等到虚拟化上线才发现偏移错位。
     #[test]
     fn sourcepos与comrak_1_2_0实测完全一致() {
-        const GOLD: &str =
-            "中文标题 **粗体** 测试\n第二行 `代码` 尾部\n\n- 列表项 **加粗**\n";
+        const GOLD: &str = "中文标题 **粗体** 测试\n第二行 `代码` 尾部\n\n- 列表项 **加粗**\n";
         // (节点类型, 起行列, 止行列)
         const EXPECT: &[(&str, usize, usize, usize, usize)] = &[
             ("Document", 1, 1, 4, 22),
@@ -3673,11 +3735,20 @@ fn main() {
         for src in tables {
             let doc = Document::new(src);
             let idx = BlockIndex::build(&doc);
-            assert_eq!(idx.len(), 1, "{src:?} 应只有 1 个 Table 块：{:?}", idx.blocks);
+            assert_eq!(
+                idx.len(),
+                1,
+                "{src:?} 应只有 1 个 Table 块：{:?}",
+                idx.blocks
+            );
             let b = idx.blocks[0];
             assert_eq!(b.kind, BlockKind::Table, "{src:?}");
             assert_eq!(b.start_byte, 0, "{src:?}");
-            assert_eq!(b.end_byte, src.trim_end_matches(['\r', '\n']).len(), "{src:?}");
+            assert_eq!(
+                b.end_byte,
+                src.trim_end_matches(['\r', '\n']).len(),
+                "{src:?}"
+            );
             let block_src = b.source(&doc);
             assert!(
                 block_src.contains("<!-- mo-cols: 180,0 -->"),
@@ -3692,7 +3763,10 @@ fn main() {
                 "{src:?} 渲染缺注释：{html}"
             );
             assert!(!html.contains("data-sourcepos"), "{src:?}: {html}");
-            assert!(html.contains("data-src=\"0:"), "{src:?} data-src 不对：{html}");
+            assert!(
+                html.contains("data-src=\"0:"),
+                "{src:?} data-src 不对：{html}"
+            );
         }
     }
 
@@ -3702,7 +3776,12 @@ fn main() {
         let src = "| a | b |\n| --- | --- |\n<!-- 普通注释 -->\n";
         let doc = Document::new(src);
         let idx = BlockIndex::build(&doc);
-        assert_eq!(idx.len(), 2, "普通注释仍应是独立 HtmlBlock：{:?}", idx.blocks);
+        assert_eq!(
+            idx.len(),
+            2,
+            "普通注释仍应是独立 HtmlBlock：{:?}",
+            idx.blocks
+        );
         assert_eq!(idx.blocks[1].kind, BlockKind::HtmlBlock);
         assert_eq!(
             idx.blocks[1].source(&doc),
@@ -3858,21 +3937,33 @@ fn main() {
         let idx = BlockIndex::build(&doc);
         let m = meta_of(&doc, &idx.blocks[0]);
         assert_eq!(m.kind, kind::ALERT);
-        assert_eq!(m.est_chars, "提示内容".chars().count() as u32, "不含 [!NOTE]");
+        assert_eq!(
+            m.est_chars,
+            "提示内容".chars().count() as u32,
+            "不含 [!NOTE]"
+        );
 
         let src = "```rust\nlet x = 1;\n```";
         let doc = Document::new(src);
         let idx = BlockIndex::build(&doc);
         let m = meta_of(&doc, &idx.blocks[0]);
         assert_eq!(m.kind, kind::CODE);
-        assert_eq!(m.est_chars, "let x = 1;".chars().count() as u32, "围栏行不算");
+        assert_eq!(
+            m.est_chars,
+            "let x = 1;".chars().count() as u32,
+            "围栏行不算"
+        );
 
         let src = "    indented\n    more";
         let doc = Document::new(src);
         let idx = BlockIndex::build(&doc);
         let m = meta_of(&doc, &idx.blocks[0]);
         assert_eq!(m.kind, kind::CODE);
-        assert_eq!(m.est_chars, "indentedmore".chars().count() as u32, "缩进去掉");
+        assert_eq!(
+            m.est_chars,
+            "indentedmore".chars().count() as u32,
+            "缩进去掉"
+        );
     }
 
     /// 列表/表格元数据字段 + serde 字段名（前端按 snake_case 读取）。
@@ -3922,7 +4013,10 @@ fn main() {
             "table_cols",
             "max_cell_chars",
         ] {
-            assert!(json.contains(&format!("\"{k}\":")), "serde 输出缺 {k}: {json}");
+            assert!(
+                json.contains(&format!("\"{k}\":")),
+                "serde 输出缺 {k}: {json}"
+            );
         }
     }
 
@@ -4582,32 +4676,84 @@ fn main() {
         };
         // 媒体：raw `<img>` 属性、style、Markdown 默认 / {width=N}；坏图 `src=x` 不给默认占位
         for (src, w, h) in [
-            ("开头说明 <img src=\"image.png\" width=\"400\" height=\"260\"> 图", 400.0, 260.0),
-            ("开头说明 <img src=\"image.png\" style=\"width:300px;height:180px\"> 图", 300.0, 180.0),
-            ("开头说明 <img src=\"image.png\" style=\"height:180px\"> 图", 180.0 * 400.0 / 260.0, 180.0),
-            ("前缀 <img src=\"image.png\" width=\"80\" height=\"40\"> 后缀", 80.0, 40.0),
-            ("前缀 <img src=\"image.png\" width=\"1200\" height=\"600\"> 后缀", 744.0, 600.0),
+            (
+                "开头说明 <img src=\"image.png\" width=\"400\" height=\"260\"> 图",
+                400.0,
+                260.0,
+            ),
+            (
+                "开头说明 <img src=\"image.png\" style=\"width:300px;height:180px\"> 图",
+                300.0,
+                180.0,
+            ),
+            (
+                "开头说明 <img src=\"image.png\" style=\"height:180px\"> 图",
+                180.0 * 400.0 / 260.0,
+                180.0,
+            ),
+            (
+                "前缀 <img src=\"image.png\" width=\"80\" height=\"40\"> 后缀",
+                80.0,
+                40.0,
+            ),
+            (
+                "前缀 <img src=\"image.png\" width=\"1200\" height=\"600\"> 后缀",
+                744.0,
+                600.0,
+            ),
         ] {
             let m = para(src);
             assert_eq!(m.media_count, 1, "{src}: {m:?}");
-            assert!((m.media_width - w).abs() < 0.1, "{src}: w={} want {w}", m.media_width);
-            assert!((m.media_height - h).abs() < 0.1, "{src}: h={} want {h}", m.media_height);
+            assert!(
+                (m.media_width - w).abs() < 0.1,
+                "{src}: w={} want {w}",
+                m.media_width
+            );
+            assert!(
+                (m.media_height - h).abs() < 0.1,
+                "{src}: h={} want {h}",
+                m.media_height
+            );
             assert!(m.has_media, "{src}: {m:?}");
         }
         let m = para("开头说明 ![示意图](image.png) 图");
-        assert_eq!((m.media_count, m.media_width, m.media_height), (1, 400.0, 260.0), "{m:?}");
+        assert_eq!(
+            (m.media_count, m.media_width, m.media_height),
+            (1, 400.0, 260.0),
+            "{m:?}"
+        );
         let m = para("开头说明 ![示意图](image.png){width=300} 图");
         assert_eq!((m.media_width, m.media_height), (300.0, 195.0), "{m:?}");
-        assert_eq!(m.est_chars, 7, "{{width=N}} 标记不算可见字符（开头说明 4 + 两空格 + 图 1）：{m:?}");
+        assert_eq!(
+            m.est_chars, 7,
+            "{{width=N}} 标记不算可见字符（开头说明 4 + 两空格 + 图 1）：{m:?}"
+        );
         let m = para("前缀 <img src=\"image.png\" width=\"100\" height=\"80\"> 与 <img src=\"image.png\" width=\"100\" height=\"120\"> 后缀");
-        assert_eq!((m.media_count, m.media_width, m.media_height), (2, 200.0, 120.0), "{m:?}");
+        assert_eq!(
+            (m.media_count, m.media_width, m.media_height),
+            (2, 200.0, 120.0),
+            "{m:?}"
+        );
         let m = para("前缀 <img src=x> 后缀");
         assert_eq!(m.media_count, 0, "坏图 src=x 无尺寸信息不给默认占位：{m:?}");
         // 固定高度
-        assert_eq!(para("<div class=\"box\" style=\"height:200px\">hello</div>").fixed_height, 200.0);
-        assert_eq!(para("<div style=\"width:300px;height:120px\">hello</div>").fixed_height, 120.0);
-        assert_eq!(para("<div style=\"min-height:140px\">hello</div>").fixed_height, 140.0);
-        assert_eq!(para("<div>前 <img src=\"image.png\" width=\"200\" height=\"100\"> 后</div>").media_height, 100.0);
+        assert_eq!(
+            para("<div class=\"box\" style=\"height:200px\">hello</div>").fixed_height,
+            200.0
+        );
+        assert_eq!(
+            para("<div style=\"width:300px;height:120px\">hello</div>").fixed_height,
+            120.0
+        );
+        assert_eq!(
+            para("<div style=\"min-height:140px\">hello</div>").fixed_height,
+            140.0
+        );
+        assert_eq!(
+            para("<div>前 <img src=\"image.png\" width=\"200\" height=\"100\"> 后</div>")
+                .media_height,
+            100.0
+        );
 
         // 重元素：KaTeX 行间公式 / mermaid；空围栏不算；段落内 `$$…$$` 单独一档
         let m = para("```math\nx^2 + y^2\n```\n");
@@ -4626,31 +4772,48 @@ fn main() {
         assert_eq!(m.heavy_kind, 2, "{m:?}");
         assert!((m.heavy_content_h - 247.0).abs() < 0.1, "{m:?}");
         let m = para("```mermaid\ngraph TD; A-->B; B-->C;\n```\n");
-        assert!((m.heavy_content_h - 247.0).abs() < 0.1, "一行式分号 mermaid：{m:?}");
+        assert!(
+            (m.heavy_content_h - 247.0).abs() < 0.1,
+            "一行式分号 mermaid：{m:?}"
+        );
         let m = para("```mermaid\ngraph TD\n  A --> B\n  A --> C\n```\n");
-        assert!((m.heavy_content_h - 159.0).abs() < 0.1, "分支按最长链层数：{m:?}");
+        assert!(
+            (m.heavy_content_h - 159.0).abs() < 0.1,
+            "分支按最长链层数：{m:?}"
+        );
         let m = para("```mermaid\ngraph LR\n  A --> B\n  B --> C\n```\n");
         assert!((m.heavy_content_h - 71.0).abs() < 0.1, "LR 单行：{m:?}");
-        let m = para("```mermaid\nsequenceDiagram\n  Alice->>Bob: Hi\n  Bob-->>Alice: Hello\n```\n");
-        assert!((m.heavy_content_h - 342.0).abs() < 0.1, "sequence 每消息 54：{m:?}");
+        let m =
+            para("```mermaid\nsequenceDiagram\n  Alice->>Bob: Hi\n  Bob-->>Alice: Hello\n```\n");
+        assert!(
+            (m.heavy_content_h - 342.0).abs() < 0.1,
+            "sequence 每消息 54：{m:?}"
+        );
         let m = para("```mermaid\nclassDiagram\n  class Animal\n  Animal : +String name\n```\n");
         assert!((m.heavy_content_h - 143.0).abs() < 0.1, "{m:?}");
         let m = para("$$\n\\int_0^1 x^2 dx\n$$\n");
         assert_eq!((m.kind, m.heavy_kind), (kind::OTHER, 1), "{m:?}");
         assert!((m.heavy_content_h - 44.9).abs() < 0.2, "{m:?}");
         let m = para("$$x^2 + y^2$$\n");
-        assert_eq!((m.kind, m.heavy_kind), (kind::PARAGRAPH, 3), "段落内单行行间公式：{m:?}");
+        assert_eq!(
+            (m.kind, m.heavy_kind),
+            (kind::PARAGRAPH, 3),
+            "段落内单行行间公式：{m:?}"
+        );
         assert!((m.heavy_content_h - 22.8).abs() < 0.2, "{m:?}");
 
         // 实际列宽：mo-cols 注释 / HTML colgroup / HTML 表尾注释；无则空
         let m = para("| 名称 | 说明 |\n| --- | --- |\n| 长 | 短 |\n<!-- mo-cols: 120,624 -->\n");
         assert_eq!(m.table_col_widths, vec![120.0, 624.0], "{m:?}");
-        assert!(para("| 名称 | 说明 |\n| --- | --- |\n| 长 | 短 |\n").table_col_widths.is_empty());
+        assert!(para("| 名称 | 说明 |\n| --- | --- |\n| 长 | 短 |\n")
+            .table_col_widths
+            .is_empty());
         let html = "<table>\n<colgroup><col width=\"120\"><col width=\"624\"></colgroup>\n<thead><tr><th>名称</th><th>说明</th></tr></thead>\n<tbody><tr><td>长</td><td>短</td></tr></tbody>\n</table>\n";
         let m = para(html);
         assert!(m.html_table, "{m:?}");
         assert_eq!(m.table_col_widths, vec![120.0, 624.0], "{m:?}");
-        let m = para("<table>\n<tr><td>长</td><td>短</td></tr>\n</table>\n<!-- mo-cols: 120,624 -->\n");
+        let m =
+            para("<table>\n<tr><td>长</td><td>短</td></tr>\n</table>\n<!-- mo-cols: 120,624 -->\n");
         assert_eq!(m.table_col_widths, vec![120.0, 624.0], "{m:?}");
 
         // 列表结构化树：逐项多段、代码块、嵌套、任务标记
@@ -4658,11 +4821,19 @@ fn main() {
         assert_eq!(m.kind, kind::LIST);
         assert!(m.list_loose, "{m:?}");
         assert_eq!(m.list_tree.len(), 2, "{m:?}");
-        let b0: Vec<_> = m.list_tree[0].blocks.iter().map(|b| (b.kind, b.chars)).collect();
+        let b0: Vec<_> = m.list_tree[0]
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.chars))
+            .collect();
         assert_eq!(b0, vec![(0, 5), (0, 5)], "{m:?}");
         assert_eq!(m.list_tree[1].blocks[0].chars, 3, "{m:?}");
         let m = para("- 项目一\n\n  ```js\n  const a = 1\n  const b = 2\n  ```\n\n- 项目二\n");
-        let b0: Vec<_> = m.list_tree[0].blocks.iter().map(|b| (b.kind, b.chars, b.lines)).collect();
+        let b0: Vec<_> = m.list_tree[0]
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.chars, b.lines))
+            .collect();
         assert_eq!(b0, vec![(0, 3, 0), (1, 0, 2)], "{m:?}");
         let m = para("- 父项一\n  - 子项一\n  - 子项二\n    - 孙项一\n- 父项二\n");
         assert_eq!(m.list_tree[0].blocks.len(), 2, "{m:?}");
@@ -4675,7 +4846,11 @@ fn main() {
         // 引用 / Alert 的直接子块（代码块、嵌套列表）
         let m = para("> 引用文字\n>\n> ```\n> code line\n> ```\n");
         assert_eq!(m.kind, kind::QUOTE);
-        let qb: Vec<_> = m.quote_blocks.iter().map(|b| (b.kind, b.chars, b.lines)).collect();
+        let qb: Vec<_> = m
+            .quote_blocks
+            .iter()
+            .map(|b| (b.kind, b.chars, b.lines))
+            .collect();
         assert_eq!(qb, vec![(0, 4, 0), (1, 0, 1)], "{m:?}");
         let m = para("> [!TIP]\n> - a\n> - b\n");
         assert_eq!(m.kind, kind::ALERT);
@@ -4812,6 +4987,29 @@ fn main() {
             .map(|m| serde_json::to_string(m).unwrap())
             .collect();
         assert_eq!(got, want);
+    }
+
+    /// 大量未闭合容器不能退化成 O(n²) 全文扫描；正常闭合的容器仍要合并成 1 块。
+    #[test]
+    fn 大量未闭合容器合并保持线性() {
+        let mut src = String::new();
+        for i in 0..4000 {
+            src.push_str(&format!("<div>\n\n段落{i}\n\n"));
+        }
+        let t = std::time::Instant::now();
+        let doc = Document::new(&src);
+        let idx = BlockIndex::build(&doc);
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        eprintln!("4000 个未闭合容器建索引：{ms:.2} ms（{} 块）", idx.len());
+        assert_eq!(idx.len(), 8000, "未闭合容器不应合并");
+        assert!(ms < 3000.0, "未闭合容器合并慢得离谱：{ms:.2} ms");
+
+        let closed = "<div>\n\n正文\n\n</div>\n\n后文\n";
+        let doc = Document::new(closed);
+        let idx = BlockIndex::build(&doc);
+        assert_eq!(idx.len(), 2, "{:?}", idx.blocks);
+        assert_eq!(idx.blocks[0].kind, BlockKind::HtmlBlock);
+        assert!(idx.blocks[0].source(&doc).contains("</div>"));
     }
 
     /// 随机编辑 fuzz（details / div / 表 / 多行 mo-cols 新语料）：随机插入/替换

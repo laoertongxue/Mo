@@ -1,8 +1,8 @@
-// P1-12 回归：任务列表不能把 li 变成横向 flex；去圆点只作用于真正的任务列表。
+import { styles } from './sources.ts'
+// P1-12 回归（静态守卫：只校验 CSS 规则文本，DOM 排版行为由浏览器 E2E 覆盖）：任务列表不能把 li 变成横向 flex；去圆点只作用于真正的任务列表。
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 
-const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+const css = styles()
 // 找到任务列表相关规则（按选择器切块）
 const blocks = css.split('}')
 const body = (sel: string) =>

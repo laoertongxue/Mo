@@ -1,0 +1,64 @@
+/* ---- S3 文件同步设置 ---- */
+.settings-sync {
+  border-top: 1px solid var(--border-soft);
+  margin: 0 0 10px;
+  padding: 2px 0 0;
+}
+
+.settings-sync summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 0;
+  cursor: pointer;
+  list-style: none;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--fg);
+}
+
+.settings-sync summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings-sync-body {
+  padding: 2px 0 4px;
+}
+
+.settings-field-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.settings-input-wide {
+  width: 100%;
+}
+
+.sync-review {
+  width: min(610px, calc(100vw - 40px));
+  max-height: min(720px, 86vh);
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 22px 24px;
+  color: var(--fg);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-menu);
+}
+.sync-review::backdrop { background: rgba(20, 29, 26, .32); }
+.sync-review h2 { margin: 0; font-size: 19px; }
+.sync-review p { margin: 8px 0; font-size: 13px; color: var(--fg-dim); }
+.sync-review .sync-target { max-height: 16vh; overflow: auto; flex-shrink: 0; color: var(--fg); overflow-wrap: anywhere; font-family: var(--md-mono); }
+.sync-entries { overflow: auto; min-height: min(90px, 16vh); margin: 8px 0; font-size: 13px; }
+.sync-entries summary { font-weight: 600; padding: 9px 0; border-top: 1px solid var(--border); cursor: pointer; }
+.sync-entries ol { margin: 0 0 12px; padding-left: 32px; }
+.sync-entries li { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
+.sync-danger { color: var(--danger); }
+.sync-review footer { display: flex; justify-content: flex-end; gap: 10px; padding-top: 14px; }
+.sync-review button { background: var(--bg); border-radius: 8px; padding: 8px 14px; border: 1px solid var(--border); color: inherit; cursor: pointer; }
+.sync-review .sync-delete { background: var(--danger); color: white; }
+.sync-review .sync-apply { background: var(--accent); color: white; }

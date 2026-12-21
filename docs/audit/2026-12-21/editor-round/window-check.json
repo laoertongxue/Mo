@@ -1,0 +1,182 @@
+{
+  "before": [
+    [
+      "enter",
+      true,
+      "中文\n\n输入"
+    ],
+    [
+      "backspace merge",
+      true,
+      "中文输入"
+    ],
+    [
+      "span enter",
+      false,
+      "中\n入"
+    ],
+    [
+      "immediate IME then ASCII",
+      false,
+      "文中字"
+    ],
+    [
+      "shift emoji",
+      false,
+      {
+        "aBlock": 0,
+        "aRaw": 2,
+        "fBlock": 1,
+        "fRaw": 1
+      }
+    ],
+    [
+      "hard break",
+      true,
+      "中文\\\n测试"
+    ],
+    [
+      "tab reset",
+      false,
+      [
+        {
+          "aBlock": 0,
+          "aRaw": 0,
+          "fBlock": 0,
+          "fRaw": 2
+        },
+        0,
+        ""
+      ]
+    ],
+    [
+      "safe area",
+      false,
+      [
+        880,
+        520,
+        "macos",
+        16
+      ]
+    ],
+    [
+      "settings layout",
+      true,
+      [
+        [
+          534,
+          534,
+          "默认格式\n更多菜单里"
+        ],
+        [
+          534,
+          534,
+          "快速导出\n直接选择保"
+        ],
+        [
+          534,
+          534,
+          "导出文档\n打开导出面"
+        ],
+        [
+          534,
+          534,
+          "PDF 纸张与边距\n"
+        ]
+      ]
+    ],
+    [
+      "welcome",
+      false,
+      [
+        0,
+        149
+      ]
+    ]
+  ],
+  "after": [
+    [
+      "enter",
+      true,
+      "中文\n\n输入"
+    ],
+    [
+      "backspace merge",
+      true,
+      "中文输入"
+    ],
+    [
+      "span enter",
+      true,
+      "中\n\n入"
+    ],
+    [
+      "immediate IME then ASCII",
+      true,
+      "文中A字"
+    ],
+    [
+      "shift emoji",
+      true,
+      {
+        "aBlock": 0,
+        "aRaw": 2,
+        "fBlock": 1,
+        "fRaw": 2
+      }
+    ],
+    [
+      "hard break",
+      true,
+      "中文\\\n测试"
+    ],
+    [
+      "tab reset",
+      true,
+      [
+        null,
+        0,
+        ""
+      ]
+    ],
+    [
+      "safe area",
+      true,
+      [
+        880,
+        520,
+        "macos",
+        90
+      ]
+    ],
+    [
+      "settings layout",
+      true,
+      [
+        [
+          590,
+          590,
+          "默认格式\n用于「更多"
+        ],
+        [
+          590,
+          590,
+          "纸张大小"
+        ],
+        [
+          590,
+          590,
+          "页边距"
+        ]
+      ]
+    ],
+    [
+      "welcome",
+      true,
+      [
+        131,
+        131
+      ]
+    ]
+  ]
+}

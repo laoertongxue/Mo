@@ -123,9 +123,42 @@ fn escape_html(s: &str) -> String {
 }
 
 const ALLOW_TAGS: &[&str] = &[
-    "a", "blockquote", "br", "code", "del", "div", "em", "h1", "h2", "h3", "h4", "h5", "h6", "hr",
-    "img", "input", "kbd", "li", "mark", "ol", "p", "pre", "s", "section", "span", "strong", "sub",
-    "sup", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul",
+    "a",
+    "blockquote",
+    "br",
+    "code",
+    "del",
+    "div",
+    "em",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "hr",
+    "img",
+    "input",
+    "kbd",
+    "li",
+    "mark",
+    "ol",
+    "p",
+    "pre",
+    "s",
+    "section",
+    "span",
+    "strong",
+    "sub",
+    "sup",
+    "table",
+    "tbody",
+    "td",
+    "tfoot",
+    "th",
+    "thead",
+    "tr",
+    "ul",
 ];
 
 /// 这些标签连同里面的内容一起丢掉（脚本、嵌入、矢量图）。
@@ -313,7 +346,23 @@ fn attr_ok(tag: &str, name: &str, value: &str) -> bool {
             && !lower.contains("expression(")
             && !lower.contains("url(");
     }
-    let plain = matches!(name, "class" | "id" | "title" | "alt" | "colspan" | "rowspan" | "align" | "start" | "width" | "height" | "span" | "scope" | "checked" | "disabled");
+    let plain = matches!(
+        name,
+        "class"
+            | "id"
+            | "title"
+            | "alt"
+            | "colspan"
+            | "rowspan"
+            | "align"
+            | "start"
+            | "width"
+            | "height"
+            | "span"
+            | "scope"
+            | "checked"
+            | "disabled"
+    );
     if plain {
         return true;
     }
@@ -478,7 +527,10 @@ mod tests {
         let e = Editor::new("# 标题\n\n正文 **粗体**\n");
         let html = export_html(&e, "t");
         assert!(!html.contains("data-src"), "还残留 data-src：{html}");
-        assert!(!html.contains("data-sourcepos"), "还残留 data-sourcepos：{html}");
+        assert!(
+            !html.contains("data-sourcepos"),
+            "还残留 data-sourcepos：{html}"
+        );
     }
 
     #[test]

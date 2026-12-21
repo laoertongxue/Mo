@@ -1,0 +1,1701 @@
+---- f-results ----
+node 0
+build 0
+browser 0
+writing 0
+selftest 0
+verify 0
+fmt 0
+clippy 0
+debug 0
+release 0
+dmg 0
+
+---- docs-node ----
+> mo@0.3.0 test
+> node --experimental-strip-types --test --test-concurrency=1 "web/test/*.test.ts" "web/test/*.test.mjs"
+
+caret-align ok
+✔ web/test/caret-align.test.ts (176.086042ms)
+caret-entry ok
+html-table-entry ok
+clamp-caret ok
+✔ web/test/caret-entry.test.ts (225.469792ms)
+details-source ok
+✔ web/test/details-source.test.ts (155.772042ms)
+draft-key ok
+✔ web/test/draft-key.test.ts (158.5755ms)
+editing ok
+✔ web/test/editing.test.ts (182.649833ms)
+editor-core ok
+✔ web/test/editor-core.test.ts (265.187416ms)
+estimate-ux07 ok
+✔ web/test/estimate-ux07.test.ts (173.72375ms)
+estimate ok
+✔ web/test/estimate.test.ts (166.46125ms)
+export-ux guards ok
+✔ web/test/export-ux.test.ts (477.230708ms)
+ime-overlay ok
+✔ web/test/ime-overlay.test.ts (275.6085ms)
+inline-format ok
+✔ web/test/inline-format.test.ts (319.949708ms)
+inline-reveal ok
+✔ web/test/inline-reveal.test.ts (183.535417ms)
+(node:45502) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ late canonical path or failed scan cannot change the new vault (6.92475ms)
+✔ switch, rename, revision change or queued input aborts tags before writing (2.185084ms)
+✔ tags use one queued snapshot and propagate index failure (0.762417ms)
+✔ input cancellation clears rendered hits and invalidates pending success and error (1.005791ms)
+✔ switch to folder mode clears prior vault hits and ignores pending ones (0.530708ms)
+✔ switch after edit dispatch cannot redirect metadata (0.421084ms)
+✔ overlapping picker saves commit the latest successfully persisted root (1.167917ms)
+✔ late wiki success or failure cannot update another vault cache or reopen its menu (1.44675ms)
+✔ same-root invalidation rejects previous generation and cache never crosses roots (0.536458ms)
+✔ new note button and receipt identify canonical vault and created file (0.578583ms)
+list-enter ok
+✔ web/test/list-enter.test.ts (151.316666ms)
+checked 154 modules and 25 stylesheets
+✔ web/test/module-boundaries.test.ts (360.37925ms)
+editor-context ok
+✔ web/test/p1-context.test.ts (290.733292ms)
+p1-editor-guards ok
+✔ web/test/p1-editor-guards.test.ts (215.744084ms)
+p1-ui-guards ok
+✔ web/test/p1-ui-guards.test.ts (212.212ms)
+p2-editor ok
+✔ web/test/p2-editor.test.ts (376.129583ms)
+p2-estimate ok
+✔ web/test/p2-estimate.test.ts (182.534208ms)
+p2-flows ok
+✔ web/test/p2-flows.test.ts (436.063167ms)
+p2-markup ok
+✔ web/test/p2-markup.test.ts (199.952541ms)
+p2-tags ok
+✔ web/test/p2-tags.test.ts (166.028833ms)
+p2-ui-guards ok
+✔ web/test/p2-ui-guards.test.ts (875.611792ms)
+p3-cleanup ok
+✔ web/test/p3-cleanup.test.ts (618.651875ms)
+phase ok
+✔ web/test/phase.test.ts (257.69225ms)
+residual ok
+✔ web/test/residual.test.ts (312.898041ms)
+✔ web/test/review-fixes.test.ts (348.322041ms)
+round5-ui-a11y ok
+✔ web/test/round5-ui-a11y.test.ts (303.34725ms)
+save-cadence ok
+✔ web/test/save-cadence.test.ts (187.386541ms)
+(node:45565) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+save-lifecycle ok
+draft recovery and retries ok
+✔ web/test/save-lifecycle.test.ts (375.32475ms)
+shell-flow ok
+✔ web/test/shell-flow.test.ts (183.823625ms)
+table-deep ok
+table-round2 ok
+table-round4 ok
+✔ web/test/table-deep.test.ts (406.13475ms)
+task-css ok
+✔ web/test/task-css.test.ts (261.299709ms)
+undo-merge ok
+✔ web/test/undo-merge.test.ts (319.589667ms)
+虚拟滚动的延迟平移：66764 次操作全部与朴素模型一致
+✔ web/test/virtual-fold.test.mjs (358.718ms)
+writing ok
+✔ web/test/writing.test.ts (201.366916ms)
+wysiwyg-hotfix ok
+tab-full ok
+source-selectall ok
+focus-fallback ok
+full-scroll-caret ok
+input-round2 ok
+details-toggle ok
+✔ web/test/wysiwyg-hotfix.test.ts (271.981709ms)
+ℹ tests 47
+ℹ suites 0
+ℹ pass 47
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 10917.917792
+
+---- f-browser ----
+> mo@0.3.0 test:browser
+> node scripts/test-browser.mjs
+
+ok  ui  同步确认完整展示且默认取消
+ok  ui  取消同步关闭窗口
+ok  ui  变化后必须重新确认
+ok  ui  明确确认才允许执行
+ok  ui  同步异常禁止执行
+ok  ui  阻止同步
+ok  ui  同步异常禁止执行
+ok  ui  阻止同步
+ok  ui  shelf defaults to current directory
+ok  ui  only folders disclose
+ok  ui  root notes align with folders below scope
+ok  ui  current note has distinct fill
+ok  ui  deep starred note retains title width
+ok  ui  duplicate titles include filename and path
+ok  ui  root note stays aligned in filter
+ok  ui  vault checks directory boundary
+ok  ui  explicit focus reveals current note
+ok  ui  refresh preserves shelf scroll
+ok  ui  legacy width option
+ok  ui  legacy lineHeight option
+ok  ui  legacy paraGap option
+ok  ui  preset width still there
+ok  ui  dialog semantics
+ok  ui  app inert while open
+ok  ui  fold switch reflects enabled default
+ok  ui  mode button initial aria-pressed=false
+ok  ui  mode click toggles handler + pressed
+ok  ui  overlong tag errors visibly
+ok  ui  duplicate tag errors visibly
+ok  ui  valid tag adds chip without saving yet
+ok  ui  finish submits staged tags once
+ok  ui  finish keeps app settings
+ok  ui  dialog inert released on finish
+ok  ui  cancel rolls writing mode back
+ok  ui  cancel discards staged tags
+ok  ui  cancel releases inert + restores focus
+ok  ui  关闭记录暂停恢复并暂存清空
+ok  ui  放弃清空仍保留两份历史
+ok  ui  停止记录不要求清空
+ok  ui  export preferences have three independent labels
+ok  ui  export settings have no duplicate execution buttons
+ok  ui  cancel rolls back PDF paper and margin
+ok  ui  PDF paper and margin persist after commit
+ok  ui  short window keeps all three actions intact
+ok  ui  task li stays block flow (not flex)
+ok  ui  child task checkbox indented under parent
+ok  ui  child task wraps to its own line
+ok  ui  task items have no bullets; plain ul keeps disc
+ok  ui  checkbox hit box stays 15px
+ok  ui  pure task items keep list-style none
+ok  ui  mixed list keeps bullets on normal item
+ok  ui  mixed list task item still has no bullet
+ok  ui  status center hides borders while empty, shows when filled
+ok  ui  dock spans sidebar minus 32px
+ok  ui  dock active button 36px + non-transparent accent bg
+ok  ui  text-entry focus detects input/textarea/select/contenteditable
+ok  ui  text-entry focus ignores button and exempt editor proxy
+ok  ui  clearSpanMarks removes only old span marks
+ok  ui  non-preset settings round-trip
+ok  ui  settings switches have aria-label
+ok  ui  settings controls bound to row labels
+ok  ui  reading font buttons expose aria-pressed
+ok  ui  macOS settings head grows (no 6px content box)
+ok  ui  askInApp gets dialog semantics + initial focus
+ok  ui  askInApp Esc cancels without closing settings
+ok  ui  askInApp Esc does not leak to global Esc handler
+ok  ui  askInApp returns focus to settings control
+ok  ui  trash entry releases inert + restores focus
+ok  ui  export panel dialog + initial focus
+ok  ui  export panel Esc closes + restores focus
+ok  ui  context menu focuses first menuitem
+ok  ui  context menu arrow down moves to next item
+ok  ui  context menu Esc closes + restores focus
+ok  ui  search result rows are buttons
+ok  ui  upload panel maps state to Chinese
+ok  ui  upload failure keeps Chinese error + retry
+ok  ui  upload retry invokes callback
+ok  ui  upload panel has close button
+ok  ui  upload panel hides when queue empty
+ok  ui  current overflowing tab scrolls into view
+ok  ui  print break-inside hits real alert/math/mermaid
+ok  ui  hidden docked reading popover stays hidden
+ok  caret  Enter keydown + beforeinput submits once
+ok  caret  rapid independent Enter presses both submit
+ok  caret  beforeinput-only line break still submits
+ok  caret  IME candidate Enter never submits a paragraph
+ok  caret  [longLink] projection matches rendered DOM text
+ok  caret  [longLink] align map length
+ok  caret  [longLink] sourceToDom for every offset 0..len
+ok  caret  [longLink] caretRect for every offset 0..len
+ok  caret  [longLink] visible-boundary source→dom→source roundtrip
+ok  caret  [longLink] domToSource every visible boundary
+ok  caret  [longLink] pointToSource on every visible char
+ok  caret  [longLink] sourceRangeRects full paragraph non-empty
+ok  caret  [longLinkTitle] projection matches rendered DOM text
+ok  caret  [longLinkTitle] align map length
+ok  caret  [longLinkTitle] sourceToDom for every offset 0..len
+ok  caret  [longLinkTitle] caretRect for every offset 0..len
+ok  caret  [longLinkTitle] visible-boundary source→dom→source roundtrip
+ok  caret  [longLinkTitle] domToSource every visible boundary
+ok  caret  [longLinkTitle] pointToSource on every visible char
+ok  caret  [longLinkTitle] sourceRangeRects full paragraph non-empty
+ok  caret  [longImage] projection matches rendered DOM text
+ok  caret  [longImage] align map length
+ok  caret  [longImage] sourceToDom for every offset 0..len
+ok  caret  [longImage] caretRect for every offset 0..len
+ok  caret  [longImage] visible-boundary source→dom→source roundtrip
+ok  caret  [longImage] domToSource every visible boundary
+ok  caret  [longImage] pointToSource on every visible char
+ok  caret  [longImage] sourceRangeRects full paragraph non-empty
+ok  caret  [entities] projection matches rendered DOM text
+ok  caret  [entities] align map length
+ok  caret  [entities] sourceToDom for every offset 0..len
+ok  caret  [entities] caretRect for every offset 0..len
+ok  caret  [entities] visible-boundary source→dom→source roundtrip
+ok  caret  [entities] domToSource every visible boundary
+ok  caret  [entities] pointToSource on every visible char
+ok  caret  [entities] sourceRangeRects full paragraph non-empty
+ok  caret  [escapes] projection matches rendered DOM text
+ok  caret  [escapes] align map length
+ok  caret  [escapes] sourceToDom for every offset 0..len
+ok  caret  [escapes] caretRect for every offset 0..len
+ok  caret  [escapes] visible-boundary source→dom→source roundtrip
+ok  caret  [escapes] domToSource every visible boundary
+ok  caret  [escapes] pointToSource on every visible char
+ok  caret  [escapes] sourceRangeRects full paragraph non-empty
+ok  caret  [inlineHtml] projection matches rendered DOM text
+ok  caret  [inlineHtml] align map length
+ok  caret  [inlineHtml] sourceToDom for every offset 0..len
+ok  caret  [inlineHtml] caretRect for every offset 0..len
+ok  caret  [inlineHtml] visible-boundary source→dom→source roundtrip
+ok  caret  [inlineHtml] domToSource every visible boundary
+ok  caret  [inlineHtml] pointToSource on every visible char
+ok  caret  [inlineHtml] sourceRangeRects full paragraph non-empty
+ok  caret  [mixed] projection matches rendered DOM text
+ok  caret  [mixed] align map length
+ok  caret  [mixed] sourceToDom for every offset 0..len
+ok  caret  [mixed] caretRect for every offset 0..len
+ok  caret  [mixed] visible-boundary source→dom→source roundtrip
+ok  caret  [mixed] domToSource every visible boundary
+ok  caret  [mixed] pointToSource on every visible char
+ok  caret  [mixed] sourceRangeRects full paragraph non-empty
+ok  caret  [inlineCode] projection matches rendered DOM text
+ok  caret  [inlineCode] align map length
+ok  caret  [inlineCode] sourceToDom for every offset 0..len
+ok  caret  [inlineCode] caretRect for every offset 0..len
+ok  caret  [inlineCode] visible-boundary source→dom→source roundtrip
+ok  caret  [inlineCode] domToSource every visible boundary
+ok  caret  [inlineCode] pointToSource on every visible char
+ok  caret  [inlineCode] sourceRangeRects full paragraph non-empty
+ok  caret  [autolink] projection matches rendered DOM text
+ok  caret  [autolink] align map length
+ok  caret  [autolink] sourceToDom for every offset 0..len
+ok  caret  [autolink] caretRect for every offset 0..len
+ok  caret  [autolink] visible-boundary source→dom→source roundtrip
+ok  caret  [autolink] domToSource every visible boundary
+ok  caret  [autolink] pointToSource on every visible char
+ok  caret  [autolink] sourceRangeRects full paragraph non-empty
+ok  caret  [fallback:taskLine] sourceToDom/caretRect cover root range
+ok  caret  [fallback:taskLine] domToSource visible boundaries stay in root range
+ok  caret  [fallback:codeBlock] sourceToDom/caretRect cover root range
+ok  caret  [fallback:codeBlock] domToSource visible boundaries stay in root range
+ok  caret  [fallback:footnote] sourceToDom/caretRect cover root range
+ok  caret  [fallback:footnote] domToSource visible boundaries stay in root range
+ok  caret  [fallback:blockquote] sourceToDom/caretRect cover root range
+ok  caret  [fallback:blockquote] domToSource visible boundaries stay in root range
+ok  caret  [fallback:setext] sourceToDom/caretRect cover root range
+ok  caret  [fallback:setext] domToSource visible boundaries stay in root range
+ok  caret  [longLink] sourceToDom(尾) maps inside 尾 not 段首
+ok  caret  [longLink] map before 尾 = src index of 尾
+ok  caret  [imgOnly] caretRect(0) at image left
+ok  caret  [imgOnly] caretRect(end) at image right
+ok  caret  [imgOnly] caretRect every offset non-null
+ok  caret  [imgOnly] sourceRangeRects covers image atom
+ok  caret  [imgOnly] click left whitespace -> 0 (before image)
+ok  caret  [imgOnly] click right whitespace -> src.length (after image)
+ok  caret  [imgOnly] sourceToDom stays null (no text node) but caret fallback works
+ok  caret  [linkImgOnly] caretRect all offsets non-null
+ok  caret  [linkImgOnly] caret at 0 / 16 / end use image left/right
+ok  caret  [linkImgOnly] click left of image -> 1 (inside link before img)
+ok  caret  [linkImgOnly] click right of image -> 16 (after img)
+ok  caret  [linkImgOnly] sourceRangeRects non-empty
+ok  caret  [emptyH1] caretRect non-null & h1 line height
+ok  caret  [emptyH1] caretRect every offset non-null
+ok  caret  [emptyH1] click maps to end of prefix (2)
+ok  caret  [quoteEmpty] caretRect non-null
+ok  caret  [quoteEmpty] caretRect every offset non-null
+ok  caret  [quoteEmpty] click maps to end of > prefix (2)
+ok  caret  [taskEmpty] li has line-box height (empty task clickable)
+ok  caret  [taskEmpty] caretRect non-null at li line
+ok  caret  [taskEmpty] caretRect every offset non-null
+ok  caret  [taskEmpty] click maps to task end (6)
+ok  caret  [listTwo] caret at empty second item end uses second li line
+ok  caret  [listTwo] caret at first item stays on first li line (not second)
+ok  caret  [listTwo] click second empty li -> 6 (not first item end)
+ok  caret  [listTwo] click first item text stays on first item (<=3)
+ok  caret  [revealStrongEm] all syntax marks -> .md-mark in order
+ok  caret  [revealStrongEm] inner format nodes preserved
+ok  caret  [revealStrongEm] visible text preserves marks + decodes entity
+ok  caret  [revealStrongEm] marks weaker than outer style (.md-mark reset)
+ok  caret  [revealStrongEm] reveal projection matches DOM text
+ok  caret  [revealStrongEm] every DOM boundary maps back to exact source offset
+ok  caret  [revealStrongEm] sourceToDom non-null for every revealed offset
+ok  caret  [revealStrongEm] source→DOM→source consistent in revealed state
+ok  caret  [revealStrongEm] caretRect non-null for every revealed offset (incl. endpoints)
+ok  caret  [revealStrongEm] collapsed boundary e maps back to element end
+ok  caret  [revealStrongCode] all syntax marks -> .md-mark in order
+ok  caret  [revealStrongCode] inner format nodes preserved
+ok  caret  [revealStrongCode] visible text preserves marks + decodes entity
+ok  caret  [revealStrongCode] marks weaker than outer style (.md-mark reset)
+ok  caret  [revealStrongCode] reveal projection matches DOM text
+ok  caret  [revealStrongCode] every DOM boundary maps back to exact source offset
+ok  caret  [revealStrongCode] sourceToDom non-null for every revealed offset
+ok  caret  [revealStrongCode] source→DOM→source consistent in revealed state
+ok  caret  [revealStrongCode] caretRect non-null for every revealed offset (incl. endpoints)
+ok  caret  [revealStrongCode] collapsed boundary e maps back to element end
+ok  caret  [revealDelEm] all syntax marks -> .md-mark in order
+ok  caret  [revealDelEm] inner format nodes preserved
+ok  caret  [revealDelEm] visible text preserves marks + decodes entity
+ok  caret  [revealDelEm] marks weaker than outer style (.md-mark reset)
+ok  caret  [revealDelEm] reveal projection matches DOM text
+ok  caret  [revealDelEm] every DOM boundary maps back to exact source offset
+ok  caret  [revealDelEm] sourceToDom non-null for every revealed offset
+ok  caret  [revealDelEm] source→DOM→source consistent in revealed state
+ok  caret  [revealDelEm] caretRect non-null for every revealed offset (incl. endpoints)
+ok  caret  [revealDelEm] collapsed boundary e maps back to element end
+ok  caret  [revealLinkStrong] all syntax marks -> .md-mark in order
+ok  caret  [revealLinkStrong] inner format nodes preserved
+ok  caret  [revealLinkStrong] visible text preserves marks + decodes entity
+ok  caret  [revealLinkStrong] marks weaker than outer style (.md-mark reset)
+ok  caret  [revealLinkStrong] reveal projection matches DOM text
+ok  caret  [revealLinkStrong] every DOM boundary maps back to exact source offset
+ok  caret  [revealLinkStrong] sourceToDom non-null for every revealed offset
+ok  caret  [revealLinkStrong] source→DOM→source consistent in revealed state
+ok  caret  [revealLinkStrong] caretRect non-null for every revealed offset (incl. endpoints)
+ok  caret  [revealLinkStrong] collapsed boundary e maps back to element end
+ok  caret  [revealNestedLink] all syntax marks -> .md-mark in order
+ok  caret  [revealNestedLink] inner format nodes preserved
+ok  caret  [revealNestedLink] visible text preserves marks + decodes entity
+ok  caret  [revealNestedLink] marks weaker than outer style (.md-mark reset)
+ok  caret  [revealNestedLink] reveal projection matches DOM text
+ok  caret  [revealNestedLink] every DOM boundary maps back to exact source offset
+ok  caret  [revealNestedLink] sourceToDom non-null for every revealed offset
+ok  caret  [revealNestedLink] source→DOM→source consistent in revealed state
+ok  caret  [revealNestedLink] caretRect non-null for every revealed offset (incl. endpoints)
+ok  caret  [revealNestedLink] collapsed boundary e maps back to element end
+ok  caret  [revealLinkEntity] all syntax marks -> .md-mark in order
+ok  caret  [revealLinkEntity] inner format nodes preserved
+ok  caret  [revealLinkEntity] visible text preserves marks + decodes entity
+ok  caret  [revealLinkEntity] no literal &copy; shown
+ok  caret  [revealLinkEntity] marks weaker than outer style (.md-mark reset)
+ok  caret  [revealLinkEntity] reveal projection matches DOM text
+ok  caret  [revealLinkEntity] every DOM boundary maps back to exact source offset
+ok  caret  [revealLinkEntity] sourceToDom non-null for every revealed offset
+ok  caret  [revealLinkEntity] source→DOM→source consistent in revealed state
+ok  caret  [revealLinkEntity] caretRect non-null for every revealed offset (incl. endpoints)
+ok  caret  [revealLinkEntity] collapsed boundary e maps back to element end
+ok  caret  [revealStrongEntity] all syntax marks -> .md-mark in order
+ok  caret  [revealStrongEntity] inner format nodes preserved
+ok  caret  [revealStrongEntity] visible text preserves marks + decodes entity
+ok  caret  [revealStrongEntity] no literal &copy; shown
+ok  caret  [revealStrongEntity] marks weaker than outer style (.md-mark reset)
+ok  caret  [revealStrongEntity] reveal projection matches DOM text
+ok  caret  [revealStrongEntity] every DOM boundary maps back to exact source offset
+ok  caret  [revealStrongEntity] sourceToDom non-null for every revealed offset
+ok  caret  [revealStrongEntity] source→DOM→source consistent in revealed state
+ok  caret  [revealStrongEntity] caretRect non-null for every revealed offset (incl. endpoints)
+ok  caret  [revealStrongEntity] collapsed boundary e maps back to element end
+ok  caret  [revealStrongEscape] all syntax marks -> .md-mark in order
+ok  caret  [revealStrongEscape] inner format nodes preserved
+ok  caret  [revealStrongEscape] visible text preserves marks + decodes entity
+ok  caret  [revealStrongEscape] marks weaker than outer style (.md-mark reset)
+ok  caret  [revealStrongEscape] reveal projection matches DOM text
+ok  caret  [revealStrongEscape] every DOM boundary maps back to exact source offset
+ok  caret  [revealStrongEscape] sourceToDom non-null for every revealed offset
+ok  caret  [revealStrongEscape] source→DOM→source consistent in revealed state
+ok  caret  [revealStrongEscape] caretRect non-null for every revealed offset (incl. endpoints)
+ok  caret  [revealStrongEscape] collapsed boundary e maps back to element end
+ok  caret  [revealStrongLink] all syntax marks -> .md-mark in order
+ok  caret  [revealStrongLink] inner format nodes preserved
+ok  caret  [revealStrongLink] visible text preserves marks + decodes entity
+ok  caret  [revealStrongLink] marks weaker than outer style (.md-mark reset)
+ok  caret  [revealStrongLink] reveal projection matches DOM text
+ok  caret  [revealStrongLink] every DOM boundary maps back to exact source offset
+ok  caret  [revealStrongLink] sourceToDom non-null for every revealed offset
+ok  caret  [revealStrongLink] source→DOM→source consistent in revealed state
+ok  caret  [revealStrongLink] caretRect non-null for every revealed offset (incl. endpoints)
+ok  caret  [revealStrongLink] collapsed boundary e maps back to element end
+ok  virtual  metaCount / viewportBlock
+ok  virtual  only viewport(+overscan) blocks mounted initially
+ok  virtual  mounted blocks cover index 0
+ok  virtual  onMount called per mounted node
+ok  virtual  bounded block fetches (batched)
+ok  virtual  spacer height reflects full document, not viewport
+ok  virtual  mounted block tops increasing
+ok  virtual  ensureBlockVisible keeps already-visible block still
+ok  virtual  ensureBlockVisible scrolls to offscreen block + mounts it
+ok  virtual  ensureBlockVisible no-op when target already visible
+ok  virtual  mid scroll mounts mid blocks and unmounts top
+ok  virtual  viewportBlock near middle after scroll
+ok  virtual  nodeAt returns mounted DOM + visible-ish
+ok  virtual  bottom scroll mounts last block
+ok  virtual  bottom scroll unmounts middle/top blocks
+ok  virtual  scroll position stayed at bottom
+ok  virtual  setBlocks replaces old nodes
+ok  virtual  new document only needs its blocks
+ok  virtual  FM default collapsed estimate 27
+ok  virtual  FM expanded unmounted estimate ≈195 (button 27 + code 168.1)
+ok  virtual  FM expanded mounted measured near estimate
+ok  virtual  FM setter does not overwrite mounted real height
+ok  virtual  FM unmounted after scroll
+ok  virtual  FM expanded unmounted relayout uses expanded height
+ok  virtual  FM collapsed mounted measured compact
+ok  virtual  calibration: short-only first screen keeps initial cpl
+ok  virtual  calibration: long English paragraphs near top trigger one re-calibration
+ok  virtual  calibration re-run near top does not jump visible content
+ok  virtual  calibration: far from top locks current cpl (no mid-document relayout)
+ok  table  merged HTML parses to one <table>
+ok  table  header row is <thead> with <th>
+ok  table  merged header has colspan=2
+ok  table  inline strong rendered (no literal **)
+ok  table  inline link rendered with href
+ok  table  inline mark rendered (no literal ==)
+ok  table  inline em/del rendered
+ok  table  column alignment survives as inline style
+ok  table  body cells are <td>
+ok  table  merged HTML: rowspan header + covered row
+ok  table  cross-header rowspan: row1 cell aligns to column 1 in real layout
+ok  table  2x2 header+body merge: leftover cell lands in column 2
+ok  table  header-only col merge keeps thead/tbody structure
+ok  table  HTML nav targets content starts
+ok  table  HTML row count / cell start
+ok  table  HTML add row: 3 tds, last row
+ok  table  add row does not append literal markdown
+ok  table  add-row caret is inside new first td
+ok  table  typing at add-row caret lands in new row first td
+ok  table  HTML insert col after col 0: header 4 cells with th
+ok  table  HTML insert col: covered row new cell precedes col1 cell
+ok  table  HTML insert col: data row aligned
+ok  table  HTML insert col after col 1 aligns all rows
+ok  table  typing at insert-col caret puts h in new header th
+ok  table  HTML delete spanned row shrinks rowspan above
+ok  table  HTML header row protected
+ok  table  HTML align/merge are safe no-ops
+ok  table  full-width merge has no empty row
+ok  table  full-width merge add row renders 2 tds after merged row
+ok  table  full-width merge add-row caret types into new first td
+ok  table  merged table keeps colgroup widths in DOM
+ok  table  widths read back incl. zero placeholder
+ok  table  HTML col width set idempotent + single comment
+ok  table  HTML col width updates colgroup in DOM
+ok  table  escaped pipe col count
+ok  table  escaped pipe insert col does not split
+ok  table  F-09 setup: AB spans cols 0-1, C aligns with 3
+ok  table  F-09 target moves boundary past the spanning cell
+ok  table  F-09 structure: AB + new th + C / 1,2,new td,3
+ok  table  F-09 geometry: new th and new td share the same left (one visual column)
+ok  table  F-09 original data stays aligned: 1 under AB, 2 inside AB right half, 3 under C
+ok  table  F-09 insert-col caret types into the new body cell, not old 3
+ok  table  F-09 colgroup widths shift with adjusted boundary
+ok  table  F-09 combined span+widths: new th/td still share left
+ok  table  F-11 cell literal mo-cols is not column widths
+ok  table  F-11 setWidth keeps literal cell comment
+ok  table  F-11 addRow inserts directly after last table row (before blank/comment)
+ok  table  F-11 table+blank+comment widths remain readable
+ok  table  F-12 nested table supported: 2 tables parsed with parent link
+ok  table  F-12 nested: DOM cells annotated with source ranges (inner/outer + table roots)
+ok  table  F-12 nested: outer table data-src covers whole outer span
+ok  table  F-12 nested: DOM text in inner cell maps back to inner source offset
+ok  table  F-12 nested: source offset resolves into inner cell text node
+ok  table  F-12 nested: caret rect for inner offset sits inside inner cell (real geometry)
+ok  table  F-12 nested: clicking text inside inner cell maps to inner cell range (not outer/blocks)
+ok  table  F-12 nested: right-click target resolves to inner table (DOM index 1) and inner cell
+ok  table  F-12 nested: outer table cellAt rejects inner cells; accepts own x/y cells
+ok  table  F-12 nested: tableIndexAt/tableTargetAt pick inner for inner caret, outer for outer carets
+ok  table  F-12 outer addRow (real DOM): outer 4 rows, inner still 1 row with inner text
+ok  table  F-12 inner addRow (real DOM): inner 2 rows, outer still 3 rows/2 cells each
+ok  table  F-12 outer insertCol (real DOM): outer rows 3 cells, inner still 1 cell
+ok  table  F-12 inner insertCol (real DOM): inner 2 cells, outer rows still 2 cells
+ok  table  F-12 inner insertCol caret lands in inner new td
+ok  table  F-12 inner width: inner table has own colgroup 120px, outer has none
+ok  table  F-12 inner width: real geometry inner cell ≈120px
+ok  table  F-12 outer width: outer own colgroup [0,180], inner untouched
+ok  table  F-12 inner deleteRow (real DOM): inner 1 row i1, outer 3 rows intact
+ok  table  F-12 outer deleteRow (real DOM): outer 2 rows, inner 2 rows intact
+ok  table  F-12 multi: two tables annotated to own source ranges
+ok  table  F-12 multi: clicking second table cell maps to second table source offset
+ok  table  F-12 multi: target index for second table = 1; cellAt does not cross tables
+ok  table  F-12 multi width (real geometry): table0 col0 ≈100px, table1 col1 ≈180px independently
+ok  table  tableCellGridPos merged: spanning header at (0,0) colspan2 rowspan2; leftover lands col2; C at (0,2)
+ok  table  tableCellGridPos nested: inner cell (0,0); outer x cell (1,1); outer y cell (2,0)
+ok  table  tableCellGridPos multi: second table b2 at (0,1), independent of first table
+ok  table  F-12 multi addRow targets second table only (real DOM)
+ok  table  F-12 multi deleteRow targets second table only (real DOM)
+ok  table  F-06 quote md addRow (real DOM): still inside blockquote, 3 rows / 2 cells
+ok  table  F-06 quote md insertCol (real DOM): 3 cells each row inside blockquote
+ok  table  F-06 list md insertCol (real DOM): stays inside li, 3 cells
+ok  table  F-06 quote md deleteRow (real DOM): 1 header row remains inside blockquote
+ok  table  F-06 quote md col width (real geometry): col1=200px, col0 wider, header/body aligned
+ok  table  F-06 list md col width (real geometry): col0=220px inside list table
+ok  table  F-06 quote md merge (real DOM): colspan=2 body cell inside blockquote, addRow keeps 3 rows
+ok  table  F-06 quote HTML: raw cells annotated with prefixed-source ranges
+ok  table  F-06 quote HTML: domToSource on cell text → raw offset inside quote table cell
+ok  table  F-06 quote HTML: sourceToDom resolves to text node inside raw cell (not block root)
+ok  table  F-06 quote HTML: caret rect for cell offset sits inside the cell
+ok  table  F-06 quote HTML: click on cell 2 maps inside cell 2 source range
+ok  table  F-06 quote HTML addRow (real DOM): new row 2 cells inside same table, view stays inside blockquote
+ok  table  F-06 list HTML addRow (real DOM): new row inside li table
+ok  table  F-06 quote HTML col width (real geometry): col0≈150px, col1≈200px, header/body aligned
+ok  table  F-06 quote HTML insertCol (real DOM): 3 cells per row, header th + body td
+ok  table  F-06 quote HTML deleteRow (real DOM): body row removed, header intact
+ok  table  F-06 container+nested: inner raw cell annotated & source maps into inner td inside blockquote
+ok  table  F-06 container+nested outer addRow (real DOM): outer 2 rows, inner still 1 row
+ok  table  F-06 container+nested inner addRow (real DOM): inner 2 rows, outer still 1 row
+ok  table  F-06 empty new HTML cell: annotated with its own opening-tag range (r.e = content start)
+ok  table  F-06 empty new HTML cell: clicking it maps to its cell content offset (input lands in td)
+ok  table  F-06 empty new HTML cell: tableEmptyCellRect gives caret rect inside the new cell (not previous row)
+ok  table  F-06 empty new HTML cell: non-empty cell offsets do not hit the empty-cell override
+ok  table  F-06 md container empty new cell: caret rect lands inside the new empty td (not old row text)
+ok  table  F-06 md container empty new cell: click maps to the new cell content start (45), input stays in first cell
+ok  table  F-06 md non-empty cell offsets do not hit empty-cell override
+ok  motion  prefers-reduced-motion is active
+ok  motion  caret blink animation disabled
+ok  motion  tree chevron transition disabled/instant
+ok  export  exported html is substantial
+ok  export  inline app CSS (task rules)
+ok  export  inline app CSS (title rules)
+ok  export  KaTeX CSS included
+ok  export  KaTeX fonts inlined as data URL
+ok  export  no unresolved root-relative CSS url
+ok  export  no external CSS http url
+ok  export  blob image converted to data URL
+ok  export  formula rendered as KaTeX DOM
+ok  export  highlight span kept
+ok  export  @page paper/margin from settings
+ok  export  no scripts in exported file
+ok  export  no dev-server references
+ok  export  title escaped in <title>
+ok  export-layout  default: editor p width = colW
+ok  export-layout  default: editor font/size/line-height/family
+ok  export-layout  default: raw PNG stage still has literal ==高亮== before finalize
+ok  export-layout  default: PNG stage p width = colW
+ok  export-layout  default: PNG stage font/size/line-height/family
+ok  export-layout  default: PNG stage h1→h2 gap matches editor
+ok  export-layout  default: PNG stage h2→h3 gap matches editor
+ok  export-layout  default: PNG stage gaps in expected range (h1→h2≈50, h2→h3≈34)
+ok  export-layout  default PNG: ==高亮== → <mark>
+ok  export-layout  default PNG: mark keeps data-src
+ok  export-layout  default PNG: mark styled (not transparent)
+ok  export-layout  default PNG: [[双链笔记|别名]] → a.md-wikilink (alias text)
+ok  export-layout  default PNG: toc nav generated
+ok  export-layout  default PNG: no literal ==高亮== / [[双链笔记 / [[toc]]
+ok  export-layout  default PNG: code ==不改== untouched
+ok  export-layout  default PNG: wikilink text is safely escaped (no <img> injected)
+ok  export-layout  default: print stage p width = colW
+ok  export-layout  default: print stage font/size/line-height/family
+ok  export-layout  default: print stage h1→h2 gap matches editor
+ok  export-layout  default: print stage h2→h3 gap matches editor
+ok  export-layout  default print: ==高亮== → <mark>
+ok  export-layout  default print: mark keeps data-src
+ok  export-layout  default print: mark styled (not transparent)
+ok  export-layout  default print: [[双链笔记|别名]] → a.md-wikilink (alias text)
+ok  export-layout  default print: toc nav generated
+ok  export-layout  default print: no literal ==高亮== / [[双链笔记 / [[toc]]
+ok  export-layout  default print: code ==不改== untouched
+ok  export-layout  default print: wikilink text is safely escaped (no <img> injected)
+ok  export-layout  default: exported HTML has <mark>/md-wikilink/toc-live
+ok  export-layout  default: exported HTML has no literal ==高亮==/[[双链笔记/[[toc]]
+ok  export-layout  default: exported HTML embeds root inline typography vars
+ok  export-layout  default: exported HTML has no old 760px stage width
+ok  export-layout  default: exported CSS keeps flow-root + col-w width
+ok  export-layout  default: exported HTML has @page A4/16mm
+ok  export-layout  default: exported HTML has no script
+ok  export-layout  default: iframe reload found .md-export-stage
+ok  export-layout  default: iframe reload p width = colW
+ok  export-layout  default: iframe reload font/size/line-height/family
+ok  export-layout  default: iframe reload h1→h2 gap matches editor
+ok  export-layout  default: iframe reload h2→h3 gap matches editor
+ok  export-layout  default iframe: ==高亮== → <mark>
+ok  export-layout  default iframe: mark keeps data-src
+ok  export-layout  default iframe: mark styled (not transparent)
+ok  export-layout  default iframe: [[双链笔记|别名]] → a.md-wikilink (alias text)
+ok  export-layout  default iframe: toc nav generated
+ok  export-layout  default iframe: no literal ==高亮== / [[双链笔记 / [[toc]]
+ok  export-layout  default iframe: code ==不改== untouched
+ok  export-layout  default iframe: wikilink text is safely escaped (no <img> injected)
+ok  export-layout  default: iframe wikilink is clickable anchor with href
+ok  export-layout  custom24: editor p width = colW
+ok  export-layout  custom24: editor font/size/line-height/family
+ok  export-layout  custom24: raw PNG stage still has literal ==高亮== before finalize
+ok  export-layout  custom24: PNG stage p width = colW
+ok  export-layout  custom24: PNG stage font/size/line-height/family
+ok  export-layout  custom24: PNG stage h1→h2 gap matches editor
+ok  export-layout  custom24: PNG stage h2→h3 gap matches editor
+ok  export-layout  custom24: PNG stage gaps in expected range (h1→h2≈50, h2→h3≈34)
+ok  export-layout  custom24 PNG: ==高亮== → <mark>
+ok  export-layout  custom24 PNG: mark keeps data-src
+ok  export-layout  custom24 PNG: mark styled (not transparent)
+ok  export-layout  custom24 PNG: [[双链笔记|别名]] → a.md-wikilink (alias text)
+ok  export-layout  custom24 PNG: toc nav generated
+ok  export-layout  custom24 PNG: no literal ==高亮== / [[双链笔记 / [[toc]]
+ok  export-layout  custom24 PNG: code ==不改== untouched
+ok  export-layout  custom24 PNG: wikilink text is safely escaped (no <img> injected)
+ok  export-layout  custom24: print stage p width = colW
+ok  export-layout  custom24: print stage font/size/line-height/family
+ok  export-layout  custom24: print stage h1→h2 gap matches editor
+ok  export-layout  custom24: print stage h2→h3 gap matches editor
+ok  export-layout  custom24 print: ==高亮== → <mark>
+ok  export-layout  custom24 print: mark keeps data-src
+ok  export-layout  custom24 print: mark styled (not transparent)
+ok  export-layout  custom24 print: [[双链笔记|别名]] → a.md-wikilink (alias text)
+ok  export-layout  custom24 print: toc nav generated
+ok  export-layout  custom24 print: no literal ==高亮== / [[双链笔记 / [[toc]]
+ok  export-layout  custom24 print: code ==不改== untouched
+ok  export-layout  custom24 print: wikilink text is safely escaped (no <img> injected)
+ok  export-layout  custom24: exported HTML has <mark>/md-wikilink/toc-live
+ok  export-layout  custom24: exported HTML has no literal ==高亮==/[[双链笔记/[[toc]]
+ok  export-layout  custom24: exported HTML embeds root inline typography vars
+ok  export-layout  custom24: exported HTML has no old 760px stage width
+ok  export-layout  custom24: exported CSS keeps flow-root + col-w width
+ok  export-layout  custom24: exported HTML has @page A4/16mm
+ok  export-layout  custom24: exported HTML has no script
+ok  export-layout  custom24: iframe reload found .md-export-stage
+ok  export-layout  custom24: iframe reload p width = colW
+ok  export-layout  custom24: iframe reload font/size/line-height/family
+ok  export-layout  custom24: iframe reload h1→h2 gap matches editor
+ok  export-layout  custom24: iframe reload h2→h3 gap matches editor
+ok  export-layout  custom24 iframe: ==高亮== → <mark>
+ok  export-layout  custom24 iframe: mark keeps data-src
+ok  export-layout  custom24 iframe: mark styled (not transparent)
+ok  export-layout  custom24 iframe: [[双链笔记|别名]] → a.md-wikilink (alias text)
+ok  export-layout  custom24 iframe: toc nav generated
+ok  export-layout  custom24 iframe: no literal ==高亮== / [[双链笔记 / [[toc]]
+ok  export-layout  custom24 iframe: code ==不改== untouched
+ok  export-layout  custom24 iframe: wikilink text is safely escaped (no <img> injected)
+ok  export-layout  custom24: iframe wikilink is clickable anchor with href
+ok  export-layout  customCalc: editor p width = colW
+ok  export-layout  customCalc: editor font/size/line-height/family
+ok  export-layout  customCalc: raw PNG stage still has literal ==高亮== before finalize
+ok  export-layout  customCalc: PNG stage p width = colW
+ok  export-layout  customCalc: PNG stage font/size/line-height/family
+ok  export-layout  customCalc: PNG stage h1→h2 gap matches editor
+ok  export-layout  customCalc: PNG stage h2→h3 gap matches editor
+ok  export-layout  customCalc: PNG stage gaps in expected range (h1→h2≈50, h2→h3≈34)
+ok  export-layout  customCalc PNG: ==高亮== → <mark>
+ok  export-layout  customCalc PNG: mark keeps data-src
+ok  export-layout  customCalc PNG: mark styled (not transparent)
+ok  export-layout  customCalc PNG: [[双链笔记|别名]] → a.md-wikilink (alias text)
+ok  export-layout  customCalc PNG: toc nav generated
+ok  export-layout  customCalc PNG: no literal ==高亮== / [[双链笔记 / [[toc]]
+ok  export-layout  customCalc PNG: code ==不改== untouched
+ok  export-layout  customCalc PNG: wikilink text is safely escaped (no <img> injected)
+ok  export-layout  customCalc: print stage p width = colW
+ok  export-layout  customCalc: print stage font/size/line-height/family
+ok  export-layout  customCalc: print stage h1→h2 gap matches editor
+ok  export-layout  customCalc: print stage h2→h3 gap matches editor
+ok  export-layout  customCalc print: ==高亮== → <mark>
+ok  export-layout  customCalc print: mark keeps data-src
+ok  export-layout  customCalc print: mark styled (not transparent)
+ok  export-layout  customCalc print: [[双链笔记|别名]] → a.md-wikilink (alias text)
+ok  export-layout  customCalc print: toc nav generated
+ok  export-layout  customCalc print: no literal ==高亮== / [[双链笔记 / [[toc]]
+ok  export-layout  customCalc print: code ==不改== untouched
+ok  export-layout  customCalc print: wikilink text is safely escaped (no <img> injected)
+ok  export-layout  customCalc: exported HTML has <mark>/md-wikilink/toc-live
+ok  export-layout  customCalc: exported HTML has no literal ==高亮==/[[双链笔记/[[toc]]
+ok  export-layout  customCalc: exported HTML embeds root inline typography vars
+ok  export-layout  customCalc: exported HTML has no old 760px stage width
+ok  export-layout  customCalc: exported CSS keeps flow-root + col-w width
+ok  export-layout  customCalc: exported HTML has @page A4/16mm
+ok  export-layout  customCalc: exported HTML has no script
+ok  export-layout  customCalc: iframe reload found .md-export-stage
+ok  export-layout  customCalc: iframe reload p width = colW
+ok  export-layout  customCalc: iframe reload font/size/line-height/family
+ok  export-layout  customCalc: iframe reload h1→h2 gap matches editor
+ok  export-layout  customCalc: iframe reload h2→h3 gap matches editor
+ok  export-layout  customCalc iframe: ==高亮== → <mark>
+ok  export-layout  customCalc iframe: mark keeps data-src
+ok  export-layout  customCalc iframe: mark styled (not transparent)
+ok  export-layout  customCalc iframe: [[双链笔记|别名]] → a.md-wikilink (alias text)
+ok  export-layout  customCalc iframe: toc nav generated
+ok  export-layout  customCalc iframe: no literal ==高亮== / [[双链笔记 / [[toc]]
+ok  export-layout  customCalc iframe: code ==不改== untouched
+ok  export-layout  customCalc iframe: wikilink text is safely escaped (no <img> injected)
+ok  export-layout  customCalc: iframe wikilink is clickable anchor with href
+ok  export-layout  select-all CSS: focus mode dims non-focus blocks without whole-selected
+ok  export-layout  select-all CSS: whole-selected keeps every block fully opaque in focus mode
+ok  export-layout  select-all CSS: old caret hidden while whole-selected
+ok  export-layout  select-all CSS: whole-sel band has visible non-transparent fill
+ok  export-layout  select-all CSS: whole-sel band has visible outline
+ok  export-layout  select-all CSS: whole-sel band does not intercept clicks
+ok  export-layout  select-all CSS: removing class restores focus dim + caret
+ok  export-layout  publication merges duplicate external links
+ok  export-layout  publication keeps rich links when requested
+ok  export-layout  publication excludes local link targets and filename
+ok  export-layout  quote card is high resolution PNG
+ok  export-layout  TOC placeholder replaced by nav
+ok  export-layout  code block containing only [[toc]] is not replaced by TOC
+ok  export-layout  inline code [[toc]] inside paragraph stays literal
+ok  export-layout  export applies mo-cols table widths to cells
+ok  export-layout  fold source-aware keeps mark data-src inside real highlight
+ok  export-layout  fold source-aware click maps mark to highlight source offset
+ok  export-layout  fold source-aware keeps mark data-src inside real highlight
+ok  export-layout  fold source-aware click maps mark to highlight source offset
+ok  export-layout  fold source-aware keeps mark data-src inside real highlight
+ok  export-layout  fold source-aware click maps mark to highlight source offset
+ok  export-layout  escaped == stays literal (no mark)
+ok  export-layout  entity highlight maps mark to raw ==a &amp; b== span
+ok  export-layout  PNG export stage keeps blocks opaque under focus-mode
+ok  export-layout  PNG export stage link color is html2canvas-parseable (not color(srgb))
+ok  export-layout  escaped wikilink stays literal (no anchor)
+ok  export-layout  native kbd [[x]] stays literal (no anchor)
+ok  export-layout  real wikilink still becomes anchor
+ok  export-layout  export sanitize: strips script/iframe/object/embed
+ok  export-layout  export sanitize: strips all on* attributes
+ok  export-layout  export sanitize: strips javascript: URLs
+ok  export-layout  export sanitize: keeps visible text
+ok  export-layout  export sanitize: exported html carries data-printing=1
+ok  export-layout  export sanitize: no xss side effects on test page
+ok  export-layout  export sanitize: keeps katex/highlight/img data URL
+ok  export-layout  export sanitize: keeps mermaid svg + its style
+ok  export-layout  printHtml sanitize: strips script/on* but keeps style/content + data-printing
+ok  export-layout  finalizeExportStage without sources still converts wikilinks
+ok  export-layout  export applies colgroup widths to every table in a block
+ok  export-layout  export postprocess leaves raw math untouched before renderMath
+ok  export-layout  export math keeps == and [[ ]] after renderMath
+exported html: 1.50 MiB -> <temp>/export.html
+ok  exported html renders standalone (31988 B png)
+ok  exported html print-to-pdf works (95700 B pdf)
+skipped: 0
+artifacts kept in <temp>
+
+---- f-writing ----
+> mo@0.3.0 test:writing
+> node scripts/test-writing.mjs
+
+   Compiling mo v0.3.0 (<repo>/src-tauri)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.41s
+PASS startup action bindings
+PASS selection toolbar
+PASS reverse drag bold
+PASS single undo
+PASS multi bold
+PASS multi undo
+PASS source position
+PASS split size
+PASS tidy
+PASS tidy undo
+PASS jump no headings
+PASS quote
+PASS platform actions
+PASS phone
+PASS slash diagram
+PASS diagram undo
+PASS command diagram
+PASS command undo
+PASS first launch does not block the editor
+PASS smart paste
+PASS paste undo
+PASS fast enter
+PASS fast middle enter
+PASS IME replace
+PASS immediate bold typing
+PASS format between keystrokes
+PASS immediate source bold
+PASS move paragraph
+PASS move undo
+PASS surround selection
+PASS headings only
+PASS heading jump
+PASS multi IME replace
+PASS multi IME undo
+PASS rapid double enter
+PASS diagram source cursor
+PASS document text size
+PASS IME then ASCII
+PASS IME undo boundary
+PASS IME redo boundary
+PASS selection Enter
+PASS selection Enter undo
+PASS shift emoji
+PASS quick mouse drag
+PASS drag bold
+PASS format redo
+PASS triple click paragraph
+PASS tab selection reset
+PASS empty tab caret
+PASS source undo
+PASS source redo
+PASS source indent reverse selection
+PASS source indent single undo
+PASS source indent redo
+PASS source outdent selection
+PASS double click word
+PASS backspace merges split paragraphs
+PASS selection shift Enter
+PASS macOS traffic light clearance
+PASS export settings geometry
+PASS zen save alert visible
+PASS render all diagram templates
+PASS save close reopen
+PASS native hidden recent A and B
+PASS native clear recent persisted
+
+---- f-debug ----
+Compiling mo v0.3.0 (<repo>/src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.29s
+     Running unittests src/lib.rs (target/debug/deps/mo-dce4746cfb5c547b)
+
+running 368 tests
+test app::docx::tests::docx_无外框表格后的段落不被吞 ... ok
+test app::docx::tests::docx_是_zip_且含标题 ... ok
+test app::docx::tests::docx_表格和公式是对象 ... ok
+test app::docx::tests::docx_有无外框表格都保留全部单元格与列数 ... ok
+test app::docx::tests::docx_链接是超链接_单元格保留加粗 ... ok
+test app::atomic::tests::长文件名也能原子写 ... ok
+test app::docx::tests::表格判定要求表头含竖线且下一行是分隔行 ... ok
+test app::atomic::tests::原子写保留原文件权限位 ... ok
+test app::docx::tests::表格行切分兼容可选外框并去空白 ... ok
+test app::docx::tests::docx_只嵌入文档目录内的白名单图片 ... ok
+test app::drafts::tests::真实草稿入口跟随数据目录覆盖_写入读取列出删除 ... ok
+test app::drafts::tests::草稿键只接受安全文件名 ... ok
+test app::drafts::tests::草稿目录权限恢复后可重试 ... ok
+test app::export::tests::内部属性被去掉 ... ok
+test app::drafts::tests::元数据丢失或损坏仍能从正文恢复 ... ok
+test app::export::tests::含全部块的内容 ... ok
+test app::export::tests::导出保留排版并去掉脚本与事件 ... ok
+test app::drafts::tests::草稿新旧比较用正文文件时间 ... ok
+test app::export::tests::标题里的尖括号被转义 ... ok
+test app::export::tests::样式覆盖正文标题代码表格引用图片与打印 ... ok
+test app::export::tests::输出是完整的html文档 ... ok
+test app::drafts::tests::草稿先写正文再写meta_写meta失败时正文已是新的 ... ok
+test app::files::tests::读不存在的文件报错而不是崩 ... ok
+test app::files::tests::打开后能按需渲染指定区间的块 ... ok
+test app::files::tests::同长度同修改时间的外部改写也会被检测 ... ok
+test app::drafts::tests::读取和删除错误不能当作草稿不存在 ... ok
+test app::files::tests::裸CR文件能打开渲染并按LF保存 ... ok
+test app::history::tests::delete_moves_to_trash_and_untrash_restores ... ok
+test app::drafts::tests::未命名草稿列表不截断且按时间倒序 ... ok
+test app::files::tests::保存是原样写回 ... ok
+test app::history::tests::prune_days_skips_trashed_and_keeps_newest_live ... ok
+test app::history::tests::rename_path_key_noop_when_source_missing_or_same ... ok
+test app::media::tests::contained按路径组件精确比较且不折叠大小写 ... ok
+test app::history::tests::rename_path_key_merges_into_existing_target ... ok
+test app::history::tests::prune_count_skips_trashed ... ok
+test app::media::tests::不认识的扩展名被拒 ... ok
+test app::media::tests::文档目录不存在时报错 ... ok
+test app::media::tests::没存盘的文档明确报错 ... ok
+test app::history::tests::snapshot_dedup_list_read_delete ... ok
+test app::media::tests::存到文档旁边并给出相对路径 ... ok
+test app::history::tests::rename_path_key_moves_history_to_new_key ... ok
+test app::media::tests::目录穿越被拒 ... ok
+test app::notes::tests::front_matter_引号转义注释空项与清洗 ... ok
+test app::history::tests::真实版本入口跟随数据目录覆盖_快照列表读取删除 ... ok
+test app::notes::tests::front_matter_解析块列表与行内数组 ... ok
+test app::media::tests::本地图片出了文档目录就读不到 ... ok
+test app::notes::tests::front_matter_边界_crlf_无front_matter_水平线与坏输入 ... ok
+test app::notes::tests::prune_meta_只保留root内仍存在的条目 ... ok
+test app::media::tests::连存两次不覆盖 ... ok
+test app::media::tests::自定义子目录落在文档目录下 ... ok
+test app::notes::tests::utf8前缀不切坏多字节字符 ... ok
+test app::notes::tests::scan_空目录与不存在目录行为 ... ok
+test app::notes::tests::反向链接能扫到wikilink与markdown链接 ... ok
+test app::notes::tests::scan_不可读子目录跳过并记录且不误删meta ... ok
+test app::notes::tests::反链扫描超长中文笔记在字符边界截断 ... ok
+test app::notes::tests::notes_meta_状态文件迁移与复制 ... ok
+test app::notes::tests::另存为复制_meta_覆盖新路径旧条目且旧文件不变 ... ok
+test app::notes::tests::list_清理无主meta并落盘_列库外文件夹不动meta ... ok
+test app::notes::tests::scan_达上限仍继续计数并标记截断 ... ok
+test app::notes::tests::标签去重并去掉井号 ... ok
+test app::notes::tests::截断读取只读前缀且不切坏多字节字符 ... ok
+test app::notes::tests::标题取第一行标题_摘要跳过空行 ... ok
+test app::notes::tests::没有标题就用文件名 ... ok
+test app::notes::tests::重命名迁移_meta_合并目标并保留旧标签星标 ... ok
+test app::outline::tests::图片取alt自动链接取url ... ok
+test app::outline::tests::大纲保留行内代码与转义示例 ... ok
+test app::outline::tests::大纲折掉双链与高亮标记 ... ok
+test app::outline::tests::大纲纯文本保留下划线并去掉setext与标记 ... ok
+test app::outline::tests::标题去掉markdown标记 ... ok
+test app::outline::tests::标题按级别列出 ... ok
+test app::outline::tests::大纲纯文本取链接脚注HTML的可见文字 ... ok
+test app::outline::tests::标题的全局起点正确 ... ok
+test app::outline::tests::正文块不出现在大纲里 ... ok
+test app::outline::tests::空白压成一个空格 ... ok
+test app::notes::tests::扫描只看见笔记目录里面的文件 ... ok
+test app::s3_sync::tests::parse_list_page_reads_keys_and_token ... ok
+test app::s3_sync::tests::object_url_keeps_path_style_and_encodes_space ... ok
+test app::s3_sync::tests::parse_list_page_unescapes_keys_and_token ... ok
+test app::s3_sync::tests::列表查询串与签名规则一致 ... ok
+test app::notes::tests::标签_meta条目优先_空meta盖住文件_无条目才读front_matter ... ok
+test app::s3_sync::tests::冲突副本保留原扩展名 ... ok
+test app::s3_sync::tests::目录符号链接环不会无限递归 ... ok
+test app::s3_sync::tests::删除传播读本地失败时报错且不上传空内容 ... ok
+test app::atomic::tests::并发写同一路径最终内容完整且无临时残留 ... ok
+test app::s3_sync::tests::远端key只接受同步根内的普通相对路径 ... ok
+test app::s3_sync::tests::rename_path_key_迁移同步状态文件键 ... ok
+test app::s3_sync::tests::远端二进制更新直接落盘而不是造伪md冲突副本 ... ok
+test app::search::tests::中文命中 ... ok
+test app::s3_sync::tests::真实同步状态入口跟随数据目录覆盖_保存迁移 ... ok
+test app::search::tests::区分大小写不把全文转小写 ... ok
+test app::search::tests::命中位置能换算回块索引与偏移 ... ok
+test app::search::tests::命中起点落在块间空白时归下一个块且零宽 ... ok
+test app::search::tests::块归属规则 ... ok
+test app::search::tests::坏正则返回错误 ... ok
+test app::search::tests::多个命中返回多条 ... ok
+test app::search::tests::大小写不敏感 ... ok
+test app::search::tests::整词不命中词中 ... ok
+test app::search::tests::无尾换行时命中可以停在文末 ... ok
+test app::search::tests::没有命中返回空 ... ok
+test app::search::tests::空查询返回空 ... ok
+test app::search::tests::笔记库搜索按原文字符边界算行号 ... ok
+test app::search::tests::正则零宽命中与无命中回退不会切到多字节字符中间 ... ok
+test app::settings::tests::写成0的自动保存保持关闭 ... ok
+test app::settings::tests::存取往返一致 ... ok
+test app::settings::tests::损坏的json回退默认值不崩 ... ok
+test app::settings::tests::文件不存在回退默认值不崩 ... ok
+test app::settings::tests::旧主题字段读取时忽略_保存后不再写回 ... ok
+test app::settings::tests::明文迁移进钥匙串后回写清理后的设置 ... ok
+test app::settings::tests::缺字段的老配置文件能读 ... ok
+test app::settings::tests::设置文件路径以settings_json结尾 ... ok
+test app::settings::tests::最近文件超过20条会被截断 ... ok
+test app::settings::tests::钥匙串写新密钥失败时不清空明文也不假装成功 ... ok
+test app::spell::tests::b64_round_trip_alphabet ... ok
+test app::spell::tests::ranges_parse ... ok
+test app::settings::tests::越界的值被清洗 ... ok
+test app::trash::tests::sanitize_keeps_safe_stem ... ok
+test app::trash::tests::unc路径去掉verbatim前缀后仍保留unc ... ok
+test app::trash::tests::写回收站索引失败时回滚原文件并清理空目录 ... ok
+test app::s3_sync::tests::单文件条件上传且不复活未修改稿 ... ok
+test app::trash::tests::同一毫秒连续分配中文名得到不同且合法的目录 ... ok
+test app::s3_sync::tests::跨目标执行后切回恢复旧版基线且重命名同步迁移 ... ok
+test app::trash::tests::旧条目file已存在时仍能分配新目录 ... ok
+test app::trash::tests::回滚也失败时保留回收站内容并说明位置 ... ok
+test app::trash::tests::同一毫秒回收同名中文文件不互相覆盖 ... ok
+test app::trash::tests::恢复重名用毫秒时间戳并继续避让已有文件 ... ok
+test doc::blocks::tests::CRLF的details也合并为单块 ... ok
+test doc::blocks::tests::CRLF文件切块保留原始字节 ... ok
+test doc::blocks::tests::callout单独成块且类型正确 ... ok
+test doc::blocks::tests::details与div含空行合并为单个HTML块 ... ok
+test doc::blocks::tests::mo_cols注释并入表格块 ... ok
+test doc::blocks::tests::details编辑后增量与重建一致且撤销恢复 ... ok
+test doc::blocks::tests::round4估算元数据_媒体重元素列宽结构 ... ok
+test doc::blocks::tests::sourcepos与comrak_1_2_0实测完全一致 ... ok
+test doc::blocks::tests::代码块的行数扣掉围栏 ... ok
+test doc::blocks::tests::估算列表引用Alert与代码块 ... ok
+test doc::blocks::tests::切出的源码就是原文 ... ok
+test doc::blocks::tests::其他HTML注释不并入表格块 ... ok
+test doc::blocks::tests::估算可见字符去掉标记链接图片 ... ok
+test doc::blocks::tests::切片解析的偏移相对切片起点 ... ok
+test app::trash::tests::真实回收站入口跟随数据目录覆盖_回收列表恢复 ... ok
+test doc::blocks::tests::列表与表格元数据字段 ... ok
+test doc::blocks::tests::列表项统计不数围栏内标记且支持裸中横线 ... ok
+test doc::blocks::tests::前端KIND表与Rust一致 ... ok
+test doc::blocks::tests::块类型识别正确 ... ok
+test doc::blocks::tests::单块重解析与整篇解析结构一致 ... ok
+test doc::blocks::tests::块区间单调递增且不重叠 ... ok
+test doc::blocks::tests::多行mo_cols注释不算表格单元格正文 ... ok
+test doc::blocks::tests::容器闭标签后的尾随注释留在合并块内 ... ok
+test doc::blocks::tests::多行mo_cols注释编辑后增量与重建一致 ... ok
+test doc::blocks::tests::引用定义写在引用后面也能解析 ... ok
+test doc::blocks::tests::引用定义行单独成块 ... ok
+test doc::blocks::tests::嵌套容器与围栏内闭标签不误闭 ... ok
+test doc::blocks::tests::新元数据字段_引用段落媒体与front_matter ... ok
+test doc::blocks::tests::新元数据字段serde形状 ... ok
+test doc::blocks::tests::标题估算不计ATX与Setext标记 ... ok
+test doc::blocks::tests::新元数据字段_表格与HTML表 ... ok
+test doc::blocks::tests::段落中间的定义行不算定义 ... ok
+test doc::blocks::tests::畸形定义行不会跟段落重叠 ... ok
+test doc::blocks::tests::空文档没有块 ... ok
+test doc::blocks::tests::窗口编辑的meta带出新字段 ... ok
+test doc::blocks::tests::缩进代码块的源码含缩进 ... ok
+test doc::blocks::tests::缩进围栏的行数正确 ... ok
+test doc::blocks::tests::脚注定义后面的标题不并进脚注块 ... ok
+test doc::blocks::tests::脚注的四个实测行为 ... ok
+test doc::defs::tests::HTML块里的围栏不吞后面的定义 ... ok
+test doc::defs::tests::一行就闭合的HTML不吞后面的定义 ... ok
+test doc::defs::tests::反引号围栏的info里有反引号不算围栏 ... ok
+test doc::defs::tests::后缀只拼用到的定义 ... ok
+test doc::defs::tests::内联HTML和竖线开头的段落后不产生假定义 ... ok
+test doc::defs::tests::多行与转义链接定义要回收 ... ok
+test doc::defs::tests::容器行里的原样块起始要认 ... ok
+test doc::defs::tests::带标题的定义仍然算定义 ... ok
+test doc::defs::tests::扫出两种定义 ... ok
+test doc::blocks::tests::大量未闭合容器合并保持线性 ... ok
+test doc::defs::tests::段落缩进续行后面不是定义 ... ok
+test doc::defs::tests::没有定义的引用不参与编号 ... ok
+test doc::defs::tests::用到的标签去重 ... ok
+test doc::defs::tests::用到的标签识别 ... ok
+test doc::defs::tests::目标后有别的东西不是定义 ... ok
+test doc::defs::tests::目标里有空白的行不是定义 ... ok
+test doc::defs::tests::相邻两个脚注定义是两个定义 ... ok
+test doc::defs::tests::缩进代码和容器行里的定义 ... ok
+test doc::defs::tests::缩进四格以上的行不是定义 ... ok
+test doc::defs::tests::脚注后面的链接定义是脚注的续行 ... ok
+test doc::defs::tests::脚注定义内引用另一个脚注的编号 ... ok
+test doc::defs::tests::脚注标签含空白不算定义 ... ok
+test doc::defs::tests::脚注续行遇到数学块围栏要停 ... ok
+test doc::defs::tests::脚注编号与定义按comrak的上下文识别 ... ok
+test doc::defs::tests::脚注编号按引用第一次出现的顺序 ... ok
+test doc::defs::tests::非法标签不算HTML块 ... ok
+test doc::edit::tests::CRLF切开换行后不panic且索引与重建一致 ... ok
+test doc::edit::tests::CRLF文档插入混合换行不产生双空行 ... ok
+test doc::edit::tests::CRLF文档插入的换行保持CRLF ... ok
+test doc::edit::tests::HTML1至5类块结束标记被改坏后定义要重扫 ... ok
+test doc::edit::tests::HTML块起点被改坏后块索引要整篇重算 ... ok
+test doc::edit::tests::HTML块里的围栏变化不影响后面的定义块 ... ok
+test doc::edit::tests::HTML注释结束标记被改坏后定义要重扫 ... ok
+test doc::blocks::tests::容器编辑fuzz增量始终等于全量 ... ok
+test doc::edit::tests::LF文档插入CR与CRLF归一成LF ... ok
+test doc::edit::tests::callout标记变化要重扫定义 ... ok
+test doc::edit::tests::seed与undo_redo_换行清尾 ... ok
+test doc::edit::tests::details写回open后重渲染与撤销重开一致 ... ok
+test doc::edit::tests::seed非可合并形状不开启链 ... ok
+test doc::edit::tests::seed删除链断开旧帧并开启新删除帧 ... ok
+test doc::edit::tests::中文编辑按UTF16定位 ... ok
+test doc::edit::tests::保存前刮掉换行占位ZWSP ... ok
+test doc::edit::tests::光标位置正确 ... ok
+test doc::edit::tests::中文连续输入删除合并正确 ... ok
+test doc::edit::tests::光标在块起点之前不崩 ... ok
+test doc::edit::tests::切标签回来首帧seed不并旧链且后续合并 ... ok
+test doc::edit::tests::删掉空行让定义消失要重扫 ... ok
+test doc::edit::tests::删正文ZWSP后刮占位仍能撤销恢复正文ZWSP ... ok
+test doc::edit::tests::删除块间空白会把两块合并 ... ok
+test doc::edit::tests::刮ZWSP只动占位块保留正文零宽 ... ok
+test doc::edit::tests::刮ZWSP后仍能撤销中间插入 ... ok
+test doc::edit::tests::刮ZWSP后重做坐标正确 ... ok
+test doc::edit::tests::单行HTML块改成未闭合后定义要重扫 ... ok
+test doc::edit::tests::只有链接定义时敲方括号不重扫 ... ok
+test doc::edit::tests::占位前打字也能刮掉ZWSP ... ok
+test doc::edit::tests::围栏并进上一行后脚注定义要复活 ... ok
+test doc::edit::tests::围栏行变HTML块后要重扫定义 ... ok
+test doc::edit::tests::围栏被改坏后代码块要扩到文末 ... ok
+test doc::edit::tests::围栏长度变化要重扫定义 ... ok
+test doc::edit::tests::在定义上面插字符要让定义消失 ... ok
+test doc::edit::tests::多个占位块与正文ZWSP共存仍正确刮 ... ok
+test doc::edit::tests::多行定义续行由非法变合法要重扫定义 ... ok
+test doc::edit::tests::定义行后面的空列表项在窗口里也一致 ... ok
+test doc::edit::tests::容器行引入围栏后定义要重扫 ... ok
+test doc::edit::tests::局部编辑仍只返回窗口HTML且撤销重做一致 ... ok
+test doc::edit::tests::已撤销或删除的占位不刮正文末尾ZWSP ... ok
+test doc::edit::tests::引用已有的链接定义能渲染成链接 ... ok
+test doc::edit::tests::换行与粘贴不合并 ... ok
+test doc::edit::tests::插入空行让下面那行变成定义要重扫 ... ok
+test app::s3_sync::tests::删除冲突及条件失败保留基线且预览零写入 ... ok
+test doc::edit::tests::撤销重做后合并链清空 ... ok
+test doc::edit::tests::撤销重做能还原源码与块结构 ... ok
+test doc::edit::tests::改脚注引用要重扫 ... ok
+test doc::edit::tests::整篇替换走全量标记 ... ok
+test doc::edit::tests::文末双换行需占位才成新段 ... ok
+test doc::edit::tests::正文末尾的ZWSP不被误刮 ... ok
+test doc::edit::tests::段落内行尾回车会把段落拆成两块 ... ok
+test doc::edit::tests::段落后面跟表格时窗口要多带上下文 ... ok
+test app::s3_sync::tests::远端异常文档或并发编辑不能覆盖本地或推进基线 ... ok
+test doc::edit::tests::段落被撑长后块索引跟整篇一致 ... ok
+test doc::edit::tests::段落后面跟表格时窗口要带两个块上下文 ... ok
+test doc::edit::tests::段落里打字不重扫 ... ok
+test doc::edit::tests::注释阻塞容器闭合被解除后索引与整篇一致 ... ok
+test doc::edit::tests::空列表项在窗口里判成段落要与整篇一致 ... ok
+test doc::edit::tests::清空连续编辑与撤销后索引跟全量重建一致 ... ok
+test doc::edit::tests::空列表项左边还有定义行时窗口要跟整篇一致 ... ok
+test doc::edit::tests::撤销栈有上限 ... ok
+test doc::edit::tests::空文档能编辑 ... ok
+test doc::edit::tests::空编辑与同文编辑不压撤销帧 ... ok
+test doc::edit::tests::窗口前面的块长进窗口时要整篇重算 ... ok
+test doc::edit::tests::空文档与开头粘贴多段走全量标记 ... ok
+test doc::edit::tests::窗口右端要含行尾换行 ... ok
+test doc::edit::tests::窗口右端落在旧块中间时不能丢块 ... ok
+test doc::edit::tests::窗口左端前面有被吃掉的定义行时要整篇重算 ... ok
+test doc::edit::tests::窗口重索引后其余块的偏移正确平移 ... ok
+test doc::edit::tests::粘贴含ZWSP正文保存后撤销保留ZWSP ... ok
+test doc::edit::tests::粘贴带定义行的文本后定义要进defs ... ok
+test doc::edit::tests::编辑后源码正确 ... ok
+test doc::edit::tests::编辑会报告UTF16长度变化 ... ok
+test doc::edit::tests::编辑引用定义行后块结构不丢块 ... ok
+test doc::edit::tests::编辑落在第一个块之前不崩 ... ok
+test doc::edit::tests::脚注内容不会被拆成多一块 ... ok
+test doc::edit::tests::缩进列表块的窗口要从行首切 ... ok
+test doc::edit::tests::脚注定义末尾追加后end不陈旧 ... ok
+test doc::edit::tests::结构编辑整篇重建时走全量标记且不返回HTML ... ok
+test doc::edit::tests::脚注续行遇数学块增量与重建一致 ... ok
+test doc::edit::tests::表格后的脚注定义不会被吞 ... ok
+test doc::edit::tests::表格列宽注释增量编辑保持单块 ... ok
+test doc::edit::tests::裸CR编辑归一且撤销还原 ... ok
+test doc::edit::tests::裸CR文档打开与渲染不崩且块不重叠 ... ok
+test doc::edit::tests::跨块撤销正确 ... ok
+test doc::edit::tests::连续删除合并成一次撤销 ... ok
+test doc::edit::tests::连续输入合并成一次撤销 ... ok
+test doc::edit::tests::逐字输入脚注定义后能被认出来 ... ok
+test doc::edit::tests::逐字敲出链接定义要进defs ... ok
+test doc::edit::tests::逐字输入脚注引用后能渲染成sup ... ok
+test doc::edit::tests::连续编辑一百步不崩且可完全撤销 ... ok
+test doc::edit::tests::闭合围栏后插内容要重扫定义 ... ok
+test doc::edit_fuzz::定义行口径与comrak一致 ... ok
+test doc::defs::tests::容器内定义重扫耗时 ... ok
+test app::s3_sync::tests::目录确认绑定完整清单和目标 ... ok
+test doc::highlight::tests::未知语言返回纯文本 ... ok
+test doc::highlight::tests::别名可用 ... ok
+test doc::highlight::tests::特殊字符被转义 ... ok
+test doc::highlight::tests::纯文本不高亮 ... ok
+test doc::highlight::tests::能识别出关键字 ... ok
+test doc::highlight::tests::相邻同类token合并 ... ok
+test doc::highlight::tests::高亮后文本与源码逐字一致 ... ok
+test doc::model::tests::emoji代理对不得被切开 ... ok
+test doc::model::tests::utf16与字节长度差_等于实测的8 ... ok
+test doc::model::tests::删换行与清空后行首表跟全量重建一致 ... ok
+test doc::model::tests::删掉整行后行首表仍然自洽 ... ok
+test doc::model::tests::多字节字符不得被切开 ... ok
+test doc::model::tests::字节与utf16往返一致 ... ok
+test doc::model::tests::替换切开CRLF不留下裸CR ... ok
+test doc::model::tests::空文档不崩 ... ok
+test doc::model::tests::编辑后两张行首表同步 ... ok
+test doc::model::tests::编辑后往返换算仍然成立 ... ok
+test doc::model::tests::编辑后行列换算仍然正确 ... ok
+test doc::model::tests::行列换算_对齐实测黄金数据 ... ok
+test doc::model::tests::行号定位正确 ... ok
+test doc::model::tests::行首表与split_n一致 ... ok
+test doc::model::tests::裸CR规范成LF而CRLF保持 ... ok
+test doc::render::tests::callout渲染成alert结构 ... ok
+test doc::render::tests::crlf多行引用定义不因字节偏移落字符中间而panic ... ok
+test doc::render::tests::html块补data_src且单根不强加包裹 ... ok
+test doc::render::tests::代码块高亮后文本不变 ... ok
+test doc::render::tests::列表块里的偏移是块内的 ... ok
+test doc::render::tests::前导注释含根标签时data_src不注入注释 ... ok
+test doc::render::tests::前端渲染的语言不高亮 ... ok
+test doc::render::tests::单块渲染与整篇解析一致_脚注的各种摆法 ... ok
+test doc::edit::tests::合并不会让撤销栈膨胀 ... ok
+test doc::render::tests::原始HTML按Typora对齐渲染 ... ok
+test doc::render::tests::同一容器块多条脚注定义都保留 ... ok
+test doc::render::tests::四反引号未闭合围栏的末行内容不丢 ... ok
+test doc::render::tests::围栏拆分按实际长度且缩进代码块不算围栏 ... ok
+test doc::render::tests::图片宽度记号收进样式 ... ok
+test doc::render::tests::多个脚注时每个定义块都有锚点 ... ok
+test doc::render::tests::多字节字符的偏移按UTF16算 ... ok
+test doc::render::tests::引用定义后缀不截断用户footnotes_section ... ok
+test doc::render::tests::引用定义行原样渲染 ... ok
+test doc::render::tests::引用容器里的代码围栏不是定义 ... ok
+test doc::render::tests::引用式链接能解析成a标签 ... ok
+test doc::render::tests::拆围栏取语言和正文 ... ok
+test doc::render::tests::拼定义不改变块的偏移 ... ok
+test doc::render::tests::文首单独成块并可折叠 ... ok
+test doc::render::tests::渲染结果带块内UTF16偏移 ... ok
+test doc::render::tests::用户自带footnotes_section不被cut_appended吞掉 ... ok
+test doc::render::tests::空格标签脚注不产生坏链接且编号正确 ... ok
+test doc::render::tests::缩进围栏的data_src从块起点开始 ... ok
+test doc::render::tests::脚注区不留在渲染结果里 ... ok
+test doc::render::tests::脚注定义块自己渲染出锚点 ... ok
+test doc::render::tests::脚注定义里引用另一个脚注时不留占位项 ... ok
+test doc::render::tests::脚注编号是文档级的而不是块内的 ... ok
+test doc::render::tests::自引用脚注定义value不重复 ... ok
+test doc::render::tests::非ASCII脚注定义引用其他脚注时占位项被清掉 ... ok
+test doc::render::tests::非ASCII脚注标签编号与定义块正确 ... ok
+test doc::render::tests::非法sourcepos值原样保留 ... ok
+test tests::pdf临时文件随机名且仅属主可读写 ... ok
+test tests::pdf页面参数解析 ... ok
+test tests::仅大小写改名得到新大小写路径 ... ok
+test tests::分页png中途失败只清理新写出的后续页 ... ok
+test doc::highlight::tests::语言名带属性时取第一段 ... ok
+test tests::分页png后续页撞名时写前整体失败 ... ok
+test tests::分页png目标命名 ... ok
+test tests::只读时拒绝改动 ... ok
+test tests::同路径不同大小写被识别为同一文件 ... ok
+test tests::分页png全部成功时写出所有页面 ... ok
+test tests::带点文件名补md且同路径安全_冲突仍拒绝 ... ok
+test tests::更新下载_取消回调清理半成品 ... ok
+test tests::更新下载_只认本仓库地址并保留文件名 ... ok
+test tests::更新下载流式写入_成功且超限或中断清理半成品 ... ok
+test tests::更新安装包_大小上限判断 ... ok
+test tests::草稿命令层_写入读取列出删除走临时数据根 ... ok
+test doc::render::tests::单块渲染远快于1毫秒 ... ok
+test tests::重命名补md扩展名按整个文件名判断 ... ok
+test tests::锁中毒后状态仍可访问 ... ok
+test tests::菜单_id_与前端命令一致 ... ok
+test tests::库已切换时搜索和反链拒绝过期请求 ... ok
+test doc::edit_fuzz::CRLF文档差分fuzz不panic且索引一致 ... ok
+test app::history::tests::prune_keeps_latest ... ok
+test doc::defs::tests::整篇重扫耗时 ... ok
+test doc::highlight::tests::有语法的语言都能高亮 ... ok
+test doc::edit_fuzz::增量维护与整篇重算始终一致 ... ok
+
+test result: ok. 368 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.21s
+
+---- f-release ----
+Compiling objc2-exception-helper v0.1.1
+   Compiling objc2 v0.6.5
+   Compiling ring v0.17.14
+   Compiling objc2-foundation v0.3.2
+   Compiling wry v0.58.2
+   Compiling block2 v0.6.2
+   Compiling objc2-core-foundation v0.3.2
+   Compiling objc2-javascript-core v0.3.2
+   Compiling dispatch2 v0.3.1
+   Compiling objc2-security v0.3.2
+   Compiling rustls v0.23.48
+   Compiling rustls-webpki v0.103.17
+   Compiling tokio-rustls v0.26.6
+   Compiling hyper-rustls v0.27.10
+   Compiling reqwest v0.12.28
+   Compiling objc2-quartz-core v0.3.2
+   Compiling objc2-app-kit v0.3.2
+   Compiling objc2-web-kit v0.3.2
+   Compiling tao v0.38.0
+   Compiling window-vibrancy v0.8.1
+   Compiling muda v0.22.0
+   Compiling rfd v0.17.2
+   Compiling tauri-runtime v2.13.0
+   Compiling tauri-runtime-wry v2.13.0
+   Compiling tauri v2.13.0
+   Compiling tauri-plugin-fs v2.7.1
+   Compiling tauri-plugin-opener v2.7.3
+   Compiling tauri-plugin-single-instance v2.5.5
+   Compiling tauri-plugin-dialog v2.8.4
+   Compiling mo v0.3.0 (<repo>/src-tauri)
+    Finished `release` profile [optimized] target(s) in 40.01s
+     Running unittests src/lib.rs (target/release/deps/mo-ce7b452a133f0571)
+
+running 368 tests
+test app::docx::tests::docx_表格和公式是对象 ... ok
+test app::docx::tests::docx_无外框表格后的段落不被吞 ... ok
+test app::docx::tests::docx_有无外框表格都保留全部单元格与列数 ... ok
+test app::docx::tests::docx_是_zip_且含标题 ... ok
+test app::docx::tests::docx_链接是超链接_单元格保留加粗 ... ok
+test app::atomic::tests::长文件名也能原子写 ... ok
+test app::docx::tests::表格判定要求表头含竖线且下一行是分隔行 ... ok
+test app::docx::tests::表格行切分兼容可选外框并去空白 ... ok
+test app::atomic::tests::原子写保留原文件权限位 ... ok
+test app::docx::tests::docx_只嵌入文档目录内的白名单图片 ... ok
+test app::drafts::tests::草稿键只接受安全文件名 ... ok
+test app::drafts::tests::元数据丢失或损坏仍能从正文恢复 ... ok
+test app::drafts::tests::真实草稿入口跟随数据目录覆盖_写入读取列出删除 ... ok
+test app::drafts::tests::草稿目录权限恢复后可重试 ... ok
+test app::export::tests::内部属性被去掉 ... ok
+test app::export::tests::含全部块的内容 ... ok
+test app::export::tests::导出保留排版并去掉脚本与事件 ... ok
+test app::export::tests::标题里的尖括号被转义 ... ok
+test app::export::tests::样式覆盖正文标题代码表格引用图片与打印 ... ok
+test app::drafts::tests::草稿新旧比较用正文文件时间 ... ok
+test app::export::tests::输出是完整的html文档 ... ok
+test app::drafts::tests::草稿先写正文再写meta_写meta失败时正文已是新的 ... ok
+test app::drafts::tests::读取和删除错误不能当作草稿不存在 ... ok
+test app::files::tests::打开后能按需渲染指定区间的块 ... ok
+test app::files::tests::读不存在的文件报错而不是崩 ... ok
+test app::files::tests::同长度同修改时间的外部改写也会被检测 ... ok
+test app::files::tests::裸CR文件能打开渲染并按LF保存 ... ok
+test app::files::tests::保存是原样写回 ... ok
+test app::drafts::tests::未命名草稿列表不截断且按时间倒序 ... ok
+test app::history::tests::delete_moves_to_trash_and_untrash_restores ... ok
+test app::history::tests::prune_days_skips_trashed_and_keeps_newest_live ... ok
+test app::history::tests::rename_path_key_noop_when_source_missing_or_same ... ok
+test app::media::tests::contained按路径组件精确比较且不折叠大小写 ... ok
+test app::history::tests::rename_path_key_merges_into_existing_target ... ok
+test app::history::tests::prune_count_skips_trashed ... ok
+test app::history::tests::snapshot_dedup_list_read_delete ... ok
+test app::media::tests::不认识的扩展名被拒 ... ok
+test app::media::tests::文档目录不存在时报错 ... ok
+test app::media::tests::没存盘的文档明确报错 ... ok
+test app::media::tests::存到文档旁边并给出相对路径 ... ok
+test app::history::tests::rename_path_key_moves_history_to_new_key ... ok
+test app::media::tests::目录穿越被拒 ... ok
+test app::notes::tests::front_matter_引号转义注释空项与清洗 ... ok
+test app::notes::tests::front_matter_解析块列表与行内数组 ... ok
+test app::notes::tests::front_matter_边界_crlf_无front_matter_水平线与坏输入 ... ok
+test app::media::tests::本地图片出了文档目录就读不到 ... ok
+test app::notes::tests::prune_meta_只保留root内仍存在的条目 ... ok
+test app::history::tests::真实版本入口跟随数据目录覆盖_快照列表读取删除 ... ok
+test app::media::tests::连存两次不覆盖 ... ok
+test app::media::tests::自定义子目录落在文档目录下 ... ok
+test app::notes::tests::utf8前缀不切坏多字节字符 ... ok
+test app::notes::tests::scan_空目录与不存在目录行为 ... ok
+test app::notes::tests::scan_不可读子目录跳过并记录且不误删meta ... ok
+test app::notes::tests::反链扫描超长中文笔记在字符边界截断 ... ok
+test app::notes::tests::list_清理无主meta并落盘_列库外文件夹不动meta ... ok
+test app::notes::tests::反向链接能扫到wikilink与markdown链接 ... ok
+test app::notes::tests::另存为复制_meta_覆盖新路径旧条目且旧文件不变 ... ok
+test app::notes::tests::scan_达上限仍继续计数并标记截断 ... ok
+test app::notes::tests::notes_meta_状态文件迁移与复制 ... ok
+test app::notes::tests::截断读取只读前缀且不切坏多字节字符 ... ok
+test app::notes::tests::标签去重并去掉井号 ... ok
+test app::notes::tests::标题取第一行标题_摘要跳过空行 ... ok
+test app::notes::tests::没有标题就用文件名 ... ok
+test app::notes::tests::重命名迁移_meta_合并目标并保留旧标签星标 ... ok
+test app::outline::tests::图片取alt自动链接取url ... ok
+test app::outline::tests::大纲保留行内代码与转义示例 ... ok
+test app::outline::tests::大纲折掉双链与高亮标记 ... ok
+test app::outline::tests::大纲纯文本保留下划线并去掉setext与标记 ... ok
+test app::outline::tests::大纲纯文本取链接脚注HTML的可见文字 ... ok
+test app::outline::tests::标题去掉markdown标记 ... ok
+test app::outline::tests::标题按级别列出 ... ok
+test app::notes::tests::扫描只看见笔记目录里面的文件 ... ok
+test app::outline::tests::标题的全局起点正确 ... ok
+test app::outline::tests::正文块不出现在大纲里 ... ok
+test app::outline::tests::空白压成一个空格 ... ok
+test app::s3_sync::tests::object_url_keeps_path_style_and_encodes_space ... ok
+test app::s3_sync::tests::parse_list_page_reads_keys_and_token ... ok
+test app::s3_sync::tests::parse_list_page_unescapes_keys_and_token ... ok
+test app::s3_sync::tests::列表查询串与签名规则一致 ... ok
+test app::notes::tests::标签_meta条目优先_空meta盖住文件_无条目才读front_matter ... ok
+test app::s3_sync::tests::冲突副本保留原扩展名 ... ok
+test app::s3_sync::tests::目录符号链接环不会无限递归 ... ok
+test app::s3_sync::tests::rename_path_key_迁移同步状态文件键 ... ok
+test app::s3_sync::tests::删除传播读本地失败时报错且不上传空内容 ... ok
+test app::s3_sync::tests::远端key只接受同步根内的普通相对路径 ... ok
+test app::atomic::tests::并发写同一路径最终内容完整且无临时残留 ... ok
+test app::s3_sync::tests::远端二进制更新直接落盘而不是造伪md冲突副本 ... ok
+test app::search::tests::中文命中 ... ok
+test app::search::tests::区分大小写不把全文转小写 ... ok
+test app::search::tests::命中位置能换算回块索引与偏移 ... ok
+test app::search::tests::命中起点落在块间空白时归下一个块且零宽 ... ok
+test app::search::tests::坏正则返回错误 ... ok
+test app::search::tests::块归属规则 ... ok
+test app::search::tests::多个命中返回多条 ... ok
+test app::search::tests::大小写不敏感 ... ok
+test app::search::tests::整词不命中词中 ... ok
+test app::search::tests::无尾换行时命中可以停在文末 ... ok
+test app::search::tests::正则零宽命中与无命中回退不会切到多字节字符中间 ... ok
+test app::search::tests::没有命中返回空 ... ok
+test app::search::tests::空查询返回空 ... ok
+test app::search::tests::笔记库搜索按原文字符边界算行号 ... ok
+test app::settings::tests::写成0的自动保存保持关闭 ... ok
+test app::s3_sync::tests::删除冲突及条件失败保留基线且预览零写入 ... ok
+test app::settings::tests::存取往返一致 ... ok
+test app::settings::tests::文件不存在回退默认值不崩 ... ok
+test app::settings::tests::损坏的json回退默认值不崩 ... ok
+test app::s3_sync::tests::单文件条件上传且不复活未修改稿 ... ok
+test app::settings::tests::旧主题字段读取时忽略_保存后不再写回 ... ok
+test app::settings::tests::明文迁移进钥匙串后回写清理后的设置 ... ok
+test app::settings::tests::设置文件路径以settings_json结尾 ... ok
+test app::settings::tests::缺字段的老配置文件能读 ... ok
+test app::settings::tests::钥匙串写新密钥失败时不清空明文也不假装成功 ... ok
+test app::spell::tests::b64_round_trip_alphabet ... ok
+test app::settings::tests::最近文件超过20条会被截断 ... ok
+test app::settings::tests::越界的值被清洗 ... ok
+test app::spell::tests::ranges_parse ... ok
+test app::trash::tests::sanitize_keeps_safe_stem ... ok
+test app::trash::tests::unc路径去掉verbatim前缀后仍保留unc ... ok
+test app::trash::tests::写回收站索引失败时回滚原文件并清理空目录 ... ok
+test app::trash::tests::同一毫秒连续分配中文名得到不同且合法的目录 ... ok
+test app::trash::tests::恢复重名用毫秒时间戳并继续避让已有文件 ... ok
+test app::trash::tests::回滚也失败时保留回收站内容并说明位置 ... ok
+test app::trash::tests::同一毫秒回收同名中文文件不互相覆盖 ... ok
+test doc::blocks::tests::CRLF文件切块保留原始字节 ... ok
+test app::trash::tests::旧条目file已存在时仍能分配新目录 ... ok
+test doc::blocks::tests::CRLF的details也合并为单块 ... ok
+test doc::blocks::tests::callout单独成块且类型正确 ... ok
+test doc::blocks::tests::details与div含空行合并为单个HTML块 ... ok
+test doc::blocks::tests::mo_cols注释并入表格块 ... ok
+test doc::blocks::tests::details编辑后增量与重建一致且撤销恢复 ... ok
+test doc::blocks::tests::sourcepos与comrak_1_2_0实测完全一致 ... ok
+test doc::blocks::tests::round4估算元数据_媒体重元素列宽结构 ... ok
+test doc::blocks::tests::代码块的行数扣掉围栏 ... ok
+test doc::blocks::tests::估算列表引用Alert与代码块 ... ok
+test doc::blocks::tests::估算可见字符去掉标记链接图片 ... ok
+test doc::blocks::tests::其他HTML注释不并入表格块 ... ok
+test doc::blocks::tests::切片解析的偏移相对切片起点 ... ok
+test doc::blocks::tests::切出的源码就是原文 ... ok
+test doc::blocks::tests::列表与表格元数据字段 ... ok
+test doc::blocks::tests::列表项统计不数围栏内标记且支持裸中横线 ... ok
+test doc::blocks::tests::前端KIND表与Rust一致 ... ok
+test doc::blocks::tests::单块重解析与整篇解析结构一致 ... ok
+test doc::blocks::tests::块区间单调递增且不重叠 ... ok
+test doc::blocks::tests::块类型识别正确 ... ok
+test doc::blocks::tests::多行mo_cols注释不算表格单元格正文 ... ok
+test app::trash::tests::真实回收站入口跟随数据目录覆盖_回收列表恢复 ... ok
+test doc::blocks::tests::多行mo_cols注释编辑后增量与重建一致 ... ok
+test doc::blocks::tests::容器闭标签后的尾随注释留在合并块内 ... ok
+test doc::blocks::tests::嵌套容器与围栏内闭标签不误闭 ... ok
+test doc::blocks::tests::引用定义写在引用后面也能解析 ... ok
+test doc::blocks::tests::引用定义行单独成块 ... ok
+test doc::blocks::tests::新元数据字段_引用段落媒体与front_matter ... ok
+test doc::blocks::tests::新元数据字段_表格与HTML表 ... ok
+test doc::blocks::tests::新元数据字段serde形状 ... ok
+test doc::blocks::tests::标题估算不计ATX与Setext标记 ... ok
+test doc::blocks::tests::段落中间的定义行不算定义 ... ok
+test doc::blocks::tests::畸形定义行不会跟段落重叠 ... ok
+test doc::blocks::tests::空文档没有块 ... ok
+test doc::blocks::tests::窗口编辑的meta带出新字段 ... ok
+test doc::blocks::tests::大量未闭合容器合并保持线性 ... ok
+test doc::blocks::tests::缩进代码块的源码含缩进 ... ok
+test doc::blocks::tests::缩进围栏的行数正确 ... ok
+test doc::blocks::tests::脚注定义后面的标题不并进脚注块 ... ok
+test doc::blocks::tests::脚注的四个实测行为 ... ok
+test doc::defs::tests::HTML块里的围栏不吞后面的定义 ... ok
+test doc::defs::tests::一行就闭合的HTML不吞后面的定义 ... ok
+test doc::defs::tests::反引号围栏的info里有反引号不算围栏 ... ok
+test doc::defs::tests::内联HTML和竖线开头的段落后不产生假定义 ... ok
+test doc::defs::tests::后缀只拼用到的定义 ... ok
+test doc::defs::tests::多行与转义链接定义要回收 ... ok
+test doc::blocks::tests::容器编辑fuzz增量始终等于全量 ... ok
+test doc::defs::tests::容器行里的原样块起始要认 ... ok
+test doc::defs::tests::带标题的定义仍然算定义 ... ok
+test doc::defs::tests::扫出两种定义 ... ok
+test doc::defs::tests::段落缩进续行后面不是定义 ... ok
+test doc::defs::tests::没有定义的引用不参与编号 ... ok
+test doc::defs::tests::用到的标签去重 ... ok
+test doc::defs::tests::用到的标签识别 ... ok
+test doc::defs::tests::目标后有别的东西不是定义 ... ok
+test doc::defs::tests::目标里有空白的行不是定义 ... ok
+test doc::defs::tests::相邻两个脚注定义是两个定义 ... ok
+test doc::defs::tests::缩进代码和容器行里的定义 ... ok
+test doc::defs::tests::缩进四格以上的行不是定义 ... ok
+test doc::defs::tests::脚注后面的链接定义是脚注的续行 ... ok
+test doc::defs::tests::脚注定义内引用另一个脚注的编号 ... ok
+test doc::defs::tests::脚注标签含空白不算定义 ... ok
+test doc::defs::tests::脚注续行遇到数学块围栏要停 ... ok
+test doc::defs::tests::脚注编号与定义按comrak的上下文识别 ... ok
+test doc::defs::tests::脚注编号按引用第一次出现的顺序 ... ok
+test doc::defs::tests::非法标签不算HTML块 ... ok
+test doc::edit::tests::CRLF切开换行后不panic且索引与重建一致 ... ok
+test doc::edit::tests::CRLF文档插入混合换行不产生双空行 ... ok
+test doc::edit::tests::CRLF文档插入的换行保持CRLF ... ok
+test doc::edit::tests::HTML1至5类块结束标记被改坏后定义要重扫 ... ok
+test doc::edit::tests::HTML块起点被改坏后块索引要整篇重算 ... ok
+test doc::edit::tests::HTML块里的围栏变化不影响后面的定义块 ... ok
+test doc::edit::tests::HTML注释结束标记被改坏后定义要重扫 ... ok
+test doc::edit::tests::LF文档插入CR与CRLF归一成LF ... ok
+test doc::edit::tests::callout标记变化要重扫定义 ... ok
+test doc::edit::tests::details写回open后重渲染与撤销重开一致 ... ok
+test doc::edit::tests::seed与undo_redo_换行清尾 ... ok
+test doc::edit::tests::seed删除链断开旧帧并开启新删除帧 ... ok
+test doc::edit::tests::seed非可合并形状不开启链 ... ok
+test doc::edit::tests::中文编辑按UTF16定位 ... ok
+test doc::edit::tests::中文连续输入删除合并正确 ... ok
+test doc::edit::tests::保存前刮掉换行占位ZWSP ... ok
+test doc::edit::tests::光标位置正确 ... ok
+test doc::edit::tests::光标在块起点之前不崩 ... ok
+test doc::edit::tests::切标签回来首帧seed不并旧链且后续合并 ... ok
+test doc::edit::tests::删掉空行让定义消失要重扫 ... ok
+test doc::edit::tests::删正文ZWSP后刮占位仍能撤销恢复正文ZWSP ... ok
+test doc::edit::tests::删除块间空白会把两块合并 ... ok
+test doc::edit::tests::刮ZWSP只动占位块保留正文零宽 ... ok
+test doc::edit::tests::刮ZWSP后仍能撤销中间插入 ... ok
+test doc::edit::tests::刮ZWSP后重做坐标正确 ... ok
+test doc::edit::tests::单行HTML块改成未闭合后定义要重扫 ... ok
+test doc::edit::tests::占位前打字也能刮掉ZWSP ... ok
+test doc::edit::tests::只有链接定义时敲方括号不重扫 ... ok
+test doc::edit::tests::合并不会让撤销栈膨胀 ... ok
+test doc::edit::tests::围栏并进上一行后脚注定义要复活 ... ok
+test doc::edit::tests::围栏行变HTML块后要重扫定义 ... ok
+test doc::defs::tests::容器内定义重扫耗时 ... ok
+test doc::edit::tests::围栏长度变化要重扫定义 ... ok
+test doc::edit::tests::围栏被改坏后代码块要扩到文末 ... ok
+test doc::edit::tests::在定义上面插字符要让定义消失 ... ok
+test doc::edit::tests::多个占位块与正文ZWSP共存仍正确刮 ... ok
+test doc::edit::tests::多行定义续行由非法变合法要重扫定义 ... ok
+test doc::edit::tests::定义行后面的空列表项在窗口里也一致 ... ok
+test doc::edit::tests::容器行引入围栏后定义要重扫 ... ok
+test doc::edit::tests::已撤销或删除的占位不刮正文末尾ZWSP ... ok
+test doc::edit::tests::局部编辑仍只返回窗口HTML且撤销重做一致 ... ok
+test doc::edit::tests::引用已有的链接定义能渲染成链接 ... ok
+test doc::edit::tests::换行与粘贴不合并 ... ok
+test doc::edit::tests::插入空行让下面那行变成定义要重扫 ... ok
+test doc::edit::tests::撤销重做后合并链清空 ... ok
+test doc::edit::tests::撤销重做能还原源码与块结构 ... ok
+test doc::edit::tests::改脚注引用要重扫 ... ok
+test doc::edit::tests::整篇替换走全量标记 ... ok
+test doc::edit::tests::文末双换行需占位才成新段 ... ok
+test doc::edit::tests::正文末尾的ZWSP不被误刮 ... ok
+test doc::edit::tests::段落内行尾回车会把段落拆成两块 ... ok
+test doc::edit::tests::段落后面跟表格时窗口要多带上下文 ... ok
+test doc::edit::tests::段落后面跟表格时窗口要带两个块上下文 ... ok
+test doc::defs::tests::整篇重扫耗时 ... ok
+test doc::edit::tests::段落里打字不重扫 ... ok
+test doc::edit::tests::段落被撑长后块索引跟整篇一致 ... ok
+test doc::edit::tests::注释阻塞容器闭合被解除后索引与整篇一致 ... ok
+test doc::edit::tests::清空连续编辑与撤销后索引跟全量重建一致 ... ok
+test doc::edit::tests::撤销栈有上限 ... ok
+test doc::edit::tests::空列表项在窗口里判成段落要与整篇一致 ... ok
+test doc::edit::tests::空列表项左边还有定义行时窗口要跟整篇一致 ... ok
+test doc::edit::tests::空文档能编辑 ... ok
+test doc::edit::tests::空编辑与同文编辑不压撤销帧 ... ok
+test doc::edit::tests::窗口右端落在旧块中间时不能丢块 ... ok
+test doc::edit::tests::空文档与开头粘贴多段走全量标记 ... ok
+test doc::edit::tests::窗口前面的块长进窗口时要整篇重算 ... ok
+test doc::edit::tests::窗口右端要含行尾换行 ... ok
+test doc::edit::tests::窗口重索引后其余块的偏移正确平移 ... ok
+test doc::edit::tests::粘贴含ZWSP正文保存后撤销保留ZWSP ... ok
+test doc::edit::tests::窗口左端前面有被吃掉的定义行时要整篇重算 ... ok
+test doc::edit::tests::粘贴带定义行的文本后定义要进defs ... ok
+test doc::edit::tests::编辑后源码正确 ... ok
+test doc::edit::tests::编辑会报告UTF16长度变化 ... ok
+test doc::edit::tests::编辑引用定义行后块结构不丢块 ... ok
+test doc::edit::tests::编辑落在第一个块之前不崩 ... ok
+test doc::edit::tests::结构编辑整篇重建时走全量标记且不返回HTML ... ok
+test doc::edit::tests::脚注内容不会被拆成多一块 ... ok
+test doc::edit::tests::缩进列表块的窗口要从行首切 ... ok
+test doc::edit::tests::脚注定义末尾追加后end不陈旧 ... ok
+test doc::edit::tests::表格后的脚注定义不会被吞 ... ok
+test doc::edit::tests::表格列宽注释增量编辑保持单块 ... ok
+test doc::edit::tests::脚注续行遇数学块增量与重建一致 ... ok
+test doc::edit::tests::裸CR文档打开与渲染不崩且块不重叠 ... ok
+test doc::edit::tests::跨块撤销正确 ... ok
+test doc::edit::tests::连续删除合并成一次撤销 ... ok
+test doc::edit::tests::裸CR编辑归一且撤销还原 ... ok
+test doc::edit::tests::逐字敲出链接定义要进defs ... ok
+test doc::edit::tests::连续输入合并成一次撤销 ... ok
+test doc::edit::tests::连续编辑一百步不崩且可完全撤销 ... ok
+test doc::edit::tests::逐字输入脚注定义后能被认出来 ... ok
+test doc::edit::tests::闭合围栏后插内容要重扫定义 ... ok
+test doc::edit::tests::逐字输入脚注引用后能渲染成sup ... ok
+test doc::edit_fuzz::定义行口径与comrak一致 ... ok
+test doc::highlight::tests::别名可用 ... ok
+test doc::edit_fuzz::CRLF文档差分fuzz不panic且索引一致 ... ok
+test doc::highlight::tests::未知语言返回纯文本 ... ok
+test doc::highlight::tests::特殊字符被转义 ... ok
+test doc::highlight::tests::相邻同类token合并 ... ok
+test doc::highlight::tests::纯文本不高亮 ... ok
+test doc::highlight::tests::能识别出关键字 ... ok
+test doc::highlight::tests::语言名带属性时取第一段 ... ok
+test doc::highlight::tests::高亮后文本与源码逐字一致 ... ok
+test doc::model::tests::emoji代理对不得被切开 ... ok
+test doc::model::tests::utf16与字节长度差_等于实测的8 ... ok
+test doc::model::tests::删换行与清空后行首表跟全量重建一致 ... ok
+test doc::model::tests::删掉整行后行首表仍然自洽 ... ok
+test doc::model::tests::多字节字符不得被切开 ... ok
+test doc::model::tests::字节与utf16往返一致 ... ok
+test doc::model::tests::替换切开CRLF不留下裸CR ... ok
+test doc::model::tests::空文档不崩 ... ok
+test doc::model::tests::编辑后两张行首表同步 ... ok
+test doc::model::tests::编辑后往返换算仍然成立 ... ok
+test doc::model::tests::编辑后行列换算仍然正确 ... ok
+test doc::model::tests::行列换算_对齐实测黄金数据 ... ok
+test doc::model::tests::行号定位正确 ... ok
+test doc::model::tests::行首表与split_n一致 ... ok
+test doc::model::tests::裸CR规范成LF而CRLF保持 ... ok
+test doc::render::tests::callout渲染成alert结构 ... ok
+test doc::render::tests::crlf多行引用定义不因字节偏移落字符中间而panic ... ok
+test doc::render::tests::html块补data_src且单根不强加包裹 ... ok
+test doc::render::tests::代码块高亮后文本不变 ... ok
+test doc::render::tests::列表块里的偏移是块内的 ... ok
+test doc::render::tests::前导注释含根标签时data_src不注入注释 ... ok
+test doc::render::tests::前端渲染的语言不高亮 ... ok
+test doc::render::tests::单块渲染与整篇解析一致_脚注的各种摆法 ... ok
+test doc::render::tests::单块渲染远快于1毫秒 ... ok
+test doc::render::tests::原始HTML按Typora对齐渲染 ... ok
+test doc::render::tests::同一容器块多条脚注定义都保留 ... ok
+test doc::render::tests::四反引号未闭合围栏的末行内容不丢 ... ok
+test doc::render::tests::围栏拆分按实际长度且缩进代码块不算围栏 ... ok
+test doc::render::tests::图片宽度记号收进样式 ... ok
+test doc::render::tests::多个脚注时每个定义块都有锚点 ... ok
+test doc::render::tests::多字节字符的偏移按UTF16算 ... ok
+test doc::render::tests::引用定义后缀不截断用户footnotes_section ... ok
+test doc::render::tests::引用定义行原样渲染 ... ok
+test doc::render::tests::引用容器里的代码围栏不是定义 ... ok
+test app::s3_sync::tests::目录确认绑定完整清单和目标 ... ok
+test doc::render::tests::拆围栏取语言和正文 ... ok
+test doc::render::tests::引用式链接能解析成a标签 ... ok
+test doc::render::tests::拼定义不改变块的偏移 ... ok
+test app::s3_sync::tests::真实同步状态入口跟随数据目录覆盖_保存迁移 ... ok
+test doc::render::tests::文首单独成块并可折叠 ... ok
+test doc::render::tests::渲染结果带块内UTF16偏移 ... ok
+test doc::render::tests::用户自带footnotes_section不被cut_appended吞掉 ... ok
+test doc::render::tests::空格标签脚注不产生坏链接且编号正确 ... ok
+test doc::render::tests::缩进围栏的data_src从块起点开始 ... ok
+test doc::render::tests::脚注区不留在渲染结果里 ... ok
+test doc::render::tests::脚注定义块自己渲染出锚点 ... ok
+test doc::render::tests::脚注编号是文档级的而不是块内的 ... ok
+test doc::render::tests::脚注定义里引用另一个脚注时不留占位项 ... ok
+test doc::render::tests::非ASCII脚注定义引用其他脚注时占位项被清掉 ... ok
+test doc::render::tests::自引用脚注定义value不重复 ... ok
+test doc::render::tests::非法sourcepos值原样保留 ... ok
+test doc::render::tests::非ASCII脚注标签编号与定义块正确 ... ok
+test tests::pdf页面参数解析 ... ok
+test app::s3_sync::tests::跨目标执行后切回恢复旧版基线且重命名同步迁移 ... ok
+test tests::pdf临时文件随机名且仅属主可读写 ... ok
+test tests::仅大小写改名得到新大小写路径 ... ok
+test tests::分页png目标命名 ... ok
+test tests::分页png后续页撞名时写前整体失败 ... ok
+test app::s3_sync::tests::远端异常文档或并发编辑不能覆盖本地或推进基线 ... ok
+test tests::分页png中途失败只清理新写出的后续页 ... ok
+test tests::只读时拒绝改动 ... ok
+test tests::更新下载_取消回调清理半成品 ... ok
+test tests::带点文件名补md且同路径安全_冲突仍拒绝 ... ok
+test tests::同路径不同大小写被识别为同一文件 ... ok
+test tests::库已切换时搜索和反链拒绝过期请求 ... ok
+test tests::更新下载_只认本仓库地址并保留文件名 ... ok
+test tests::更新安装包_大小上限判断 ... ok
+test tests::菜单_id_与前端命令一致 ... ok
+test tests::分页png全部成功时写出所有页面 ... ok
+test tests::重命名补md扩展名按整个文件名判断 ... ok
+test tests::锁中毒后状态仍可访问 ... ok
+test tests::更新下载流式写入_成功且超限或中断清理半成品 ... ok
+test tests::草稿命令层_写入读取列出删除走临时数据根 ... ok
+test doc::highlight::tests::有语法的语言都能高亮 ... ok
+test doc::edit_fuzz::增量维护与整篇重算始终一致 ... ok
+test app::history::tests::prune_keeps_latest ... ok
+
+test result: ok. 368 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.54s
+
+---- lastcrash.log ----
+restored
+{ mode: 'seed', before: '旧版本', protectedCopy: '草稿中的未保存正文' }
+restored
+{ mode: 'reopen', before: '旧版本', protectedCopy: '草稿中的未保存正文' }
+restored
+{ mode: 'save', before: '草稿中的未保存正文', protectedCopy: false }
+
+---- lastrec.log ----
+{"file":"A.md","welcome":""}
+last ok
+{"file":"","welcome":"最近\nA.md\nB.md"}
+blank ok
+{"file":"","welcome":""}
+hidden ok
+{"file":"B.md","welcome":""}
+explicit ok
+{"file":"","welcome":""}
+clear ok
+
+---- bench.log ----
+{
+  mode: '1',
+  count: 1345,
+  bytes: 1000680,
+  appKB: 161744,
+  webKB: 120816
+}
+{"edit":1014,"median":33,"p95":34}
+{
+  mode: '10',
+  count: 13441,
+  bytes: 10000104,
+  appKB: 344096,
+  webKB: 130768
+}
+{"edit":4489,"median":33,"p95":34}
+{
+  mode: '50',
+  count: 67205,
+  bytes: 50000520,
+  appKB: 1082384,
+  webKB: 211472
+}
+{"edit":20905,"median":33,"p95":34}
+
+---- check.log ----
+b0692f695bef19ad91593a793bc4ffcfe554a499ed40a3b5a404e84448945c75  src-tauri/target/release/bundle/dmg/Mo_0.3.0_aarch64.dmg
+::warning::ad hoc 本地签名，未公证，Gatekeeper 可能阻止首次启动。
+正在检查“Protective Master Boot Record（MBR：0）”的校验和…
+Protective Master Boot Record（MBR：0）：已验证CRC32 $68DFAF78
+正在检查“GPT Header（Primary GPT Header：1）”的校验和…
+    GPT Header（Primary GPT Header：1）：已验证CRC32 $0BF0BCB2
+正在检查“GPT Partition Data（Primary GPT Table：2）”的校验和…
+GPT Partition Data（Primary GPT Table：已验证CRC32 $A858772A
+正在检查“（Apple_Free：3）”的校验和…
+                      （Apple_Free：3）：已验证CRC32 $00000000
+正在检查“disk image（Apple_HFS：4）”的校验和…
+             disk image（Apple_HFS：4）：已验证CRC32 $0CECDB2D
+正在检查“（Apple_Free：5）”的校验和…
+                      （Apple_Free：5）：已验证CRC32 $00000000
+正在检查“GPT Partition Data（Backup GPT Table：6）”的校验和…
+GPT Partition Data（Backup GPT Table：：已验证CRC32 $A858772A
+正在检查“GPT Header（Backup GPT Header：7）”的校验和…
+     GPT Header（Backup GPT Header：7）：已验证CRC32 $51CE9DE3
+已验证CRC32 $6118642E
+hdiutil: verify: checksum of "src-tauri/target/release/bundle/dmg/Mo_0.3.0_aarch64.dmg" is VALID
+预计CRC32 $6118642E
+hdiutil: WARNING: 'hdiutil attach -readonly -nobrowse -mountpoint ...' is deprecated. Please use 'diskutil image attach --readOnly --mountOptions nobrowse --mountPoint ...' instead.
+/dev/disk4          	GUID_partition_scheme
+/dev/disk4s1        	Apple_HFS                      	<temp>
+<temp>/Mo.app: valid on disk
+<temp>/Mo.app: satisfies its Designated Requirement
+sandbox_extension_issue_file_to_process failed for <temp>/Mo.app: 1 (Operation not permitted)
+scripts/verify-dmg.sh: line 19: 45982 Terminated: 15          "$exe"
+hdiutil: WARNING: 'hdiutil detach ...' is deprecated. Please use 'diskutil eject ...' instead.
+"disk4" ejected.
+预计CRC32 $6118642E
+hdiutil: WARNING: 'hdiutil attach -readonly -nobrowse -mountpoint ...' is deprecated. Please use 'diskutil image attach --readOnly --mountOptions nobrowse --mountPoint ...' instead.
+/dev/disk4          	GUID_partition_scheme
+/dev/disk4s1        	Apple_HFS                      	/private<temp>/mount
+/private<temp>/testInstall/Mo.app: valid on disk
+/private<temp>/testInstall/Mo.app: satisfies its Designated Requirement
+PASS production package opened isolated test document and registered recent path
+hdiutil: WARNING: 'hdiutil detach ...' is deprecated. Please use 'diskutil eject ...' instead.
+"disk4" ejected.

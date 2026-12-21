@@ -18,6 +18,7 @@ async function settle(v, ms = 240) {
 }
 
 async function main() {
+  await document.fonts.ready
   const scroller = document.getElementById('scroller')
   const spacer = document.getElementById('spacer')
   const content = document.getElementById('content')
@@ -175,13 +176,25 @@ async function main() {
       return i < shortN ? `<p>短段第 ${i + 1} 段仅一行。</p>` : `<p>${'hello world '.repeat(35)}</p>`
     })
   }
+  // 独立推导初始 cpl：与 Virtualizer.calibrate 同字体探针实测字符宽 + 当前列宽，不依赖平台硬编码。
+  const expectedCpl = () => {
+    const probe = document.createElement('span')
+    probe.textContent = '中文字符测试样本中文排版'
+    probe.style.cssText =
+      'position:absolute;left:-9999px;top:0;visibility:hidden;white-space:pre;' +
+      'font-family:var(--md-body-font, var(--md-font));font-size:var(--md-font-size);line-height:var(--md-line-h)'
+    document.body.appendChild(probe)
+    const w = probe.getBoundingClientRect().width / probe.textContent.length
+    probe.remove()
+    return Math.max(8, (content.clientWidth - 32) / w)
+  }
+  const nearExpected = (cpl, expected) => cpl > 14 && cpl < 120 && Math.abs(cpl - expected) < Math.max(1, expected * 0.05)
   const vCal = new Virtualizer(scroller, spacer, content, calFetch)
-  // 初始 cpl 来自本机正文字体宽度（macOS 45.09 / Linux 60.12）；setBlocks 内 calibrate 后才生效，
-  // 测试用自身基线，不硬编码平台字体。
   vCal.setBlocks(calMetas)
   const calInitial = vCal.calibratedCharsPerLine()
   await settle(vCal, 220)
-  ok('calibration: short-only first screen keeps initial cpl', Math.abs(vCal.calibratedCharsPerLine() - calInitial) < 0.2, `cpl=${vCal.calibratedCharsPerLine().toFixed(2)} initial=${calInitial.toFixed(2)}`)
+  const calExpected = expectedCpl()
+  ok('calibration: short-only first screen keeps initial cpl', Math.abs(vCal.calibratedCharsPerLine() - calInitial) < 0.2 && nearExpected(vCal.calibratedCharsPerLine(), calExpected), `cpl=${vCal.calibratedCharsPerLine().toFixed(2)} initial=${calInitial.toFixed(2)} expected=${calExpected.toFixed(2)}`)
   vCal.resetDrift()
   await vCal.scrollTo(900)
   await settle(vCal, 220)
@@ -197,7 +210,8 @@ async function main() {
   const farInitial = vCalFar.calibratedCharsPerLine()
   await vCalFar.scrollTo(1800)
   await settle(vCalFar, 220)
-  ok('calibration: far from top locks current cpl (no mid-document relayout)', Math.abs(vCalFar.calibratedCharsPerLine() - farInitial) < 0.2, `cpl=${vCalFar.calibratedCharsPerLine().toFixed(2)} initial=${farInitial.toFixed(2)} scroll=${Math.round(scroller.scrollTop)}`)
+  const farExpected = expectedCpl()
+  ok('calibration: far from top locks current cpl (no mid-document relayout)', Math.abs(vCalFar.calibratedCharsPerLine() - farInitial) < 0.2 && nearExpected(vCalFar.calibratedCharsPerLine(), farExpected), `cpl=${vCalFar.calibratedCharsPerLine().toFixed(2)} initial=${farInitial.toFixed(2)} expected=${farExpected.toFixed(2)} scroll=${Math.round(scroller.scrollTop)}`)
   vCalFar.setBlocks([])
 }
 main().then(async () => {

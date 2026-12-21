@@ -1,0 +1,151 @@
+/* 直接导出 PDF：data-printing 在屏幕媒体下也要生效，WKWebView 的 createPDF 不走 print。 */
+@media all {
+  @page {
+    size: A4;
+    margin: 14mm 13mm;
+  }
+
+  html[data-printing='1'] body {
+    overflow: visible !important;
+    background: var(--paper, #fff) !important;
+    color: var(--fg, #1f2328) !important;
+  }
+
+  html[data-printing='1'] #topbar,
+  html[data-printing='1'] #contextbar,
+  html[data-printing='1'] #outline-panel,
+  html[data-printing='1'] #settings-panel,
+  html[data-printing='1'] #statusbar,
+  html[data-printing='1'] #srcmode,
+  html[data-printing='1'] #search-panel,
+  html[data-printing='1'] #export-panel,
+  html[data-printing='1'] #history-panel,
+  html[data-printing='1'] #upload-panel,
+  html[data-printing='1'] #ctx-menu,
+  html[data-printing='1'] #toolbar {
+    display: none !important;
+  }
+
+  html[data-printing='1'] #app,
+  html[data-printing='1'] #workarea,
+  html[data-printing='1'] #scroller {
+    display: block !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    position: static !important;
+  }
+
+  html[data-printing='1'] #spacer {
+    display: none !important;
+    height: 0 !important;
+  }
+
+  html[data-printing='1'] #content {
+    position: static !important;
+    inset: auto !important;
+    width: auto !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  /* 虚拟滚动的块不要进 PDF；只打印舞台里的 */
+  html[data-printing='1'] #content > .blk,
+  html[data-printing='1'] #content > .caret,
+  html[data-printing='1'] #content > .md-proxy {
+    display: none !important;
+  }
+
+  html[data-printing='1'] #print-root {
+    display: block !important;
+    position: static !important;
+    left: auto !important;
+    top: auto !important;
+    /* 打印：版心随 --md-col-w，不超过纸张可用宽度；.blk 保留 16px 内边距。 */
+    width: min(calc(var(--md-col-w) + 32px), 100%) !important;
+    padding: 0 !important;
+    margin: 0 auto !important;
+    background: var(--paper, #fff) !important;
+    color: var(--fg, #1f2328) !important;
+  }
+
+  html[data-printing='1'] #print-root .blk {
+    position: static !important;
+    left: auto !important;
+    right: auto !important;
+    top: auto !important;
+    display: flow-root !important;
+    padding: 0 16px !important;
+  }
+
+  html[data-printing='1'] #print-root img,
+  html[data-printing='1'] #print-root svg,
+  html[data-printing='1'] #print-root table {
+    max-width: 100% !important;
+  }
+
+  html[data-printing='1'] #print-root pre,
+  html[data-printing='1'] #print-root table,
+  html[data-printing='1'] #print-root blockquote,
+  html[data-printing='1'] #print-root .markdown-alert,
+  html[data-printing='1'] #print-root .md-math-display,
+  html[data-printing='1'] #print-root .md-mermaid {
+    break-inside: avoid;
+  }
+
+  html[data-printing='1'] #print-root h1,
+  html[data-printing='1'] #print-root h2,
+  html[data-printing='1'] #print-root h3,
+  html[data-printing='1'] #print-root h4 {
+    break-after: avoid;
+  }
+}
+
+@media all {
+  html[data-printing='1'] #content {
+    transform: none !important;
+  }
+}
+
+@media all {
+  html[data-printing='1'] #spacer {
+    display: block !important;
+    position: static !important;
+    height: auto !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+}
+
+@media all {
+  /* 标题别单独留在页底/页首：让标题块和下个块一起走 */
+  html[data-printing='1'] #print-root .blk:has(> h1),
+  html[data-printing='1'] #print-root .blk:has(> h2),
+  html[data-printing='1'] #print-root .blk:has(> h3),
+  html[data-printing='1'] #print-root .blk:has(> h4) {
+    break-after: avoid;
+  }
+
+  /* Mermaid 图别因为高出半页就单独占一页 */
+  html[data-printing='1'] #print-root .md-mermaid svg,
+  html[data-printing='1'] #print-root .md-mermaid img {
+    max-height: 860px;
+    width: auto;
+    max-width: 100%;
+  }
+}
+
+@media all {
+  html[data-printing='1'] #print-root .md-mermaid svg {
+    max-height: 860px;
+    width: auto;
+    max-width: 100%;
+  }
+
+  html[data-printing='1'] #print-root .md-mermaid {
+    break-inside: avoid;
+  }
+}

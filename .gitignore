@@ -43,3 +43,6 @@ docs/verify-plan/
 docs/inkora-ref/
 docs/menu-*.png
 docs/menu-*.jpg
+
+# Local CodeGraph index
+/.codegraph/

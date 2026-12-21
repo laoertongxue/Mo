@@ -218,10 +218,7 @@ fn split_cells(line: &str) -> Vec<String> {
     if trimmed.ends_with('|') && !parts.is_empty() {
         parts.pop();
     }
-    parts
-        .into_iter()
-        .map(|s| s.trim().to_string())
-        .collect()
+    parts.into_iter().map(|s| s.trim().to_string()).collect()
 }
 
 fn table_xml(
@@ -279,7 +276,11 @@ fn math_xml(inner: &str) -> String {
             } else {
                 String::new()
             };
-            let (tag, slot) = if op == '^' { ("sSup", "sup") } else { ("sSub", "sub") };
+            let (tag, slot) = if op == '^' {
+                ("sSup", "sup")
+            } else {
+                ("sSub", "sub")
+            };
             body.push_str(&format!(
                 r#"<m:{tag}><m:e><m:r><m:t>{}</m:t></m:r></m:e><m:{slot}><m:r><m:t>{}</m:t></m:r></m:{slot}></m:{tag}>"#,
                 escape(&base.to_string()),
@@ -341,8 +342,12 @@ fn is_image_line(line: &str) -> bool {
 
 fn para(inner: &str, kind: &str) -> String {
     let ppr = match kind {
-        "h1" => r#"<w:pPr><w:outlineLvl w:val="0"/><w:rPr><w:b/><w:sz w:val="36"/></w:rPr></w:pPr>"#,
-        "h2" => r#"<w:pPr><w:outlineLvl w:val="1"/><w:rPr><w:b/><w:sz w:val="28"/></w:rPr></w:pPr>"#,
+        "h1" => {
+            r#"<w:pPr><w:outlineLvl w:val="0"/><w:rPr><w:b/><w:sz w:val="36"/></w:rPr></w:pPr>"#
+        }
+        "h2" => {
+            r#"<w:pPr><w:outlineLvl w:val="1"/><w:rPr><w:b/><w:sz w:val="28"/></w:rPr></w:pPr>"#
+        }
         "h3" => r#"<w:pPr><w:outlineLvl w:val="2"/><w:rPr><w:b/></w:rPr></w:pPr>"#,
         "h4" | "h5" | "h6" => r#"<w:pPr><w:outlineLvl w:val="3"/><w:rPr><w:b/></w:rPr></w:pPr>"#,
         "code" => r#"<w:pPr><w:shd w:val="clear" w:fill="F4F4F4"/></w:pPr>"#,
@@ -486,7 +491,12 @@ fn image_or_text(tag: &str, doc_dir: &Path, images: &mut Vec<(String, Vec<u8>)>)
     image_or_text_url(url, alt, doc_dir, images)
 }
 
-fn image_or_text_url(url: &str, alt: &str, doc_dir: &Path, images: &mut Vec<(String, Vec<u8>)>) -> String {
+fn image_or_text_url(
+    url: &str,
+    alt: &str,
+    doc_dir: &Path,
+    images: &mut Vec<(String, Vec<u8>)>,
+) -> String {
     if images.len() >= 20 {
         return run(&escape(alt), "");
     }
@@ -504,7 +514,11 @@ fn image_or_text_url(url: &str, alt: &str, doc_dir: &Path, images: &mut Vec<(Str
         .and_then(|s| s.to_str())
         .unwrap_or("png")
         .to_ascii_lowercase();
-    let ext = if ext == "jpg" || ext == "jpeg" || ext == "png" { ext } else { "png".into() };
+    let ext = if ext == "jpg" || ext == "jpeg" || ext == "png" {
+        ext
+    } else {
+        "png".into()
+    };
     let name = format!("image{}.{}", images.len() + 1, ext);
     let id = format!("rIdImg{}", images.len() + 1);
     images.push((name, bytes));
@@ -665,12 +679,17 @@ mod tests {
 
     #[test]
     fn docx_是_zip_且含标题() {
-        let bytes = export_docx("# 标题\n\n一段 **加粗** 和 *斜体*。\n\n- 一项\n", Path::new("/tmp/no-such-doc"));
+        let bytes = export_docx(
+            "# 标题\n\n一段 **加粗** 和 *斜体*。\n\n- 一项\n",
+            Path::new("/tmp/no-such-doc"),
+        );
         assert_eq!(&bytes[..2], b"PK");
         let xml = String::from_utf8_lossy(&bytes);
         assert!(xml.contains("标题") || bytes.windows(6).any(|w| w == "标题".as_bytes()));
         // stored uncompressed, the heading text is inside the zip bytes
-        assert!(bytes.windows(b"outlineLvl".len()).any(|w| w == b"outlineLvl"));
+        assert!(bytes
+            .windows(b"outlineLvl".len())
+            .any(|w| w == b"outlineLvl"));
     }
 
     #[test]
@@ -776,7 +795,10 @@ mod tests {
 
     #[test]
     fn docx_无外框表格后的段落不被吞() {
-        let bytes = export_docx("a | b\n--- | ---\n1 | 2\n\n后记\n", Path::new("/tmp/no-such-doc"));
+        let bytes = export_docx(
+            "a | b\n--- | ---\n1 | 2\n\n后记\n",
+            Path::new("/tmp/no-such-doc"),
+        );
         let xml = String::from_utf8_lossy(&bytes);
         assert_eq!(
             table_cells(&xml),
@@ -785,7 +807,10 @@ mod tests {
                 vec!["1".to_string(), "2".to_string()]
             ]
         );
-        assert!(xml.contains("<w:t xml:space=\"preserve\">后记</w:t>"), "{xml}");
+        assert!(
+            xml.contains("<w:t xml:space=\"preserve\">后记</w:t>"),
+            "{xml}"
+        );
     }
 
     #[test]
@@ -823,7 +848,10 @@ mod tests {
 
         // 相对路径、白名单内的图片正常嵌入。
         let embedded = export_docx("![图](a.png)\n", &doc_dir);
-        assert!(zip_contains(&embedded, b"word/media/image1.png"), "相对路径图片应嵌入");
+        assert!(
+            zip_contains(&embedded, b"word/media/image1.png"),
+            "相对路径图片应嵌入"
+        );
         assert!(zip_contains(&embedded, b"PNG-INSIDE-A"));
 
         // 绝对路径（外部 .txt/.png）、`..` 穿越、网络/data URL，全部拒绝。
@@ -845,8 +873,14 @@ mod tests {
             assert!(!zip_contains(&out, b"word/media/"), "不应嵌入图片：{md}");
             assert!(!zip_contains(&out, b"SECRET-TXT"), "不应读到外部文件：{md}");
             assert!(!zip_contains(&out, b"SECRET-PNG"), "不应读到外部文件：{md}");
-            assert!(!zip_contains(&out, b"PNG-INSIDE-ABS"), "绝对路径也不应嵌入：{md}");
-            assert!(!zip_contains(&out, b"DOC-TXT"), "非白名单扩展名不应嵌入：{md}");
+            assert!(
+                !zip_contains(&out, b"PNG-INSIDE-ABS"),
+                "绝对路径也不应嵌入：{md}"
+            );
+            assert!(
+                !zip_contains(&out, b"DOC-TXT"),
+                "非白名单扩展名不应嵌入：{md}"
+            );
         }
 
         #[cfg(unix)]
@@ -857,13 +891,19 @@ mod tests {
             symlink(&secret_png, &escape).unwrap();
             let out = export_docx("![x](escape.png)\n", &doc_dir);
             assert!(!zip_contains(&out, b"word/media/"), "符号链接逃逸不应嵌入");
-            assert!(!zip_contains(&out, b"SECRET-PNG"), "符号链接指向的外部文件不能被读入");
+            assert!(
+                !zip_contains(&out, b"SECRET-PNG"),
+                "符号链接指向的外部文件不能被读入"
+            );
 
             // 文档目录内指向 .txt 的 .png 别名：真实扩展名不在白名单，拒绝。
             let alias = doc_dir.join("alias.png");
             symlink(doc_dir.join("note.txt"), &alias).unwrap();
             let out = export_docx("![x](alias.png)\n", &doc_dir);
-            assert!(!zip_contains(&out, b"word/media/"), "真实文件不是白名单图片时不应嵌入");
+            assert!(
+                !zip_contains(&out, b"word/media/"),
+                "真实文件不是白名单图片时不应嵌入"
+            );
             assert!(!zip_contains(&out, b"DOC-TXT"));
         }
 

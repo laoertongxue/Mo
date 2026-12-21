@@ -1,0 +1,196 @@
+/* ---- 菜单分组 ---- */
+.menu-label {
+  margin: 4px 8px 5px;
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  color: var(--fg-dim);
+}
+
+@media (max-width: 760px) {
+  .settings-page-head {
+    min-height: 64px;
+    padding: 10px 16px;
+  }
+
+  .settings-page-head h1 {
+    font-size: 18px;
+  }
+
+  .settings-shell {
+    flex-direction: column;
+  }
+
+  .settings-nav {
+    display: flex;
+    width: 100%;
+    padding: 8px 12px;
+    gap: 5px;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-soft);
+  }
+
+  .settings-nav-item {
+    flex: none;
+    width: auto;
+    padding: 6px 10px;
+    margin: 0;
+  }
+
+  .settings-nav-hint {
+    display: none;
+  }
+
+  .settings-content {
+    padding: 20px 16px 40px;
+  }
+
+  .settings-page-foot {
+    padding: 10px 16px;
+  }
+
+  .settings-page-note {
+    display: block;
+    max-width: 52%;
+    font-size: 10.5px;
+  }
+
+  #reading-popover {
+    top: 50px;
+    right: 10px;
+    left: 10px;
+    width: auto;
+  }
+}
+
+.menu button[data-cmd='trash-file'] {
+  color: var(--danger-muted);
+}
+
+html[data-statusbar='0'] #statusbar {
+  display: none;
+}
+html[data-mode='minimal'] #reading-popover {
+  top: 58px;
+}
+
+html[data-mode='minimal'] #icon-reading {
+  display: inline-flex;
+}
+.settings-page-note.has-unsaved {
+  color: var(--accent);
+}
+
+.settings-save.has-unsaved {
+  box-shadow: inset 0 -2px 0 var(--fg);
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.settings-nav-item:focus-visible {
+  outline: none;
+  box-shadow: inset 2px 0 0 var(--fg);
+}
+
+.settings-page-close:focus-visible,
+.history-row-actions button:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 1px;
+}
+.reading-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.reading-pin {
+  padding: 4px 7px;
+  font-size: 10.5px;
+  color: var(--fg-faint);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.reading-pin:hover {
+  color: var(--accent);
+  border-color: var(--border);
+}
+
+#reading-popover.docked {
+  position: relative;
+  top: auto;
+  right: auto;
+  width: min(var(--reading-dock-w, 332px), 44vw);
+  max-width: min(var(--reading-dock-w, 332px), 44vw);
+  flex: none;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  z-index: auto;
+  border-left: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+.reading-dock-resize {
+  display: none;
+}
+
+#reading-popover.docked .reading-dock-resize {
+  display: block;
+  position: absolute;
+  left: -3px;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  z-index: 3;
+  cursor: col-resize;
+}
+
+#reading-popover.docked .reading-dock-resize:hover {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+#reading-popover.docked .reading-popover-box {
+  flex: 1;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+#reading-popover.docked .reading-popover-body {
+  flex: 1;
+  overflow-y: auto;
+}
+
+#reading-popover.docked .reading-popover-foot {
+  flex: none;
+}
+
+@media (max-width: 1000px) {
+  html[data-reading-dock='1'] #outline-panel {
+    display: none;
+  }
+
+  #reading-popover.docked {
+    width: min(var(--reading-dock-w, 300px), 42vw);
+    max-width: min(var(--reading-dock-w, 300px), 42vw);
+  }
+}
+
+@media (max-width: 720px) {
+  #reading-popover.docked {
+    width: min(var(--reading-dock-w, 280px), 42vw);
+    max-width: min(var(--reading-dock-w, 280px), 42vw);
+  }
+}

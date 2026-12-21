@@ -4,7 +4,7 @@
 # job：
 #   test  —— 三平台（Linux/macOS/Windows）跑前端构建 + Rust 单元测试
 #   build —— 三平台出安装包，上传成 artifact
-#   lint  —— clippy（当前不阻断）+ rustfmt（当前不阻断）
+#   lint  —— clippy（阻断）+ rustfmt（当前不阻断）
 name: CI
 
 on:
@@ -26,7 +26,7 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      # vite 8 / typescript 7 需要 Node 20+，锁 22
+      # vite 8 / mermaid 12 需要 Node >=22.12（package.json engines），锁 22
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -123,7 +123,9 @@ jobs:
 
       - name: 打包（macOS）
         if: runner.os == 'macOS'
-        run: npx tauri build --bundles dmg
+        run: |
+          npx tauri build --bundles dmg
+          HAS_APPLE_CERT=false bash scripts/verify-dmg.sh src-tauri/target/release/bundle/dmg/*.dmg
 
       # 只出 MSI：NSIS 依赖的 nsis_tauri_utils.dll 会被 Windows Defender 误判成木马并当场隔离，
       # makensis 因此报 "Plugin not found" 中断。MSI 不依赖那个插件，可以直接出。

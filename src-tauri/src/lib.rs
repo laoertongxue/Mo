@@ -97,14 +97,18 @@ fn set_read_only(on: bool, state: tauri::State<AppState>) {
 /// 整篇 HTML（"复制为 HTML"用）。跟导出走同一个 `export_html`。
 #[tauri::command]
 fn doc_html(tab: String, state: tauri::State<AppState>) -> Result<String, String> {
-    with_doc(&state, &tab, |s| app::export::export_html(&s.editor, &s.title()))
+    with_doc(&state, &tab, |s| {
+        app::export::export_html(&s.editor, &s.title())
+    })
 }
 
 /// 视图缩放：缩的是 WebView（`getBoundingClientRect` 仍是 CSS px，
 /// 虚拟滚动的估算与锚点补偿不受影响），不动布局数学。
 #[tauri::command]
 fn set_view_zoom(window: tauri::WebviewWindow, factor: f64) -> Result<(), String> {
-    window.set_zoom(factor.clamp(0.5, 3.0)).map_err(|e| e.to_string())
+    window
+        .set_zoom(factor.clamp(0.5, 3.0))
+        .map_err(|e| e.to_string())
 }
 
 /// 全屏开关。
@@ -127,7 +131,6 @@ fn require_grant(state: &AppState, path: &str) -> Result<String, String> {
         Err("这个路径不是本次对话框、系统打开或拖入的文件".to_string())
     }
 }
-
 
 /// 取出某个标签页的文档并对它做点什么。
 ///
@@ -208,6 +211,9 @@ async fn pick_open_path(
 #[tauri::command]
 fn claim_recent(index: usize, state: tauri::State<AppState>) -> Result<Option<String>, String> {
     let settings = app::settings::load_settings();
+    if settings.recent_hidden {
+        return Ok(None);
+    }
     let Some(path) = settings.recent.get(index) else {
         return Ok(None);
     };
@@ -308,10 +314,21 @@ async fn sync_document(
     .map_err(|e| format!("同步任务失败：{e}"))?
 }
 
-/// 反向链接：笔记库里谁链到了 target。
-#[tauri::command]
-fn find_backlinks(target: String) -> Result<Vec<app::notes::BacklinkHit>, String> {
+fn checked_notes_root(expected_root: &str) -> Result<String, String> {
     let root = app::settings::load_settings().notes_root;
+    if root != expected_root {
+        return Err("笔记库已切换，请重新加载".into());
+    }
+    Ok(root)
+}
+
+/// 反向链接：笔记库里谁链到了 target。
+#[tauri::command(async)]
+fn find_backlinks(
+    target: String,
+    expected_root: String,
+) -> Result<Vec<app::notes::BacklinkHit>, String> {
+    let root = checked_notes_root(&expected_root)?;
     if root.trim().is_empty() {
         return Ok(vec![]);
     }
@@ -319,9 +336,12 @@ fn find_backlinks(target: String) -> Result<Vec<app::notes::BacklinkHit>, String
 }
 
 /// 笔记库：扫描选中目录里的 Markdown，返回卡片与截断/跳过报告。路径记入本会话授权。
-#[tauri::command]
-fn list_notes(state: tauri::State<AppState>) -> Result<app::notes::NoteScan, String> {
-    let root = app::settings::load_settings().notes_root;
+#[tauri::command(async)]
+fn list_notes(
+    state: tauri::State<'_, AppState>,
+    expected_root: String,
+) -> Result<app::notes::NoteScan, String> {
+    let root = checked_notes_root(&expected_root)?;
     if root.trim().is_empty() {
         return Ok(app::notes::NoteScan::default());
     }
@@ -382,17 +402,20 @@ async fn pick_sync_root(app: tauri::AppHandle) -> Result<Option<String>, String>
     Ok(Some(path.to_string_lossy().to_string()))
 }
 
-/// 手动同步配置的整个笔记根目录（不删除文件）。
+/// 预览目录同步，只有确认的计划仍一致时才执行。
 #[tauri::command]
 async fn sync_root(
     open_paths: Vec<String>,
     allow_delete: Option<bool>,
+    confirmed_plan: Option<String>,
 ) -> Result<app::s3_sync::SyncRootResult, String> {
     let cfg = app::settings::load_settings().sync;
     let allow = allow_delete.unwrap_or(false);
-    tauri::async_runtime::spawn_blocking(move || app::s3_sync::sync_root(&cfg, &open_paths, allow))
-        .await
-        .map_err(|e| format!("同步任务失败：{e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        app::s3_sync::sync_root(&cfg, &open_paths, allow, confirmed_plan.as_deref())
+    })
+    .await
+    .map_err(|e| format!("同步任务失败：{e}"))?
 }
 
 /// 把文件移入应用回收站（软删除）。
@@ -485,7 +508,9 @@ fn get_block_source(
     index: usize,
     state: tauri::State<AppState>,
 ) -> Result<Option<String>, String> {
-    with_doc(&state, &tab, |s| s.editor.block_source(index).map(|s| s.to_string()))
+    with_doc(&state, &tab, |s| {
+        s.editor.block_source(index).map(|s| s.to_string())
+    })
 }
 
 /// 当前文档的块表（**不重读文件**）。源码模式改完文档后用它刷新前端。
@@ -516,13 +541,20 @@ fn footnote_block(
 
 /// **保存**：原样写回磁盘（Model B）；落盘前刮掉 Enter 占位 ZWSP。
 #[tauri::command]
-fn save_document(tab: String, state: tauri::State<AppState>) -> Result<SaveOut, String> {
+fn save_document(
+    tab: String,
+    downloaded: Option<String>,
+    state: tauri::State<AppState>,
+) -> Result<SaveOut, String> {
     let path = with_doc(&state, &tab, |s| Ok::<String, String>(s.path.clone()))??;
     if !path.is_empty() {
         let _ = history::snapshot_before_save(&path, "save");
     }
     with_doc(&state, &tab, |s| {
         let scrubbed = s.save()?;
+        if let Some(remote) = downloaded {
+            app::s3_sync::confirm_download(&s.path, &remote)?;
+        }
         Ok(SaveOut {
             path: s.path.clone(),
             scrubbed,
@@ -611,7 +643,9 @@ fn same_file(a: &Path, b: &Path) -> bool {
     #[cfg(windows)]
     {
         match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-            (Ok(ca), Ok(cb)) => ca.to_string_lossy().eq_ignore_ascii_case(&cb.to_string_lossy()),
+            (Ok(ca), Ok(cb)) => ca
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&cb.to_string_lossy()),
             _ => false,
         }
     }
@@ -744,7 +778,9 @@ fn read_doc_image(
     src: String,
     state: tauri::State<AppState>,
 ) -> Result<tauri::ipc::Response, String> {
-    let bytes = with_doc(&state, &tab, |s| app::media::read_image_in_doc(&s.path, &src))??;
+    let bytes = with_doc(&state, &tab, |s| {
+        app::media::read_image_in_doc(&s.path, &src)
+    })??;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -760,7 +796,9 @@ async fn export_html_file(
     // 前端传入已渲染的舞台 HTML（图片 data URL/公式 KaTeX/内联 CSS）；未传时回退 Rust 简化导出。
     let html = match html.filter(|h| !h.trim().is_empty()) {
         Some(rendered) => rendered,
-        None => with_doc(&state, &tab, |s| app::export::export_html(&s.editor, &s.title()))?,
+        None => with_doc(&state, &tab, |s| {
+            app::export::export_html(&s.editor, &s.title())
+        })?,
     };
     let Some(file) = app
         .dialog()
@@ -813,13 +851,21 @@ fn parse_pdf_page_spec(html: &str) -> PdfPageSpec {
         height_in: 11.69,
         margin_in: 0.55,
     };
-    let Some(open) = html.find("@page") else { return spec };
+    let Some(open) = html.find("@page") else {
+        return spec;
+    };
     let rest = &html[open..];
-    let Some(b0) = rest.find('{') else { return spec };
-    let Some(b1) = rest[b0..].find('}') else { return spec };
+    let Some(b0) = rest.find('{') else {
+        return spec;
+    };
+    let Some(b1) = rest[b0..].find('}') else {
+        return spec;
+    };
     let inner = &rest[b0 + 1..b0 + b1];
     for part in inner.split(';') {
-        let Some((k, v)) = part.split_once(':') else { continue };
+        let Some((k, v)) = part.split_once(':') else {
+            continue;
+        };
         let val = v.trim();
         match k.trim().to_ascii_lowercase().as_str() {
             "size" => {
@@ -833,11 +879,20 @@ fn parse_pdf_page_spec(html: &str) -> PdfPageSpec {
             }
             "margin" => {
                 let first = val.split_whitespace().next().unwrap_or("");
-                if let Some(n) = first.strip_suffix("mm").and_then(|x| x.trim().parse::<f64>().ok()) {
+                if let Some(n) = first
+                    .strip_suffix("mm")
+                    .and_then(|x| x.trim().parse::<f64>().ok())
+                {
                     spec.margin_in = n / 25.4;
-                } else if let Some(n) = first.strip_suffix("cm").and_then(|x| x.trim().parse::<f64>().ok()) {
+                } else if let Some(n) = first
+                    .strip_suffix("cm")
+                    .and_then(|x| x.trim().parse::<f64>().ok())
+                {
                     spec.margin_in = n * 10.0 / 25.4;
-                } else if let Some(n) = first.strip_suffix("in").and_then(|x| x.trim().parse::<f64>().ok()) {
+                } else if let Some(n) = first
+                    .strip_suffix("in")
+                    .and_then(|x| x.trim().parse::<f64>().ok())
+                {
                     spec.margin_in = n;
                 }
             }
@@ -899,12 +954,24 @@ async fn export_pdf_file(
                         webview.environment().cast().map_err(|e| e.to_string())?;
                     let settings = env.CreatePrintSettings().map_err(|e| e.to_string())?;
                     // 按前端 @page 设置纸张/边距（A4/Letter、12–24mm）；打印底色，不要页眉页脚。
-                    settings.SetPageWidth(page.width_in).map_err(|e| e.to_string())?;
-                    settings.SetPageHeight(page.height_in).map_err(|e| e.to_string())?;
-                    settings.SetMarginTop(page.margin_in).map_err(|e| e.to_string())?;
-                    settings.SetMarginBottom(page.margin_in).map_err(|e| e.to_string())?;
-                    settings.SetMarginLeft(page.margin_in).map_err(|e| e.to_string())?;
-                    settings.SetMarginRight(page.margin_in).map_err(|e| e.to_string())?;
+                    settings
+                        .SetPageWidth(page.width_in)
+                        .map_err(|e| e.to_string())?;
+                    settings
+                        .SetPageHeight(page.height_in)
+                        .map_err(|e| e.to_string())?;
+                    settings
+                        .SetMarginTop(page.margin_in)
+                        .map_err(|e| e.to_string())?;
+                    settings
+                        .SetMarginBottom(page.margin_in)
+                        .map_err(|e| e.to_string())?;
+                    settings
+                        .SetMarginLeft(page.margin_in)
+                        .map_err(|e| e.to_string())?;
+                    settings
+                        .SetMarginRight(page.margin_in)
+                        .map_err(|e| e.to_string())?;
                     settings.SetScaleFactor(1.0).map_err(|e| e.to_string())?;
                     settings
                         .SetShouldPrintBackgrounds(true)
@@ -1035,9 +1102,13 @@ async fn export_pdf_file(
         return Ok(None);
     };
     let out = file.into_path().map_err(|e| e.to_string())?;
-    let tmp = std::env::temp_dir().join(format!("mo-pdf-{}.html", std::process::id()));
-    std::fs::write(&tmp, html.as_bytes()).map_err(|e| e.to_string())?;
-    let browsers = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"];
+    let tmp = write_private_tmp(html.as_bytes())?;
+    let browsers = [
+        "google-chrome",
+        "google-chrome-stable",
+        "chromium",
+        "chromium-browser",
+    ];
     let mut ran = false;
     for bin in browsers {
         let ok = std::process::Command::new(bin)
@@ -1058,6 +1129,41 @@ async fn export_pdf_file(
         return Err("这台系统没有可用的无头浏览器，请改用「打印…」存成 PDF".into());
     }
     Ok(Some(out.to_string_lossy().into_owned()))
+}
+
+/// 临时文件用随机名独占创建且仅属主可读写：/tmp 里可预测的文件名会被其他用户抢占或读取。
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn write_private_tmp(bytes: &[u8]) -> Result<PathBuf, String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = std::env::temp_dir();
+    for _ in 0..32 {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = dir.join(format!(
+            "mo-pdf-{}-{}-{nanos}.html",
+            std::process::id(),
+            app::media::rand_hex8()
+        ));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                if let Err(e) = f.write_all(bytes) {
+                    let _ = std::fs::remove_file(&path);
+                    return Err(e.to_string());
+                }
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err("无法创建临时文件".to_string())
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
@@ -1251,7 +1357,7 @@ fn read_draft(key: String) -> Result<Option<DraftOut>, String> {
 }
 
 #[tauri::command]
-fn list_untitled_drafts() -> Vec<app::drafts::DraftInfo> {
+fn list_untitled_drafts() -> Result<Vec<app::drafts::DraftInfo>, String> {
     app::drafts::list_untitled()
 }
 
@@ -1260,24 +1366,31 @@ fn delete_draft(key: String) -> Result<(), String> {
     app::drafts::delete_draft(&key)
 }
 
-#[tauri::command]
-fn search_notes(query: String, limit: Option<usize>) -> Vec<app::search::VaultHit> {
-    let root = app::settings::load_settings().notes_root;
+#[tauri::command(async)]
+fn search_notes(
+    query: String,
+    limit: Option<usize>,
+    expected_root: String,
+) -> Result<Vec<app::search::VaultHit>, String> {
+    let root = checked_notes_root(&expected_root)?;
     if root.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let gen = app::search::begin_vault_search();
-    app::search::search_vault(
+    Ok(app::search::search_vault(
         Path::new(&root),
         &query,
         limit.unwrap_or(80),
         gen,
-    )
+    ))
 }
 
 /// 当前稿子所在文件夹里的 Markdown（含截断/跳过报告）。没打开文件时用笔记库目录。
 #[tauri::command]
-fn list_folder_notes(state: tauri::State<AppState>, folder: String) -> Result<app::notes::NoteScan, String> {
+fn list_folder_notes(
+    state: tauri::State<AppState>,
+    folder: String,
+) -> Result<app::notes::NoteScan, String> {
     if folder.trim().is_empty() {
         return Ok(app::notes::NoteScan::default());
     }
@@ -1302,7 +1415,7 @@ static UPDATE_CANCEL: AtomicBool = AtomicBool::new(false);
 
 /// 只允许从本仓库的 Release 下载。
 fn update_url_allowed(url: &str) -> bool {
-    url.starts_with("https://github.com/laoertongxue/MarkEditor/releases/download/")
+    url.starts_with("https://github.com/laoertongxue/Mo/releases/download/")
         || url.starts_with("https://release-assets.github.com/")
 }
 
@@ -1343,7 +1456,11 @@ fn save_update_stream_with(
     max_bytes: u64,
     mut on_progress: impl FnMut(u64) -> bool,
 ) -> Result<u64, String> {
-    let name = dest.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let name = dest
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -1358,7 +1475,9 @@ fn save_update_stream_with(
     let mut total = 0u64;
     let write = (|| -> Result<(), String> {
         loop {
-            let n = reader.read(&mut buf).map_err(|e| format!("下载失败：{e}"))?;
+            let n = reader
+                .read(&mut buf)
+                .map_err(|e| format!("下载失败：{e}"))?;
             if n == 0 {
                 break;
             }
@@ -1366,12 +1485,14 @@ fn save_update_stream_with(
             if total > max_bytes {
                 return Err("安装包太大".into());
             }
-            file.write_all(&buf[..n]).map_err(|e| format!("保存安装包失败：{e}"))?;
+            file.write_all(&buf[..n])
+                .map_err(|e| format!("保存安装包失败：{e}"))?;
             if !on_progress(total) {
                 return Err("下载已取消".into());
             }
         }
-        file.sync_all().map_err(|e| format!("保存安装包失败：{e}"))?;
+        file.sync_all()
+            .map_err(|e| format!("保存安装包失败：{e}"))?;
         Ok(())
     })();
     drop(file);
@@ -1413,7 +1534,9 @@ fn download_update_blocking(
         if UPDATE_CANCEL.load(Ordering::SeqCst) {
             return false;
         }
-        if bytes - last_bytes >= 256 * 1024 || last_emit.elapsed() >= std::time::Duration::from_millis(180) {
+        if bytes - last_bytes >= 256 * 1024
+            || last_emit.elapsed() >= std::time::Duration::from_millis(180)
+        {
             last_bytes = bytes;
             last_emit = std::time::Instant::now();
             let _ = app.emit("update-download-progress", (bytes, total));
@@ -1480,11 +1603,10 @@ fn percent_encode(s: &str) -> String {
     out
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn spellcheck_text(text: String) -> Result<app::spell::SpellOut, String> {
     app::spell::check(&text)
 }
-
 
 /// 全文搜索（M6.1）：返回命中位置（块索引 + 全局 UTF-16 偏移）。
 #[tauri::command]
@@ -1575,7 +1697,7 @@ fn close_main_window(app: tauri::AppHandle) {
 
 /// 原生菜单栏：`(分组名, [(id, 文案, 快捷键)])`。
 ///
-/// id 必须能在前端找到对应的命令（`web/index.html` 的 `data-cmd` 或 `web/src/main.ts`
+/// id 必须能在前端找到对应的命令（`web/index.html` 的 `data-cmd` 或 `web/src/app/toolbar.ts`
 /// 里 `runCmd` 的 case）：点击后 Rust 只把 id 发给前端，由前端统一分发，所以这里不重复
 /// 任何业务逻辑。空 id = 分隔线；`cut` / `paste` 走系统预置项（见 `build_menu`）。
 /// 快捷键沿用前端已有的键位（见 index.html 的 `<kbd>`）。注册成原生加速键后，
@@ -1592,7 +1714,7 @@ const MENU: &[MenuGroup] = &[
     (
         "文件",
         &[
-            ("new", "新建文档", Some("CmdOrCtrl+N")),
+            ("new", "新建未命名文档", Some("CmdOrCtrl+N")),
             ("open", "打开…", Some("CmdOrCtrl+O")),
             ("pick-notes-root", "选择笔记库文件夹…", None),
             ("", "", None),
@@ -1611,7 +1733,7 @@ const MENU: &[MenuGroup] = &[
             ("edit-tags", "编辑标签…", None),
             ("", "", None),
             ("sync", "同步当前文档", None),
-            ("sync-root", "同步笔记目录", None),
+            ("sync-root", "同步指定文件夹…", None),
             ("", "", None),
             ("history", "版本历史…", None),
             ("trash", "回收站…", None),
@@ -1632,6 +1754,7 @@ const MENU: &[MenuGroup] = &[
             ("select-all", "全选", Some("CmdOrCtrl+A")),
             ("", "", None),
             ("find", "查找…", Some("CmdOrCtrl+F")),
+            ("navigate", "快速跳转…", Some("CmdOrCtrl+J")),
         ],
     ),
     (
@@ -1674,9 +1797,14 @@ const MENU: &[MenuGroup] = &[
             ("clear-format", "清除格式", Some("CmdOrCtrl+\\")),
             ("insert-image", "插入图片…", None),
             ("", "", None),
+            ("tidy", "整理全文中文排版", Some("CmdOrCtrl+Shift+T")),
             ("copy-plain", "复制为纯文本", None),
             ("copy-html", "复制为 HTML", None),
-            ("copy-markdown", "复制为 Markdown", Some("CmdOrCtrl+Shift+C")),
+            (
+                "copy-markdown",
+                "复制为 Markdown",
+                Some("CmdOrCtrl+Shift+C"),
+            ),
         ],
     ),
     (
@@ -1689,6 +1817,7 @@ const MENU: &[MenuGroup] = &[
             ("source", "源码模式", Some("CmdOrCtrl+/")),
             ("split", "分栏预览", Some("CmdOrCtrl+Alt+/")),
             ("reading-settings", "阅读设置…", None),
+            ("phone-preview", "手机预览…", None),
             ("", "", None),
             ("focus", "专注模式", Some("F8")),
             ("typewriter", "打字机模式", Some("F9")),
@@ -1736,11 +1865,14 @@ fn recent_menu<R: tauri::Runtime>(
 ) -> tauri::Result<tauri::menu::Submenu<R>> {
     use tauri::menu::{MenuItemBuilder, SubmenuBuilder};
     let mut sub = SubmenuBuilder::new(app, "打开最近");
-    let top: Vec<String> = app::settings::load_settings()
-        .recent
-        .into_iter()
-        .take(10)
-        .collect();
+    let settings = app::settings::load_settings();
+    if settings.recent_hidden {
+        let item = MenuItemBuilder::with_id("recent-empty", "已关闭最近记录")
+            .enabled(false)
+            .build(app)?;
+        return sub.item(&item).build();
+    }
+    let top: Vec<String> = settings.recent.into_iter().take(10).collect();
     if top.is_empty() {
         let item = MenuItemBuilder::with_id("recent-empty", "没有最近文件").build(app)?;
         sub = sub.item(&item);
@@ -1973,13 +2105,20 @@ pub fn run() {
             // 页面重新加载（前端崩了、被刷新）→ 先当"没就绪"，
             // 否则前端没了、标志还在，窗口就再也关不掉。
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
-                webview.state::<AppState>().close_ready.store(false, Ordering::Relaxed);
+                webview
+                    .state::<AppState>()
+                    .close_ready
+                    .store(false, Ordering::Relaxed);
             }
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 // 前端没就绪就别拦：拦了也没人处理，用户点 X 会毫无反应。
-                if !window.state::<AppState>().close_ready.load(Ordering::Relaxed) {
+                if !window
+                    .state::<AppState>()
+                    .close_ready
+                    .load(Ordering::Relaxed)
+                {
                     return;
                 }
                 api.prevent_close();
@@ -2081,8 +2220,10 @@ mod tests {
     #[test]
     fn 菜单_id_与前端命令一致() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
-        let html = std::fs::read_to_string(format!("{root}/web/index.html")).expect("读 index.html");
-        let ts = std::fs::read_to_string(format!("{root}/web/src/main.ts")).expect("读 main.ts");
+        let html =
+            std::fs::read_to_string(format!("{root}/web/index.html")).expect("读 index.html");
+        let ts = std::fs::read_to_string(format!("{root}/web/src/app/toolbar.ts"))
+            .expect("读 app/toolbar.ts");
 
         let mut menu: HashSet<&str> = HashSet::new();
         for (_, items) in MENU {
@@ -2145,7 +2286,10 @@ mod tests {
         assert_eq!(pages_conflicts(&plan), vec![second.clone()]);
 
         let err = write_png_pages(&first, &pages).unwrap_err();
-        assert!(err.contains("report-2.png"), "错误信息要指出冲突文件名：{err}");
+        assert!(
+            err.contains("report-2.png"),
+            "错误信息要指出冲突文件名：{err}"
+        );
         // 预检失败时连第 1 页也不能写，用户已有文件保持原样。
         assert_eq!(std::fs::read(&first).unwrap(), b"OLD-FIRST");
         assert_eq!(std::fs::read(&second).unwrap(), b"OLD-SECOND");
@@ -2184,8 +2328,15 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("模拟磁盘写满"), "err={err}");
         assert!(err.contains("已清理"), "错误信息应说明已清理后续页：{err}");
-        assert_eq!(std::fs::read(&first).unwrap(), b"NEW-1", "第 1 页是确认过的目标，不能删");
-        assert!(!d.join("report-2.png").exists(), "中途失败要清理本次新写出的后续页");
+        assert_eq!(
+            std::fs::read(&first).unwrap(),
+            b"NEW-1",
+            "第 1 页是确认过的目标，不能删"
+        );
+        assert!(
+            !d.join("report-2.png").exists(),
+            "中途失败要清理本次新写出的后续页"
+        );
         assert!(!d.join("report-3.png").exists());
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -2219,10 +2370,17 @@ mod tests {
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
             .collect();
-        assert_eq!(names, vec!["README.md".to_string()], "仅大小写改名没有落到新大小写");
+        assert_eq!(
+            names,
+            vec!["README.md".to_string()],
+            "仅大小写改名没有落到新大小写"
+        );
         assert_eq!(std::fs::read_to_string(d.join("README.md")).unwrap(), "hi");
         let new_key = canonical_key(dest.to_str().unwrap()).unwrap();
-        assert!(new_key.ends_with("README.md"), "新键应使用新大小写：{new_key}");
+        assert!(
+            new_key.ends_with("README.md"),
+            "新键应使用新大小写：{new_key}"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -2269,7 +2427,7 @@ mod tests {
     #[test]
     fn 更新下载_只认本仓库地址并保留文件名() {
         let home = Path::new("/tmp/fake-home");
-        let good = "https://github.com/laoertongxue/MarkEditor/releases/download/v1.2.3/MarkEditor_1.2.3_aarch64.dmg?token=x";
+        let good = "https://github.com/laoertongxue/Mo/releases/download/v1.2.3/MarkEditor_1.2.3_aarch64.dmg?token=x";
         assert!(update_url_allowed(good));
         assert_eq!(
             update_download_target(home, good).unwrap(),
@@ -2281,14 +2439,17 @@ mod tests {
             update_download_target(home, direct).unwrap(),
             home.join("Downloads").join("App.Setup.exe")
         );
-        assert_eq!(update_file_name("https://x/pkg.tar.gz").unwrap(), "pkg.tar.gz");
+        assert_eq!(
+            update_file_name("https://x/pkg.tar.gz").unwrap(),
+            "pkg.tar.gz"
+        );
         assert!(update_file_name("https://x/").is_err());
         assert!(update_file_name("https://x/..").is_err());
         assert!(update_file_name("https://x/a..b.dmg").is_err());
         assert!(update_download_target(home, "https://example.com/MarkEditor.dmg").is_err());
         assert!(update_download_target(
             home,
-            "http://github.com/laoertongxue/MarkEditor/releases/download/v1/a.dmg"
+            "http://github.com/laoertongxue/Mo/releases/download/v1/a.dmg"
         )
         .is_err());
     }
@@ -2299,7 +2460,10 @@ mod tests {
         assert!(!update_size_exceeded(0));
         assert!(!update_size_exceeded(MAX_UPDATE_BYTES - 1));
         assert!(!update_size_exceeded(MAX_UPDATE_BYTES), "恰好 200MB 允许");
-        assert!(update_size_exceeded(MAX_UPDATE_BYTES + 1), "超过 200MB 拒绝");
+        assert!(
+            update_size_exceeded(MAX_UPDATE_BYTES + 1),
+            "超过 200MB 拒绝"
+        );
     }
 
     fn update_tmp_dir(tag: &str) -> PathBuf {
@@ -2326,15 +2490,23 @@ mod tests {
             save_update_stream(std::io::Cursor::new(b"hello".to_vec()), &dest, 8).unwrap();
         assert_eq!(written, 5);
         assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
-        assert_eq!(names(&d), vec!["update.dmg".to_string()], "成功后不留 .part");
+        assert_eq!(
+            names(&d),
+            vec!["update.dmg".to_string()],
+            "成功后不留 .part"
+        );
 
         // 超限：不能覆盖已有的同名旧文件，并清掉写了一半的临时文件。
         std::fs::write(&dest, b"OLD").unwrap();
-        let err = save_update_stream(std::io::Cursor::new(b"123456789".to_vec()), &dest, 8)
-            .unwrap_err();
+        let err =
+            save_update_stream(std::io::Cursor::new(b"123456789".to_vec()), &dest, 8).unwrap_err();
         assert_eq!(err, "安装包太大");
         assert_eq!(std::fs::read(&dest).unwrap(), b"OLD");
-        assert_eq!(names(&d), vec!["update.dmg".to_string()], "超限要清理半成品");
+        assert_eq!(
+            names(&d),
+            vec!["update.dmg".to_string()],
+            "超限要清理半成品"
+        );
 
         // 读失败（模拟下载中断）：同样清理半成品，旧文件不动。
         struct Broken;
@@ -2349,7 +2521,11 @@ mod tests {
         let err = save_update_stream(Broken, &dest, 8).unwrap_err();
         assert!(err.contains("下载失败"), "err={err}");
         assert_eq!(std::fs::read(&dest).unwrap(), b"OLD");
-        assert_eq!(names(&d), vec!["update.dmg".to_string()], "中断要清理半成品");
+        assert_eq!(
+            names(&d),
+            vec!["update.dmg".to_string()],
+            "中断要清理半成品"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
     #[test]
@@ -2363,7 +2539,14 @@ mod tests {
         assert!((l.height_in - 11.0).abs() < 1e-9);
         assert!((l.margin_in - 24.0 / 25.4).abs() < 1e-9);
         let d = parse_pdf_page_spec("<html></html>");
-        assert_eq!(d, PdfPageSpec { width_in: 8.27, height_in: 11.69, margin_in: 0.55 });
+        assert_eq!(
+            d,
+            PdfPageSpec {
+                width_in: 8.27,
+                height_in: 11.69,
+                margin_in: 0.55
+            }
+        );
     }
 
     #[test]
@@ -2371,17 +2554,39 @@ mod tests {
         let d = update_tmp_dir("cancel");
         let dest = d.join("update.dmg");
         let mut seen = 0u64;
-        let err = save_update_stream_with(std::io::Cursor::new(vec![b'x'; 256 * 1024]), &dest, 8_000_000, |n| {
-            seen = n;
-            false
-        })
+        let err = save_update_stream_with(
+            std::io::Cursor::new(vec![b'x'; 256 * 1024]),
+            &dest,
+            8_000_000,
+            |n| {
+                seen = n;
+                false
+            },
+        )
         .unwrap_err();
         assert_eq!(err, "下载已取消");
         assert!(seen > 0);
         assert!(!dest.exists());
-        let leftovers: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name()).collect();
+        let leftovers: Vec<_> = std::fs::read_dir(&d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
         assert!(leftovers.is_empty(), "取消要清掉 .part：{leftovers:?}");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pdf临时文件随机名且仅属主可读写() {
+        use std::os::unix::fs::PermissionsExt;
+        let a = write_private_tmp(b"<html>").unwrap();
+        let b = write_private_tmp(b"<html>").unwrap();
+        assert_ne!(a, b);
+        let mode = std::fs::metadata(&a).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "临时文件权限应为 600：{:o}", mode);
+        assert_eq!(std::fs::read(&a).unwrap(), b"<html>");
+        let _ = std::fs::remove_file(&a);
+        let _ = std::fs::remove_file(&b);
     }
 
     #[test]
@@ -2394,7 +2599,7 @@ mod tests {
             "正文命令层".into(),
         )
         .unwrap();
-        let list = list_untitled_drafts();
+        let list = list_untitled_drafts().unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].key, "untitled-cmd1");
         assert_eq!(list[0].title, "命令层草稿");
@@ -2405,9 +2610,21 @@ mod tests {
         assert!(got.newer, "未绑定路径的草稿应提示恢复");
         delete_draft("untitled-cmd1".into()).unwrap();
         assert!(read_draft("untitled-cmd1".into()).unwrap().is_none());
-        assert!(list_untitled_drafts().is_empty());
+        assert!(list_untitled_drafts().unwrap().is_empty());
+        let dir = d.join("drafts");
+        std::fs::remove_dir(&dir).unwrap();
+        std::fs::write(&dir, "无法作为目录枚举").unwrap();
+        assert!(list_untitled_drafts().is_err());
         app::settings::clear_test_data_dir();
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    #[test]
+    fn 库已切换时搜索和反链拒绝过期请求() {
+        let d = app::settings::use_test_data_dir("vault_changed");
+        assert!(search_notes("字".into(), Some(10), "old".into()).is_err());
+        assert!(find_backlinks("a.md".into(), "old".into()).is_err());
+        app::settings::clear_test_data_dir();
+        let _ = std::fs::remove_dir_all(d);
+    }
 }

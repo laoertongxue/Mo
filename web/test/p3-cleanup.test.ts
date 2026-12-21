@@ -1,11 +1,12 @@
+import { appSource, uiSource, settingsSource, functionSource, styles } from './sources.ts'
 // P3 收尾：设置同步/旧值回显/命令一致/A11y/CSS 清理与 Rust 死代码守卫。
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-const main = read('../src/main.ts')
-const ui = read('../src/ui.ts')
+const main = appSource()
+const ui = uiSource()
 const html = read('../index.html')
-const css = read('../src/style.css')
+const css = styles()
 const readme = read('../../README.md')
 const plan = read('../../docs/调整方案.md')
 const lib = read('../../src-tauri/src/lib.rs')
@@ -13,30 +14,42 @@ const settingsRs = read('../../src-tauri/src/app/settings.rs')
 const draftsRs = read('../../src-tauri/src/app/drafts.rs')
 const historyRs = read('../../src-tauri/src/app/history.rs')
 const ci = read('../../.github/workflows/ci.yml')
+function between(src: string, a: string, b: string): string {
+  const i = src.indexOf(a)
+  assert.ok(i >= 0, `missing ${a}`)
+  const j = src.indexOf(b, i)
+  assert.ok(j > i, `missing ${b}`)
+  return src.slice(i, j)
+}
+const settingsUi = settingsSource()
+const commands = main.slice(main.indexOf('const baseCommands: CommandItem[] = ['), main.indexOf('const commandPalette = '))
+const shortcuts = functionSource('app/help', 'showShortcuts')
+const uiHook = main.slice(main.indexOf("const uiShot = params.get('ui')"), main.indexOf("// ?verify=1"))
 
 // P3-05：设置里写作视图文案与状态栏一致 + 按钮有选中态/aria-pressed
-assert.ok(/状态栏右侧常驻；禅会收起书架、顶栏、大纲与状态栏/.test(ui), 'writing-view hint outdated')
-assert.ok(/paintEditorModes/.test(ui) && /getEditorModes/.test(ui) && /aria-pressed/.test(ui), 'settings mode buttons need paint state')
-assert.ok(/getEditorModes: \(\) => \(\{ focus: focusMode, typewriter: typewriterMode, zen: zenMode \}\)/.test(main), 'main must expose live editor modes')
-assert.ok((ui.match(/paintEditorModes\(\)/g) || []).length >= 3, 'modes painted on show/click')
-assert.ok(/\.quick-export button\.on\s*\{[^}]*background:\s*var\(--accent-soft\)/.test(css), 'selected mode button style missing')
+assert.ok(/状态栏右侧常驻；禅会收起书架、顶栏、大纲与状态栏/.test(settingsUi), 'writing-view hint outdated')
+assert.ok(/paintEditorModes/.test(settingsUi) && /getEditorModes/.test(settingsUi) && /aria-pressed/.test(settingsUi), 'settings mode buttons need paint state')
+const modeHandlers = main.slice(main.indexOf('createSettingsPage({'), main.indexOf('getEditorModes:') + 160)
+assert.ok(/getEditorModes: \(\) => \(\{ focus: focusMode, typewriter: typewriterMode, zen: zenMode \}\)/.test(modeHandlers), 'main must expose live editor modes')
+assert.ok((settingsUi.match(/paintEditorModes\(\)/g) || []).length >= 3, 'modes painted on show/click')
+assert.ok(/\.writing-modes button\.on\s*\{[^}]*background:\s*var\(--accent-soft\)/.test(css), 'selected mode button style missing')
 
 // P3-06：旧版/非预设阅读值不伪装成预设
-assert.ok(/syncReadingSelect/.test(ui) && /data-current-value|dataset\.currentValue/.test(ui), 'legacy option insertion missing')
-for (const s of ['当前 ${r.colWidth}px', '当前行距 ${lh}', '当前段距 ${gap}']) assert.ok(ui.includes(s), `missing legacy option label: ${s}`)
-assert.equal(/includes\(r\.lineHeight\) \? r\.lineHeight : 1\.8/.test(ui), false, 'must not misreport legacy lineHeight as 1.8')
+assert.ok(/syncReadingSelect/.test(settingsUi) && /data-current-value|dataset\.currentValue/.test(settingsUi), 'legacy option insertion missing')
+for (const s of ['当前 ${r.colWidth}px', '当前行距 ${lh}', '当前段距 ${gap}']) assert.ok(settingsUi.includes(s), `missing legacy option label: ${s}`)
+assert.equal(/includes\(r\.lineHeight\) \? r\.lineHeight : 1\.8/.test(settingsUi), false, 'must not misreport legacy lineHeight as 1.8')
 
 // P3-07：命令/菜单/入口一致
-assert.equal(/id: 'mode'/.test(main), false, 'mode id must be unified to sidebar')
-assert.ok(/id: 'sidebar'[^\n]*CmdOrCtrl\+Shift\+M/.test(main), 'sidebar command missing')
-assert.ok(/\.\.\.BLOCK_COMMANDS\.map\(/.test(main), 'command palette must include paragraph block commands')
-for (const id of ['export-docx', 'print', 'pick-notes-root', 'shortcuts', 'about']) assert.ok(new RegExp(`id: '${id}'`).test(main), `missing command ${id}`)
-assert.ok(/function showShortcuts\(\)[\s\S]*?for \(const c of baseCommands\)/.test(main), 'shortcut help must share baseCommands')
-assert.equal(/showShortcuts[\s\S]{0,800}仅列|加粗 \$\{shortcutLabel/.test(main), false, 'handwritten shortcut list must go')
-assert.ok(/uiShot === 'appearance'/.test(main) && /ui=appearance/.test(main), 'ui acceptance hook should be appearance')
-assert.equal(/ui=themes|uiShot === 'themes'/.test(main), false, 'themes acceptance hook must be removed')
+assert.equal(/id: 'mode'/.test(commands), false, 'mode id must be unified to sidebar')
+assert.ok(/id: 'sidebar'[^}]*CmdOrCtrl\+Shift\+M/.test(commands), 'sidebar command missing')
+assert.ok(/\.\.\.BLOCK_COMMANDS\.map\(/.test(commands), 'command palette must include paragraph block commands')
+for (const id of ['export-docx', 'print', 'pick-notes-root', 'shortcuts', 'about']) assert.ok(new RegExp(`id: '${id}'`).test(commands), `missing command ${id}`)
+assert.ok(/for \(const c of baseCommands\)/.test(shortcuts), 'shortcut help must share baseCommands')
+assert.equal(/仅列|加粗 \$\{shortcutLabel/.test(shortcuts), false, 'handwritten shortcut list must go')
+assert.ok(/uiShot === 'appearance'/.test(uiHook) && /ui=appearance/.test(main.slice(main.indexOf('// ?ui=appearance'), main.indexOf('// ?ui=appearance') + 200)) , 'ui acceptance hook should be appearance')
+assert.equal(/ui=themes|uiShot === 'themes'/.test(uiHook), false, 'themes acceptance hook must be removed')
 assert.equal(/id="toolbar"|btn-settings|srcmode-btn|setdefault-btn/.test(html), false, 'legacy hidden toolbar must be removed')
-assert.equal(/btn-new|btn-settings|#srcmode-btn/.test(main.slice(main.indexOf('function wire') - 50000, main.indexOf('function wire') + 30000)), false, 'legacy toolbar wiring must be removed')
+assert.equal(/btn-new|btn-settings|#srcmode-btn/.test(main), false, 'legacy toolbar wiring must be removed')
 assert.ok(/const MENU: &\[MenuGroup\][\s\S]*?\("sidebar", "显示 \/ 隐藏书架", Some\("CmdOrCtrl\+Shift\+M"\)\)/.test(lib), 'native menu needs sidebar accelerator')
 
 // P3-08：状态栏中间空槽不画线
@@ -45,7 +58,8 @@ assert.ok(/\.status-center:has\(#status-perf:empty\)\s*\{[^}]*border:\s*0[^}]*pa
 // P3-09：dock 拉通栏且选中态更明确
 assert.ok(/#shelf-dock\s*\{[^}]*width:\s*calc\(100% - 32px\)[^}]*justify-content:\s*space-around/.test(css), 'dock should span sidebar width')
 assert.ok(/#shelf-dock \.dock-btn\.on\s*\{[^}]*background:\s*var\(--accent-soft\)[^}]*box-shadow:\s*inset/.test(css), 'dock active state needs stronger contrast')
-assert.ok(/aria-selected/.test(main) && /classList\.toggle\('on', on\)/.test(main), 'dock state wiring missing')
+const applyPrefs = functionSource('app/sidebar', 'applyPrefs')
+assert.ok(/aria-selected/.test(applyPrefs) && /classList\.toggle\('on', on\)/.test(applyPrefs), 'dock state wiring missing')
 
 // P3-11：减弱动效
 assert.ok(/@media \(prefers-reduced-motion: reduce\)/.test(css), 'reduced-motion media query missing')

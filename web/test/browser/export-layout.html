@@ -5,8 +5,9 @@
 <div id="app"><div id="scroller"><div id="spacer"><div id="content"></div></div></div></div>
 <script type="module">
 import '/src/style.css'
+import { publicationHtml, quoteCanvas } from '/src/writing-ui.ts'
 import 'katex/dist/katex.min.css'
-import { makeExportStage } from '/src/exporter.ts'
+import { makeExportStage, printHtml } from '/src/exporter.ts'
 import { stageDocumentHtml } from '/src/export-html.ts'
 import { finalizeExportStage } from '/src/render-post.ts'
 import { domToSource } from '/src/caret.ts'
@@ -217,11 +218,19 @@ async function selectAllCss() {
   content.appendChild(ov)
   await frame()
 
+  // 冷启动 CSS 重载时等应用样式表就绪；仍严格检查三个状态的最终计算值。
+  const waitForFocusStyle = async (opacity) => {
+    const deadline = performance.now() + 1000
+    do {
+      await frame()
+      if (getComputedStyle(blks[1]).opacity === opacity) return
+    } while (performance.now() < deadline)
+  }
   content.classList.add('focus-mode')
-  await frame()
+  await waitForFocusStyle('0.3')
   ok('select-all CSS: focus mode dims non-focus blocks without whole-selected', getComputedStyle(blks[1]).opacity === '0.3', getComputedStyle(blks[1]).opacity)
   content.classList.add('whole-selected')
-  await frame()
+  await waitForFocusStyle('1')
   ok('select-all CSS: whole-selected keeps every block fully opaque in focus mode', getComputedStyle(blks[1]).opacity === '1' && getComputedStyle(blks[2]).opacity === '1', `${getComputedStyle(blks[1]).opacity}/${getComputedStyle(blks[2]).opacity}`)
   ok('select-all CSS: old caret hidden while whole-selected', getComputedStyle(caret).display === 'none', getComputedStyle(caret).display)
   const bs = getComputedStyle(band)
@@ -229,7 +238,7 @@ async function selectAllCss() {
   ok('select-all CSS: whole-sel band has visible outline', bs.boxShadow !== 'none' && bs.boxShadow.includes('inset'), bs.boxShadow)
   ok('select-all CSS: whole-sel band does not intercept clicks', bs.pointerEvents === 'none', bs.pointerEvents)
   content.classList.remove('whole-selected')
-  await frame()
+  await waitForFocusStyle('0.3')
   ok('select-all CSS: removing class restores focus dim + caret', getComputedStyle(blks[1]).opacity === '0.3' && getComputedStyle(caret).display !== 'none', `${getComputedStyle(blks[1]).opacity}/${getComputedStyle(caret).display}`)
   content.classList.remove('focus-mode')
   for (const el of [...content.querySelectorAll(':scope > *')]) el.remove()
@@ -276,6 +285,16 @@ async function main() {
 }
 
 async function extraPostTests() {
+  // 发布副本不回写编辑器，公众号去重外链，知乎保留链接。
+  const sampleHtml = '<div class="md-export-stage"><header class="pdf-head">文件名</header><div class="blk"><a href="https://example.org/a">甲</a> / <a href="https://example.org/a">乙</a><a href="file:///private/test">本地</a></div></div>'
+  const wechat = publicationHtml(sampleHtml,true)
+  const zhihu = publicationHtml(sampleHtml,false)
+  ok('publication merges duplicate external links', wechat.split('https://example.org/a').length === 2 && wechat.includes('参考链接') && !wechat.includes('<a '))
+  ok('publication keeps rich links when requested', zhihu.includes('href="https://example.org/a"') && !zhihu.includes('参考链接'))
+  ok('publication excludes local link targets and filename', !zhihu.includes('file:///private') && !wechat.includes('文件名'))
+  const card = quoteCanvas('摘录内容\n第二行','文章标题')
+  ok('quote card is high resolution PNG', card.width === 880 && card.toDataURL().startsWith('data:image/png'))
+
   // [[toc]] 只能替换真正的目录占位段落；代码块/行内代码里的 [[toc]] 必须保留
 {
   const ts = makeExportStage([
@@ -369,6 +388,78 @@ async function extraPostTests() {
   ok('native kbd [[x]] stays literal (no anchor)', !bs[1].querySelector('a.md-wikilink') && bs[1].querySelector('kbd').textContent === '[[x]]', bs[1].innerHTML)
   ok('real wikilink still becomes anchor', !!bs[2].querySelector('a.md-wikilink'), bs[2].innerHTML)
   ws.remove()
+}
+// 导出 HTML / 打印 iframe 清洗：raw HTML 的 script/iframe/on*/javascript: 必须剥掉
+{
+  // 离屏构造，不挂进文档：避免 onerror 在测试页里真的触发。
+  const xss = makeExportStage([
+    '<p data-src="0:44">安全 <img src="x" onerror="window.__xss=1"> 末尾</p>',
+    '<script>window.__xss2=1<\/script>',
+    '<svg onload="window.__xss3=1"><circle r="4"/></svg>',
+    '<iframe srcdoc="<script>window.__xss4=1<\/script>"></iframe>',
+    '<object data="x"></object><embed src="x">',
+    '<p><a href="javascript:window.__xss5=1" onclick="window.__xss6=1">点我</a> <a href="&#106;avascript:alert(1)">编码</a></p>',
+  ])
+  finalizeExportStage(xss, { sources: null, toc: [] })
+  const safeHtml = await stageDocumentHtml(xss, '清洗', 'A4', '16mm')
+  ok('export sanitize: strips script/iframe/object/embed', !/<script\b/i.test(safeHtml) && !/<iframe\b/i.test(safeHtml) && !/<object\b/i.test(safeHtml) && !/<embed\b/i.test(safeHtml), (safeHtml.match(/<(?:script|iframe|object|embed)\b[^>]*>/i) || [''])[0])
+  ok('export sanitize: strips all on* attributes', !/\son[a-z]+\s*=/i.test(safeHtml), (safeHtml.match(/\son[a-z]+\s*=/i) || [''])[0])
+  ok('export sanitize: strips javascript: URLs', !/javascript:/i.test(safeHtml), (safeHtml.match(/javascript:[^"'<>]*/i) || [''])[0])
+  ok('export sanitize: keeps visible text', safeHtml.includes('末尾') && safeHtml.includes('点我') && safeHtml.includes('编码'))
+  ok('export sanitize: exported html carries data-printing=1', /<html[^>]*data-printing="1"/.test(safeHtml))
+  ok('export sanitize: no xss side effects on test page', window.__xss === undefined && window.__xss2 === undefined)
+
+  // 保留公式/高亮/mermaid 样式/图片 data URL
+  const keep = makeExportStage([
+    '<p><span class="katex"><span class="katex-html">x</span></span></p>',
+    '<div class="md-mermaid"><svg><style>.node{fill:#fff}</style><g><rect class="node"/></g></svg></div>',
+    '<p><img src="data:image/png;base64,iVBORw0KGgo=" alt="图"></p>',
+    '<pre><code><span class="hl-keyword">const</span></code></pre>',
+  ])
+  const keepHtml = await stageDocumentHtml(keep, '保留', 'A4', '16mm')
+  ok('export sanitize: keeps katex/highlight/img data URL', keepHtml.includes('class="katex"') && keepHtml.includes('hl-keyword') && keepHtml.includes('data:image/png;base64,iVBORw0KGgo='))
+  ok('export sanitize: keeps mermaid svg + its style', keepHtml.includes('md-mermaid') && /<svg[\s\S]*?<style>\.node\{fill:#fff\}<\/style>/.test(keepHtml))
+
+  // 打印 iframe 同样清洗并带 data-printing
+  let printChecks = null
+  await new Promise((resolve) => {
+    printHtml('<html><head><style>@page{size:A4}</style></head><body><p onclick="window.__xss7=1">打印</p><script>window.__xss8=1<\/script></body></html>', (w) => {
+      const d = w.document
+      printChecks = {
+        hasScript: !!d.querySelector('script'),
+        hasOn: !!d.querySelector('[onclick]'),
+        hasPrinting: d.documentElement.dataset.printing === '1',
+        text: d.body?.textContent || '',
+        style: !!d.querySelector('style'),
+      }
+      resolve(null)
+    })
+    setTimeout(resolve, 1500)
+  })
+  ok('printHtml sanitize: strips script/on* but keeps style/content + data-printing', !!printChecks && !printChecks.hasScript && !printChecks.hasOn && printChecks.hasPrinting && printChecks.style && printChecks.text.includes('打印'), JSON.stringify(printChecks))
+}
+// 无逐块 sources 时 [[双链]] 仍要转换
+{
+  const ns = makeExportStage(['<p data-src="0:7">前 [[无源双链]] 后</p>'])
+  finalizeExportStage(ns)
+  const a = ns.querySelector('a.md-wikilink')
+  ok('finalizeExportStage without sources still converts wikilinks', !!a && a.dataset.wiki === '无源双链', ns.innerHTML)
+  ns.remove()
+}
+// 块内多张表：每张表各套自己的 colgroup 列宽
+{
+  const multiSrc = '<table><colgroup><col style="width:180px"><col style="width:220px"></colgroup><tr><th>a</th><th>b</th></tr><tr><td>1</td><td>2</td></tr></table>\n<table><colgroup><col style="width:130px"><col style="width:260px"></colgroup><tr><th>c</th><th>d</th></tr><tr><td>3</td><td>4</td></tr></table>'
+  const ms = makeExportStage([`<div data-src="0:${multiSrc.length}">${multiSrc}</div>`])
+  document.getElementById('content').appendChild(ms)
+  finalizeExportStage(ms, { sources: [multiSrc], toc: [] })
+  const tables = [...ms.querySelectorAll('table')]
+  const widths = tables.map((tb) => {
+    const cols = [...tb.querySelectorAll('colgroup col')]
+    const cells = cols.length ? cols : [...tb.querySelectorAll('th')]
+    return cells.map((c) => c.style.width).join(',')
+  })
+  ok('export applies colgroup widths to every table in a block', widths.length === 2 && widths[0] === '180px,220px' && widths[1] === '130px,260px', widths.join(' | '))
+  ms.remove()
 }
 // 公式不被导出后处理破坏：raw math 的 == / [[ ]] 必须原样交给 KaTeX
 {

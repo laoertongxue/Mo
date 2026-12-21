@@ -42,6 +42,11 @@ export function visualStartOffset(src: string, kind: number): number {
     const m = /^[ \t]*\|?[ \t]*/.exec(src)
     return m ? m[0].length : 0
   }
+  if (kind === 11 || kind === 12) {
+    // 脚注定义 `[^label]: ` / 引用式链接定义 `[label]: `：跳过定义标记，光标落进内容，避免第一键破坏定义。
+    const m = /^[ \t]*\[\^?[^\]\n]+\]:[ \t]*/.exec(src)
+    return m ? m[0].length : 0
+  }
   if (kind === 6) {
     // HTML 块：源码从 `<table>`/`<div>` 标签开头，raw 0 不可作为光标（一打字插进标签外把块拆坏）。
     // 落在第一个可见非空白字符的源码位置（标签/属性/注释由投影跳过，标签间换行是排版空白）；

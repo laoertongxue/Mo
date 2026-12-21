@@ -148,7 +148,14 @@ pub fn highlight_code(lang: &str, code: &str) -> String {
                 break;
             }
             let scope = stack.scopes.last().copied();
-            push_run(&mut run, &mut out, code, offset + pos, offset + end, class_of(scope));
+            push_run(
+                &mut run,
+                &mut out,
+                code,
+                offset + pos,
+                offset + end,
+                class_of(scope),
+            );
             if stack.apply(&op).is_err() {
                 return escape_html(code);
             }
@@ -210,11 +217,7 @@ fn push_run(
 }
 
 /// 吐出当前 run：一个 `<span class="hl-xxx">转义后的文本</span>`。
-fn flush_run(
-    run: &mut Option<(&'static str, usize, usize)>,
-    out: &mut String,
-    code: &str,
-) {
+fn flush_run(run: &mut Option<(&'static str, usize, usize)>, out: &mut String, code: &str) {
     let Some((class, start, end)) = run.take() else {
         return;
     };
@@ -302,7 +305,10 @@ mod tests {
     #[test]
     fn 能识别出关键字() {
         let html = highlight_code("rust", "fn main() {}");
-        assert!(html.contains("class=\"hl-keyword\""), "没认成关键字：{html}");
+        assert!(
+            html.contains("class=\"hl-keyword\""),
+            "没认成关键字：{html}"
+        );
     }
 
     /// 别名和正式名输出必须一样。
@@ -316,7 +322,10 @@ mod tests {
     #[test]
     fn 语言名带属性时取第一段() {
         let code = "fn main() {}";
-        assert_eq!(highlight_code("rust,ignore", code), highlight_code("rust", code));
+        assert_eq!(
+            highlight_code("rust,ignore", code),
+            highlight_code("rust", code)
+        );
         assert_eq!(
             highlight_code("js title=\"x\"", "var a = 1;"),
             highlight_code("js", "var a = 1;")
@@ -332,7 +341,10 @@ mod tests {
             html.matches("</span>").count(),
             "span 没有闭合：{html}"
         );
-        assert!(html.contains("<span class=\"hl-keyword\">let</span>"), "{html}");
+        assert!(
+            html.contains("<span class=\"hl-keyword\">let</span>"),
+            "{html}"
+        );
     }
 
     /// 纯文本语言不高亮。

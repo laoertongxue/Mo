@@ -135,7 +135,13 @@ pub fn search_with(
         return search_regex(editor, query, limit, flags);
     }
     if flags.case_sensitive {
-        return Ok(search_literal(editor, editor.doc.text(), query, limit, flags.whole_word));
+        return Ok(search_literal(
+            editor,
+            editor.doc.text(),
+            query,
+            limit,
+            flags.whole_word,
+        ));
     }
     let cap = if flags.whole_word { 0 } else { limit };
     let mut hits = search_doc(editor, query, cap);
@@ -212,13 +218,18 @@ fn search_regex(
                     break;
                 }
             }
-            from = if e > from { e } else { from + 1 };
+            from = if e > s {
+                e
+            } else {
+                next_char_boundary(text, s)
+            };
         } else {
-            let step = end.saturating_sub(64);
-            from = if step > from { step } else { end.max(from + 1) };
-            if from > text.len() {
-                break;
+            // 窗口向前滑动 64 字节的重叠区，但落点必须回到字符边界且不能原地打转。
+            let mut step = end.saturating_sub(64);
+            while step > from && !text.is_char_boundary(step) {
+                step -= 1;
             }
+            from = if step > from { step } else { end };
         }
     }
     if timed_out {
@@ -227,12 +238,29 @@ fn search_regex(
     Ok(hits)
 }
 
+/// `i` 之后的下一个字符边界（至少前进一个字符；到文末返回 `text.len()`）。
+fn next_char_boundary(text: &str, i: usize) -> usize {
+    let mut n = (i + 1).min(text.len());
+    while n < text.len() && !text.is_char_boundary(n) {
+        n += 1;
+    }
+    n
+}
+
 fn whole_word(text: &str, s: usize, e: usize) -> bool {
     if !text.is_char_boundary(s) || !text.is_char_boundary(e) {
         return false;
     }
-    let before = text[..s].chars().next_back().map(|c| !is_word(c)).unwrap_or(true);
-    let after = text[e..].chars().next().map(|c| !is_word(c)).unwrap_or(true);
+    let before = text[..s]
+        .chars()
+        .next_back()
+        .map(|c| !is_word(c))
+        .unwrap_or(true);
+    let after = text[e..]
+        .chars()
+        .next()
+        .map(|c| !is_word(c))
+        .unwrap_or(true);
     before && after
 }
 
@@ -270,7 +298,9 @@ pub fn search_vault(root: &std::path::Path, query: &str, limit: usize, gen: u64)
         if started.elapsed() > std::time::Duration::from_secs(2) || files >= 300 {
             break;
         }
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for ent in rd.flatten() {
             let path = ent.path();
             let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -285,14 +315,21 @@ pub fn search_vault(root: &std::path::Path, query: &str, limit: usize, gen: u64)
                 continue;
             }
             files += 1;
-            let Ok(meta) = std::fs::metadata(&path) else { continue };
+            let Ok(meta) = std::fs::metadata(&path) else {
+                continue;
+            };
             if meta.len() > 1_000_000 {
                 continue;
             }
-            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
             let lower = text.to_lowercase();
             if let Some(at) = lower.find(&needle) {
-                let line = text[..at].bytes().filter(|b| *b == b'\n').count() as u32 + 1;
+                // 小写串偏移不等于原文偏移（'İ' 小写后会变长），要映射回原文字符边界。
+                let mut back = BackMapper::new(&text);
+                let s = back.span(at, at + needle.len()).0;
+                let line = text[..s].bytes().filter(|b| *b == b'\n').count() as u32 + 1;
                 let preview: String = text
                     .lines()
                     .nth((line - 1) as usize)
@@ -446,7 +483,10 @@ mod tests {
         let at = DOC.find("第二段").unwrap();
         assert_eq!(hits[0].block, 1);
         assert_eq!(hits[0].u16_start, e.doc.byte_to_utf16(at) as u32);
-        assert_eq!(hits[0].u16_end, e.doc.byte_to_utf16(at + "第二段".len()) as u32);
+        assert_eq!(
+            hits[0].u16_end,
+            e.doc.byte_to_utf16(at + "第二段".len()) as u32
+        );
         assert_eq!(hits[0].line, 3);
     }
 
@@ -507,7 +547,10 @@ mod tests {
     #[test]
     fn 区分大小写不把全文转小写() {
         let e = ed("Hello hello\n");
-        let flags = SearchFlags { case_sensitive: true, ..SearchFlags::default() };
+        let flags = SearchFlags {
+            case_sensitive: true,
+            ..SearchFlags::default()
+        };
         let hits = search_with(&e, "Hello", 0, flags).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].u16_start, 0);
@@ -519,16 +562,55 @@ mod tests {
     #[test]
     fn 整词不命中词中() {
         let e = ed("hello hell\n");
-        let flags = SearchFlags { whole_word: true, ..SearchFlags::default() };
+        let flags = SearchFlags {
+            whole_word: true,
+            ..SearchFlags::default()
+        };
         let hits = search_with(&e, "hell", 0, flags).unwrap();
         assert_eq!(hits.len(), 1);
-        assert_eq!(&"hello hell"[hits[0].u16_start as usize..hits[0].u16_end as usize], "hell");
+        assert_eq!(
+            &"hello hell"[hits[0].u16_start as usize..hits[0].u16_end as usize],
+            "hell"
+        );
     }
 
     #[test]
     fn 坏正则返回错误() {
         let e = ed("a\n");
-        let flags = SearchFlags { regex: true, ..SearchFlags::default() };
+        let flags = SearchFlags {
+            regex: true,
+            ..SearchFlags::default()
+        };
         assert!(search_with(&e, "(", 0, flags).is_err());
+    }
+
+    #[test]
+    fn 正则零宽命中与无命中回退不会切到多字节字符中间() {
+        let flags = SearchFlags {
+            regex: true,
+            ..SearchFlags::default()
+        };
+        // 零宽命中后推进必须跨过整个中文字符，不能 from+1 落到字符中间。
+        let e = ed("中文中文\n");
+        assert!(search_with(&e, "a*", 0, flags).unwrap().is_empty());
+
+        // 超过 32KiB 窗口且无命中：回退 64 字节也要落在字符边界上。
+        let big = "中".repeat(20_000);
+        let e = ed(&big);
+        assert!(search_with(&e, "zzz", 0, flags).unwrap().is_empty());
+    }
+
+    #[test]
+    fn 笔记库搜索按原文字符边界算行号() {
+        let d = std::env::temp_dir().join(format!("md_vault_lower_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        // 'İ' 小写化后多出一个字节；命中偏移不能直接拿来切原文。
+        std::fs::write(d.join("a.md"), "İ\n中文\n").unwrap();
+        let hits = search_vault(&d, "中文", 0, begin_vault_search());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].line, 2);
+        assert_eq!(hits[0].preview, "中文");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

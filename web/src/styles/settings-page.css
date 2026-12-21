@@ -1,0 +1,173 @@
+/* ---- 应用设置完整页 ---- */
+.settings-page {
+  position: fixed;
+  inset: 0;
+  z-index: 75;
+  display: flex;
+  flex-direction: column;
+  background: var(--desk);
+  color: var(--fg);
+}
+
+.settings-page[hidden] {
+  display: none;
+}
+
+.settings-page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex: none;
+  height: 48px;
+  min-height: 48px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-bar);
+}
+
+.settings-page-head h1 {
+  margin: 0;
+  font-family: var(--md-font);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.settings-page-head p {
+  display: none;
+}
+
+.settings-page-close {
+  padding: 0;
+  font-size: 13px;
+  color: var(--fg-dim);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.settings-page-close:hover {
+  color: var(--fg);
+}
+
+.settings-shell {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.settings-nav {
+  flex: none;
+  width: 200px;
+  padding: 16px 10px;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+  background: var(--bg-outline);
+}
+
+.settings-nav-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 8px;
+  margin-bottom: 2px;
+  text-align: left;
+  color: var(--fg-dim);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.settings-nav-item:hover {
+  color: var(--fg);
+  background: transparent;
+}
+
+.settings-nav-item.active {
+  color: var(--fg);
+  background: var(--paper);
+  border: 0;
+  box-shadow: inset 2px 0 0 var(--fg);
+}
+
+.settings-nav-label {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.settings-nav-hint {
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--fg-faint);
+}
+
+.settings-content {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 28px 24px 40px;
+  background: var(--desk);
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+}
+
+.settings-category {
+  width: min(680px, 100%);
+  margin: 0 auto;
+  padding: clamp(20px, 3vw, 36px) clamp(20px, 4vw, 48px) 28px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+
+.settings-category[hidden] {
+  display: none;
+}
+
+.settings-category[data-category="export"] .settings-row { gap: 20px; padding: 14px 0; font-size: 14px; }
+.settings-category[data-category="export"] .settings-row select { width: 150px; max-width: 45%; font-size: 13px; padding: 6px 8px; }
+.settings-category[data-category="export"] .settings-group-label { font-size: 13px; letter-spacing: 0; color: var(--accent); }
+.settings-category[data-category="export"] .settings-group + .settings-group { margin-top: 26px; }
+.settings-category[data-category="export"] .settings-row .hint { font-size: 12px; margin-top: 4px; }
+.settings-category[data-category="export"] .page-help { color: var(--fg-dim); margin: 10px 0 0; font-size: 12px; line-height: 1.65; }
+
+.settings-category-head {
+  margin-bottom: 20px;
+}
+
+.settings-category-head h2 {
+  margin: 0;
+  font-family: var(--md-font);
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.settings-category-head p {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--fg-faint);
+}
+
+.settings-page-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex: none;
+  height: 48px;
+  min-height: 48px;
+  padding: 0 16px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-bar);
+}
+
+.settings-page-note {
+  font-size: 11.5px;
+  color: var(--fg-faint);
+}

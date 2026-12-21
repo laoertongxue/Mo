@@ -9,6 +9,7 @@
  * 把一个 1px 宽的 textarea 挪到渲染层光标处，候选窗就落在对的地方。
  */
 
+import { safeSuffixLength } from './editing.ts'
 import { ImeGuard, isEnterKey, type ProxyInputReason } from './ime'
 
 export type ProxyHandlers = {
@@ -65,15 +66,19 @@ export class Proxy {
     // keydown 可能给不出 key==='Enter'（WebKit+IME → Unidentified）；
     // 顺带记下 shift，供随后 beforeinput 兜底使用。
     let enterShift = false
+    let handledEnter = false
     ta.addEventListener('keydown', (e) => {
+      handledEnter = false
       if (isEnterKey(e)) enterShift = e.shiftKey
       if (h.onKey?.(e)) {
+        handledEnter = isEnterKey(e)
         e.preventDefault()
         e.stopPropagation()
       }
     })
+    ta.addEventListener('blur', () => { enterShift = handledEnter = false })
     ta.addEventListener('keyup', (e) => {
-      if (isEnterKey(e)) enterShift = false
+      if (isEnterKey(e)) enterShift = handledEnter = false
     })
 
     // textarea Enter → beforeinput insertLineBreak。
@@ -81,7 +86,9 @@ export class Proxy {
     ta.addEventListener('beforeinput', (e) => {
       if (this.ime.isComposing) return
       if (e.inputType !== 'insertLineBreak' && e.inputType !== 'insertParagraph') return
-      if (h.onEnter?.(enterShift)) e.preventDefault()
+      // 只去重同一次按键产生的 beforeinput，不能吞下下一次快速 Enter。
+      if (handledEnter || h.onEnter?.(enterShift)) e.preventDefault()
+      handledEnter = false
     })
 
     // textarea 里的方向键/Home/End 改的是 textarea 的选区 = 块内源码偏移，
@@ -193,6 +200,7 @@ export function diff(
   ) {
     s++
   }
+  s = safeSuffixLength(oldS, s)
   return { start: p, end: oldS.length - s, text: newS.slice(p, newS.length - s) }
 }
 

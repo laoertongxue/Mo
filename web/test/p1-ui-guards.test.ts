@@ -1,11 +1,13 @@
+import { appSource, uiSource, functionSource, styles } from './sources.ts'
 // P1-19 ~ P1-22 最小回归：标签页键盘/语义、+ 不随标签滚走、对比度 token、窄窗断点。
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { prepareSettingsForSave } from '../src/shell-flow.ts'
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-const ui = readFileSync(new URL('../src/ui.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+const ui = uiSource()
+const css = styles()
+const main = appSource()
 
 function between(src: string, a: string, b: string): string {
   const i = src.indexOf(a)
@@ -17,7 +19,7 @@ function between(src: string, a: string, b: string): string {
 
 // P1-19: 标签有 tab 语义、可聚焦，支持方向键/Enter/Delete；关闭是独立可访问按钮
 assert.ok(/id="tabs"[^>]*role="tablist"/.test(html), '#tabs needs role=tablist')
-const tabs = between(ui, 'export function renderTabs(', '/** 查找替换面板的回调。 */')
+const tabs = functionSource('ui/tabs', 'renderTabs')
 assert.ok(/setAttribute\('role', 'tab'\)/.test(tabs), 'tab needs role=tab')
 assert.ok(/aria-selected/.test(tabs), 'tab needs aria-selected')
 assert.ok(/tabIndex/.test(tabs), 'tab needs roving tabindex')
@@ -52,7 +54,16 @@ function closeBtnTextOk(s: string): boolean {
   return /textContent = '关闭'/.test(s) && /放弃本次修改并关闭/.test(s) && !/保存并关闭/.test(s)
 }
 // P1-07: 保存设置不能被旧 notes_root 覆盖
-assert.ok(/prepareSettingsForSave\(s, settings\)/.test(main), 'saveSettings must use prepareSettingsForSave')
-assert.equal(/s\.notes_root = settings\.notes_root/.test(main), false, 'saveSettings still overwrites notes_root')
+const saveSettings = functionSource('settings/controller', 'saveSettings')
+assert.ok(/settings = prepareSettingsForSave\(s, configState\.settings\)/.test(saveSettings), 'saveSettings must use prepareSettingsForSave')
+assert.equal(/s\.notes_root = configState\.settings\.notes_root/.test(saveSettings), false, 'saveSettings still overwrites notes_root')
+// 行为测试：合并函数保留新 notes_root、继承旧 recent
+const merged = prepareSettingsForSave(
+  { recent: ['/stale.md'], notes_root: '/vault-new', autosave_secs: 10 },
+  { recent: ['/old.md'], notes_root: '/vault-old' },
+)
+assert.equal(merged.notes_root, '/vault-new')
+assert.deepEqual(merged.recent, ['/old.md'])
+assert.equal(merged.autosave_secs, 10)
 
 console.log('p1-ui-guards ok')

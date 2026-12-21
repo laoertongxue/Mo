@@ -1,0 +1,134 @@
+import type { SettingsPanelHandlers, SettingsPrefs } from './types'
+import { group, hintEl, rowEl, switchEl, syncReadingSelect } from './controls'
+
+export function createAppearance(h: SettingsPanelHandlers, prefs: SettingsPrefs) {
+  // ---- 应用设置 / 外观：只保留阅读排版（配色固定，跟 ivyNote 一致）----
+  const gAppearance = group('阅读排版')
+  const readBox = document.createElement('div')
+  readBox.id = 'reading-in-appearance'
+  const readNote = document.createElement('p')
+  readNote.className = 'settings-note'
+  readNote.textContent = '只改当前这篇，马上生效，不跟应用设置一起保存。配色固定使用浅色。'
+  const fontSeg = document.createElement('div')
+  fontSeg.className = 'reading-font-seg'
+  fontSeg.setAttribute('role', 'group')
+  fontSeg.setAttribute('aria-label', '正文字号')
+  const fontButtons: { value: number; el: HTMLButtonElement }[] = []
+  for (const [value, label] of [
+    [15, '小'],
+    [16.5, '标准'],
+    [18, '大'],
+    [20, '特大'],
+  ] as const) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.textContent = label
+    b.setAttribute('aria-pressed', 'false')
+    b.onclick = () => {
+      h.onSetReading({ ...h.onGetReading(), fontSize: value })
+      paintReading()
+    }
+    fontSeg.appendChild(b)
+    fontButtons.push({ value, el: b })
+  }
+  const widthSel = document.createElement('select')
+  widthSel.setAttribute('aria-label', '版心宽度')
+  for (const w of [680, 744, 820]) {
+    const o = document.createElement('option')
+    o.value = String(w)
+    o.textContent = `版心 ${w}`
+    widthSel.appendChild(o)
+  }
+  widthSel.onchange = () => {
+    h.onSetReading({ ...h.onGetReading(), colWidth: Number(widthSel.value) })
+    paintReading()
+  }
+  const faceSel = document.createElement('select')
+  faceSel.setAttribute('aria-label', '正文字体')
+  for (const [value, label] of [
+    ['', '默认字体'],
+    ['Songti SC, SimSun, serif', '宋体'],
+    ['Georgia, "Iowan Old Style", serif', 'Georgia'],
+    ['Palatino, "Palatino Linotype", serif', '帕拉提诺'],
+    ['ui-sans-serif, sans-serif', '黑体'],
+  ] as const) {
+    const o = document.createElement('option')
+    o.value = value
+    o.textContent = label
+    faceSel.appendChild(o)
+  }
+  faceSel.onchange = () => {
+    h.onSetReading({ ...h.onGetReading(), fontFamily: faceSel.value })
+    paintReading()
+  }
+  const lhSel = document.createElement('select')
+  lhSel.setAttribute('aria-label', '行距')
+  for (const n of [1.4, 1.6, 1.8, 2, 2.2]) {
+    const o = document.createElement('option')
+    o.value = String(n)
+    o.textContent = `行距 ${n}`
+    lhSel.appendChild(o)
+  }
+  lhSel.onchange = () => {
+    h.onSetReading({ ...h.onGetReading(), lineHeight: Number(lhSel.value) })
+    paintReading()
+  }
+  const gapSel = document.createElement('select')
+  gapSel.setAttribute('aria-label', '段间距')
+  for (const n of [8, 12, 18, 24, 32]) {
+    const o = document.createElement('option')
+    o.value = String(n)
+    o.textContent = `段距 ${n}`
+    gapSel.appendChild(o)
+  }
+  gapSel.onchange = () => {
+    h.onSetReading({ ...h.onGetReading(), paraGap: Number(gapSel.value) })
+    paintReading()
+  }
+  function paintReading(): void {
+    const r = h.onGetReading()
+    for (const b of fontButtons) {
+      const on = b.value === r.fontSize
+      b.el.classList.toggle('on', on)
+      b.el.setAttribute('aria-pressed', on ? 'true' : 'false')
+    }
+    syncReadingSelect(widthSel, String(r.colWidth), `当前 ${r.colWidth}px`)
+    const face = r.fontFamily || ''
+    syncReadingSelect(faceSel, face, face ? `当前字体（${face.split(',')[0]?.trim()}）` : '当前字体')
+    const lh = Number.isFinite(r.lineHeight) ? r.lineHeight : 1.8
+    syncReadingSelect(lhSel, String(lh), `当前行距 ${lh}`)
+    const gap = Number.isFinite(r.paraGap) ? r.paraGap : 18
+    syncReadingSelect(gapSel, String(gap), `当前段距 ${gap}`)
+  }
+  readBox.append(readNote, faceSel, fontSeg, lhSel, gapSel, widthSel)
+  gAppearance.appendChild(readBox)
+
+  // ---- 外观 / 工作区 ----
+  const gWorkspace = group('窗口布局')
+  const sidebarSwitch = switchEl(
+    '显示书架',
+    () => prefs.showSidebar,
+    (v) => {
+      prefs.showSidebar = v
+      h.onPrefsChange(prefs)
+    },
+  )
+  gWorkspace.appendChild(
+    rowEl(
+      '显示书架',
+      hintEl('左侧笔记树；关闭即简洁模式，只留正文。大纲在右侧停靠栏，用编辑器右上角的大纲图标打开。'),
+      sidebarSwitch,
+    ),
+  )
+  const statusbarSwitch = switchEl(
+    '显示状态栏',
+    () => prefs.showStatusbar,
+    (v) => {
+      prefs.showStatusbar = v
+      h.onPrefsChange(prefs)
+    },
+  )
+  gWorkspace.appendChild(rowEl('显示状态栏', hintEl('底部字数与模式'), statusbarSwitch))
+
+  return { gAppearance, gWorkspace, sidebarSwitch, statusbarSwitch, paintReading }
+}

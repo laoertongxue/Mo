@@ -1,0 +1,271 @@
+import { selection, editorState, enqueueTabEdit } from './session'
+import { blockMeta, eolOf } from './block-source'
+import { proxy } from './instance'
+import { configState } from '../settings/preferences'
+import { renderStats, reportFailure } from '../app/status'
+import { ensureWikiNotes } from './completion'
+import { openDoc } from '../documents/open'
+import { tid, cur, docState, tabs } from '../documents/session'
+import { markImageFail } from './images'
+import { invoke } from '@tauri-apps/api/core'
+import { focusInForeignField, modalLayerOpen, hasEditorSelection } from './focus'
+import { readOnly } from './modes'
+import { linkSelection } from '../writing'
+import { smallSelection } from './selection-tools'
+import { replaceEditorText, insertClipboard, pickImage } from './clipboard'
+import { replaceSpan } from './replace-selection'
+import { uploadQueue } from '../sync/uploads'
+import type { SavedImage, EditOut } from '../app/types'
+import { applyEdit } from './patch'
+import { syncSourceView } from './source'
+
+// --- M5 图片：粘贴 / 拖入 -----------------------------------------------
+
+/**
+ * 相对路径的图片按文档所在目录去读。
+ * 字节由 Rust 返回，并且必须落在这个目录里。不用 asset 协议：它的范围放开后收不回来。
+ */
+/** 远程图原样留着。单字母加冒号（`C:`）是盘符，不是 scheme。 */
+function remoteImage(src: string): boolean {
+  return /^[a-zA-Z][a-zA-Z0-9+.-]+:/.test(src) || src.startsWith('//')
+}
+
+function assetImage(src: string): boolean {
+  return /^asset:/i.test(src) || /^https?:\/\/asset\.localhost\b/i.test(src)
+}
+
+/**
+ * 图片字节缓存（按 标签 + 文档路径 + 图片路径）。
+ *
+ * 块每次重新挂载都会走 `resolveLocalImages`：不缓存的话，同一张图要被 Rust 读一次、
+ * 再序列化成 JSON 数组传过来、再编一次 blob（2 MB 的图 ≈ 7 MB JSON 文本，解析就要几十毫秒）。
+ * 缓存后每张图只付一次，块重挂载直接复用字节。
+ *
+ * 键里带**文档路径**：同一个标签可以换文档（`openDoc(path, false)` 复用当前标签），
+ * 只按「标签 + 图片路径」键的话，另一篇文档里同名相对路径的图片会串过来。
+ *
+ * 缓存的是**字节**不是 blob URL：块卸载时 `virtual.ts` 会 revoke 掉那个 URL，
+ * 缓存 URL 的话重新挂载就会拿到一个已失效的地址（图片变裂图）。
+ */
+const imgBytes = new Map<string, Uint8Array<ArrayBuffer>>()
+
+export async function openWikilink(title: string): Promise<void> {
+  const q = title.trim()
+  if (!q) return
+  if (!configState.settings.notes_root) {
+    renderStats('还没有笔记库。选择一个文件夹后，才能打开双链。')
+    return
+  }
+  const notes = await ensureWikiNotes()
+  const lower = q.toLowerCase()
+  const hit =
+    notes.find((n) => n.title.toLowerCase() === lower) ||
+    notes.find((n) => (n.path.split(/[\\/]/).pop() || '').replace(/\.md$/i, '').toLowerCase() === lower) ||
+    notes.find((n) => n.title.toLowerCase().includes(lower))
+  if (!hit?.path) {
+    renderStats(`未找到笔记「${q}」`)
+    return
+  }
+  await openDoc(hit.path, true)
+}
+
+export async function resolveLocalImages(el: HTMLElement, index?: number): Promise<void> {
+  const imgs = el.querySelectorAll<HTMLImageElement>('img[src]')
+  if (imgs.length === 0) return
+  const tab = tid()
+  const docPath = cur()?.path ?? ''
+  for (const img of imgs) {
+    img.removeAttribute('srcset')
+    const src = img.getAttribute('src') ?? ''
+    if (!src) continue
+    img.dataset.rel = src
+    if (assetImage(src)) {
+      markImageFail(img)
+      continue
+    }
+    if (remoteImage(src)) {
+      img.addEventListener('error', () => markImageFail(img), { once: true })
+      continue
+    }
+    img.removeAttribute('src')
+    if (tab !== docState.curId || !img.isConnected) continue
+    try {
+      const key = `${tab}\u0000${docPath}\u0000${src}`
+      let bytes = imgBytes.get(key)
+      if (!bytes) {
+        const raw = await invoke<ArrayBuffer | number[]>('read_doc_image', { tab, src })
+        // Rust 回的是原始字节 → ArrayBuffer；数字数组是旧路径的兜底（慢但能用）。
+        // 两种都不是 → 直接报错，别悄悄画一张空图。
+        if (!(raw instanceof ArrayBuffer) && !Array.isArray(raw)) {
+          throw new Error(`图片没有拿到字节：${typeof raw}`)
+        }
+        bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw)
+        imgBytes.set(key, bytes)
+      }
+      if (tab !== docState.curId || !img.isConnected) continue
+      const url = URL.createObjectURL(new Blob([bytes]))
+      img.dataset.blob = url
+      img.src = url
+      if (index !== undefined) {
+        img.addEventListener(
+          'load',
+          () => {
+            // 加载期间块索引可能被 spliceBlocks 平移：按当前 .blk 的 data-index 重量。
+            const live = Number((img.closest('.blk') as HTMLElement | null)?.dataset.index ?? index)
+            if (Number.isFinite(live)) editorState.v.remeasure(live)
+          },
+          { once: true },
+        )
+      }
+    } catch (e) {
+      markImageFail(img)
+      console.warn('读取本地图片失败', src, e)
+    }
+  }
+}
+
+/** 关掉标签时回收它读过的图片字节（内存里那份）。 */
+export function dropImgBytes(tab: string): void {
+  for (const k of imgBytes.keys()) {
+    if (!k.startsWith(`${tab}\u0000`)) continue
+    imgBytes.delete(k)
+  }
+}
+
+/** 等一批图片加载完（不等的话导出的 PNG 里是空白）。 */
+export async function waitImages(el: HTMLElement, timeout = 3000): Promise<void> {
+  await Promise.all(
+    [...el.querySelectorAll('img')].map((im) =>
+      im.complete
+        ? null
+        : new Promise((r) => {
+            im.addEventListener('load', () => r(null), { once: true })
+            im.addEventListener('error', () => r(null), { once: true })
+            setTimeout(() => r(null), timeout)
+          }),
+    ),
+  )
+}
+
+/** 粘贴：图片仍存盘；网页 / Word 的 HTML 转成 Markdown 再插入。 */
+document.addEventListener('paste', (e) => {
+  if (focusInForeignField()) return
+  const data = e.clipboardData
+  if (!data) return
+  if (readOnly || proxy.ime.isComposing || editorState.srcComposing || modalLayerOpen()) return
+  const items = data.items
+  if (items) {
+    for (const it of items) {
+      if (!it.type.startsWith('image/')) continue
+      const f = it.getAsFile()
+      if (!f) continue
+      e.preventDefault()
+      void insertImage(f)
+      return
+    }
+  }
+  if (hasEditorSelection()) {
+    const linked = linkSelection(smallSelection() ?? '', data.getData('text/plain'))
+    if (linked) {
+      e.preventDefault()
+      void replaceEditorText(linked)
+      return
+    }
+  }
+  const html = data.getData('text/html')
+  if (!html) {
+    if (selection.spanSel) {
+      e.preventDefault()
+      void replaceSpan(data.getData('text/plain'))
+    }
+    return
+  }
+  e.preventDefault()
+  const plain = data.getData('text/plain')
+  void insertClipboard(html, plain)
+})
+
+/** 拖进来的图片文件 → 存盘 → 插入 markdown。 */
+document.addEventListener('drop', (e) => {
+  const files = e.dataTransfer?.files
+  if (!files || files.length === 0) return
+  const img = [...files].find((f) => f.type.startsWith('image/'))
+  if (!img) return
+  e.preventDefault()
+  void insertImage(img)
+})
+
+/** 存图片 + 在光标处插入 `![name](rel)`。 */
+export async function insertImage(file: File) {
+  // 首个 await 前捕获目标：读文件/上传/存图期间切标签不能把图片和 Markdown 写到新标签。
+  const target = {
+    tab: tid(),
+    block: editorState.activeBlock,
+    caret: editorState.caretRaw,
+    whole: editorState.wholeDoc,
+  }
+  try {
+    const buf = new Uint8Array(await file.arrayBuffer())
+    const ext = (file.name.split('.').pop() || 'png').toLowerCase()
+    const alt = file.name.replace(/\.[^.]+$/, '')
+    // 配了 S3 且允许自动上传 → 传上去，markdown 里写公开 URL；
+    // 否则存到文档旁边，写相对路径。
+    if (configState.settings.s3.endpoint && configState.prefs.autoUpload) {
+      const url = await uploadQueue().enqueue(file.name, buf, file.type || 'image/png')
+      await insertAtCaret(`![${alt}](${url})`, target)
+      renderStats(`图片已上传 · ${url}`)
+      return
+    }
+    const saved = await invoke<SavedImage>('save_image', {
+      tab: target.tab,
+      bytes: buf,
+      ext,
+      folder: configState.settings.image_folder || '',
+    })
+    await insertAtCaret(`![${alt}](${saved.rel_path})`, target)
+    renderStats(`图片已保存 · ${saved.abs_path}`)
+  } catch (e) {
+    reportFailure(`图片插入失败：${String(e).replace(/^Error:\s*/, '')}`, {
+      label: '重新选择',
+      run: () => pickImage(),
+    })
+  }
+}
+
+/** 在光标处插入一段文本（走同一条 edit 路径）。调用方可显式传入首个 await 前捕获的目标。 */
+async function insertAtCaret(
+  text: string,
+  target: { tab: string; block: number; caret: number; whole: boolean } = {
+    tab: tid(),
+    block: editorState.activeBlock,
+    caret: editorState.caretRaw,
+    whole: editorState.wholeDoc,
+  },
+) {
+  const { tab, block, caret, whole } = target
+  editorState.lastEdit = enqueueTabEdit(tab, async () => {
+    const t = tabs.find((x) => x.id === tab)
+    if (block < 0 || whole) {
+      const base = t?.fullRaw ?? ''
+      const at = Math.max(0, Math.min(caret, base.length))
+      const out = await invoke<EditOut>('edit', { tab, start: at, end: at, text })
+      if (t) t.fullRaw = base.slice(0, at) + text + base.slice(at)
+      applyEdit(out, false, tab)
+      await syncSourceView(tab)
+      return
+    }
+    const meta = blockMeta(tab, block)
+    const raw = tab === docState.curId && !whole ? editorState.activeRaw : (t?.activeRaw ?? '')
+    if (!meta) return
+    const at = meta.u16_start + caret
+    const out = await invoke<EditOut>('edit', {
+      tab,
+      start: at,
+      end: at,
+      text: `\n${text}\n`.replace(/\n/g, eolOf(raw)),
+    })
+    applyEdit(out, false, tab)
+    await syncSourceView(tab)
+  })
+  await editorState.lastEdit
+}

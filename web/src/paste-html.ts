@@ -84,7 +84,7 @@ function render(node: Node): string {
         '\n'
       )
     case 'UL':
-      return '\n' + list(el, (i, text) => `- ${text}`, false) + '\n'
+      return '\n' + list(el, (_, text) => `- ${text}`, false) + '\n'
     case 'OL':
       return '\n' + list(el, (i, text) => `${i + 1}. ${text}`, true) + '\n'
     case 'LI':

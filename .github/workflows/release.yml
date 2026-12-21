@@ -3,14 +3,15 @@
 # 触发：push 一个 v* tag（例如 v0.1.0）
 # 流程：三平台出安装包 → 归一化文件名 → 上传成 artifact → 合并后创建 GitHub Release
 #
-# ⚠ 签名说明：本仓库目前**没有**代码签名证书。
-#    没配置下面的 secret 时，流程照常出包，只是产物是**未签名**的（不会因此失败）：
-#      - macOS：首次打开在访达里对应用点右键，选「打开」，再点「打开」
+# ⚠ 签名说明：按证书配置分支处理。
+#    没配置下面的 secret 时，macOS 用 ad hoc 签名，Windows 不签名：
+#      - macOS：未公证，系统可能阻止首次启动
 #      - Windows：会弹 SmartScreen「未知发布者」警告
 #    需要哪些 secret、怎么配，见本文件的环境变量说明。
 name: Release
 
 on:
+  workflow_dispatch: # 仅生成各平台安装包，保留为 Actions 产物
   push:
     tags:
       - 'v*'
@@ -19,8 +20,26 @@ permissions:
   contents: write
 
 jobs:
+  # 轻量前置：tag 必须和 package.json 版本对得上，打错 tag 不必等四平台跑完才失败
+  verify:
+    name: 校验 tag 与版本号
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 校验 tag 与版本号一致
+        shell: bash
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          echo "tag=$GITHUB_REF_NAME version=$version"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            test "$GITHUB_REF_NAME" = "v$version"
+          fi
+          node -e 'const v = require("./package.json").version; if (v !== require("./src-tauri/tauri.conf.json").version || v !== require("./package-lock.json").version) process.exit(1)'
+          grep -Fx "version = \"$version\"" src-tauri/Cargo.toml
+
   build:
     name: 打包 ${{ matrix.os }}
+    needs: verify
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -59,6 +78,9 @@ jobs:
       - name: 前端构建
         run: npm run build
 
+      - name: 前端单元测试
+        run: npm test
+
       - name: 安装 Linux 依赖
         if: runner.os == 'Linux'
         run: |
@@ -67,12 +89,15 @@ jobs:
           # AppImage 运行时依赖 FUSE：Ubuntu 24.04 上包名是 libfuse2t64，22.04 上是 libfuse2
           sudo apt-get install -y libfuse2t64 || sudo apt-get install -y libfuse2 || true
 
+      - name: Rust 单元测试（发版前门禁）
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+
       - name: 打包（Linux）
         if: runner.os == 'Linux'
         run: npx tauri build --bundles "deb,appimage"
 
       # 配了 APPLE_* secret 时，tauri 会自己导入证书 → 签名 → notarytool 公证；
-      # 没配就是未签名包，不影响出包。
+      # 没配时由 tauri.conf.json 对整个应用包执行 ad hoc 签名。
       # 只注入**非空**的变量：secret 不存在时 GitHub 会给出一个空字符串，
       # 而 tauri 是用 env::var 判断有没有配置的，空字符串会被当成"已配置"而直接构建失败。
       - name: 注入 Apple 签名环境变量（仅在配置了证书时）
@@ -92,7 +117,16 @@ jobs:
 
       - name: 打包（macOS）
         if: runner.os == 'macOS'
-        run: npx tauri build --bundles dmg
+        shell: bash
+        run: |
+          if [ "$HAS_APPLE_CERT" = true ]; then
+            : "${APPLE_SIGNING_IDENTITY:?缺少 Apple 签名身份}"
+            : "${APPLE_ID:?缺少公证账号}" "${APPLE_PASSWORD:?缺少公证密码}" "${APPLE_TEAM_ID:?缺少团队 ID}"
+            config=$(node -p 'JSON.stringify({bundle:{macOS:{signingIdentity:process.env.APPLE_SIGNING_IDENTITY}}})')
+            npx tauri build --bundles dmg --config "$config"
+          else
+            npx tauri build --bundles dmg
+          fi
 
       # MSI 是通用安装包；NSIS 是带安装选项（快捷方式/关联/右键菜单）的自定义安装器。
       # nsis_tauri_utils.dll 会被 Defender 误报隔离，所以必须走 scripts/build-nsis.ps1：
@@ -112,9 +146,9 @@ jobs:
           if ($exe.Length -lt 1MB) { throw "NSIS 安装器体积异常：$($exe.Length)" }
           Write-Host "NSIS ok: $($exe.FullName) ($([math]::Round($exe.Length / 1MB, 2)) MiB)"
 
-      # MSI 出来后再用 signtool 签名：tauri.conf.json 里的 bundle.windows.certificateThumbprint
+      # MSI 与 NSIS 安装器都签名：tauri.conf.json 里的 bundle.windows.certificateThumbprint
       # 走的是「证书装在系统证书库里」的路子，CI 里用 PFX 更省事。
-      - name: 签名 MSI（仅在配置了证书时）
+      - name: 签名 Windows 产物（MSI + NSIS，仅在配置了证书时）
         if: runner.os == 'Windows' && env.HAS_WIN_CERT == 'true'
         shell: pwsh
         env:
@@ -126,16 +160,17 @@ jobs:
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
           $msi = Get-ChildItem 'src-tauri\target\release\bundle\msi\*.msi' | Select-Object -First 1
           if ($null -eq $msi) { throw '没找到 MSI 产物' }
-          $signArgs = @('sign', '/fd', 'sha256', '/td', 'sha256', '/tr', 'http://timestamp.digeststamps.com', '/f', $pfx)
-          if ($env:PFX_PASSWORD) { $signArgs += @('/p', $env:PFX_PASSWORD) }
-          $signArgs += $msi.FullName
-          & signtool @signArgs
-          if ($LASTEXITCODE -ne 0) { throw "signtool 失败，退出码 $LASTEXITCODE" }
-          & signtool verify /pa $msi.FullName
-
-      - name: 校验签名（仅在配置了证书时）
-        if: runner.os == 'macOS' && env.HAS_APPLE_CERT == 'true'
-        run: codesign -dv --verbose=4 "src-tauri/target/release/bundle/macos/Mo.app"
+          $exe = Get-ChildItem 'src-tauri\target\release\bundle\nsis\*.exe' | Where-Object { $_.Name -notmatch 'uninstall' } | Select-Object -First 1
+          if ($null -eq $exe) { throw '没找到 NSIS 安装器产物' }
+          foreach ($target in @($msi, $exe)) {
+            $signArgs = @('sign', '/fd', 'sha256', '/td', 'sha256', '/tr', 'http://timestamp.digeststamps.com', '/f', $pfx)
+            if ($env:PFX_PASSWORD) { $signArgs += @('/p', $env:PFX_PASSWORD) }
+            $signArgs += $target.FullName
+            & signtool @signArgs
+            if ($LASTEXITCODE -ne 0) { throw "signtool 失败（$($target.Name)），退出码 $LASTEXITCODE" }
+            & signtool verify /pa $target.FullName
+            if ($LASTEXITCODE -ne 0) { throw "signtool verify 失败（$($target.Name)），退出码 $LASTEXITCODE" }
+          }
 
       # 产物名归一化成带版本号的格式（Release 里挂的是这些名字）
       - name: 归一化文件名
@@ -164,6 +199,20 @@ jobs:
           console.log(fs.readdirSync(out).join(" "));
           '
 
+      - name: 公证最终 DMG（已配置证书）
+        if: runner.os == 'macOS' && env.HAS_APPLE_CERT == 'true'
+        shell: bash
+        run: |
+          dmg=(dist/*.dmg)
+          [[ ${#dmg[@]} == 1 && -s "${dmg[0]}" ]]
+          xcrun notarytool submit "${dmg[0]}" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+          xcrun stapler staple "${dmg[0]}"
+
+      - name: 挂载最终 DMG，检查应用签名、公证和启动
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash scripts/verify-dmg.sh dist/*.dmg
+
       - uses: actions/upload-artifact@v4
         with:
           name: Mo-${{ matrix.os }}-${{ steps.ver.outputs.version }}
@@ -171,19 +220,12 @@ jobs:
           if-no-files-found: error
 
   release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     name: 创建 Release
     needs: build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      # tag 必须和 package.json 的版本对得上，否则发出去的包名会骗人
-      - name: 校验 tag 与版本号一致
-        shell: bash
-        run: |
-          version=$(node -p 'require("./package.json").version')
-          echo "tag=$GITHUB_REF_NAME version=$version"
-          test "$GITHUB_REF_NAME" = "v$version"
 
       - uses: actions/download-artifact@v4
         with:
@@ -193,14 +235,20 @@ jobs:
       - name: 生成 Release 说明
         shell: bash
         env:
-          SIGNED: ${{ secrets.APPLE_CERTIFICATE != '' }}
+          HAS_APPLE_RESULT: ${{ secrets.APPLE_CERTIFICATE != '' }}
+          HAS_WIN_RESULT: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' }}
         run: |
-          if [ "$SIGNED" = "true" ]; then
-            note="macOS 产物已签名并完成公证。"
+          if [ "$HAS_APPLE_RESULT" = "true" ]; then
+            mac="macOS 应用已通过 Developer ID 签名校验，应用和 DMG 均已验证公证票据。"
           else
-            note="> 仓库暂未配置代码签名证书：macOS 产物**未签名**。首次打开时，在访达里对应用点右键，选「打开」，再点「打开」。Windows 产物会弹 SmartScreen 警告。"
+            mac="macOS 应用使用 ad hoc 本地签名，未使用 Developer ID 签名或公证，系统可能阻止首次打开。"
           fi
-          printf '%s\n\n%s\n' "由 GitHub Actions 自动发布（见 .github/workflows/release.yml）。" "$note" > NOTES.md
+          if [ "$HAS_WIN_RESULT" = "true" ]; then
+            win="Windows 产物（MSI 与 NSIS 安装器）已签名。"
+          else
+            win="Windows 产物**未签名**，会弹 SmartScreen「未知发布者」警告。"
+          fi
+          printf '%s\n\n%s\n%s\n' "由 GitHub Actions 自动发布（见 .github/workflows/release.yml）。" "$mac" "$win" > NOTES.md
 
       - uses: softprops/action-gh-release@v2
         with:

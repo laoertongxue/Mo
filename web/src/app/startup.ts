@@ -1,0 +1,427 @@
+import { requireActions } from './connect'
+import { baseCommands, commandPalette } from './palette'
+import { elementsOf, scroller, spacer, content } from './dom'
+import { sourceOf } from '../editor/block-source'
+import { wireProxy } from '../editor/proxy-input'
+import { proxy } from '../editor/instance'
+import { applySettings, settingsPanel, openSettings } from '../settings/controller'
+import { configState } from '../settings/preferences'
+import { invoke } from '@tauri-apps/api/core'
+import type { Settings } from '../ui'
+import { applyRevealPhrase } from './help'
+import { resolveStartupSource } from '../shell-flow'
+import { editorState } from '../editor/session'
+import { Virtualizer } from '../virtual'
+import { restoreDetailsOpen } from '../editor/details'
+import { focusMode, toggleFocusMode, toggleTypewriterMode, toggleZenMode } from '../editor/modes'
+import { renderMath } from '../render-math'
+import { renderDiagrams } from '../render-diagram'
+import { resolveLocalImages } from '../editor/media'
+import { activateBlock } from '../editor/activation'
+import { enhanceWikilinks } from '../render-post'
+import { wireFrontMatter } from '../editor/front-matter'
+import { foldEqIn } from '../eq-fold'
+import { applyImageWidths } from '../editor/images'
+import { isTable, isHtmlTable } from '../markup-edit'
+import { annotateHtmlTables, applyTableWidths } from '../table-dom'
+import { wireTable } from '../editor/tables'
+import { wireDocAnchors, wireBlockGrip, wireLinkHints, fillLiveToc } from '../editor/blocks'
+import { paintFindMarks } from '../editor/find-marks'
+import { scheduleSpellSoon } from '../editor/spelling'
+import { relayoutSoon, syncSrcButtons, syncTopbarHeight } from './layout'
+import { tid, docState } from '../documents/session'
+import { editTimings, beginEmptyEdit } from '../editor/typing'
+import { autosaveSecs, autosaveTimer } from '../documents/drafts'
+import { openDoc, newDoc } from '../documents/open'
+import type { DocMeta } from './types'
+import { reportFailure, renderStats, statusState, updateDocInfo, updateDocStats, updateDirtyUI } from './status'
+import { wireInput } from '../editor/input'
+import { paintShortcutChrome } from './shortcuts'
+import { library, sidebarSearchEl, backlinksPanel, outlinePanel } from '../library/sidebar'
+import { refreshLibrary } from '../library/notes'
+import { openManyPaths } from '../documents/files'
+import {
+  readingPanel,
+  readingDocked,
+  applyReadingDock,
+  syncReadingDockForWidth,
+  positionReadingPanel,
+} from '../settings/reading-panel'
+import { searchPanel } from '../editor/search'
+import { exportPanel } from '../export/document'
+import { historyPanel, trashPanel } from '../documents/history'
+import { uploadPanel } from '../sync/uploads'
+import { ctxMenu } from '../editor/context-menu'
+import { wireSidebarChrome, applyPrefs, setSidebarTab } from './sidebar'
+import { wireWelcome, updateWelcome, welcomeState } from './welcome'
+import { listenOpenRequests, listenClose, listenDragDrop } from './desktop'
+import { renderTabBar } from '../documents/tabs'
+import { handleEnter } from '../editor/keyboard'
+import { median, p95 } from '../diagnostics/metrics'
+import { openMindmap, openPresent } from './views'
+import { setOutline } from '../library/outline'
+import { toggleSourceMode, toggleSplitPreview } from '../editor/source'
+
+// --- 打开 ---------------------------------------------------------------
+
+export async function main() {
+  requireActions()
+  wireProxy()
+  // macOS WKWebView：代理 opacity:0 压 CJK 方块光标；WebView2 不加，避免候选窗错位。
+  {
+    const ua = navigator.userAgent
+    if (/AppleWebKit/i.test(ua) && !/Chrome|Chromium|Edg\//i.test(ua)) {
+      document.documentElement.classList.add('md-webkit')
+    }
+  }
+  configState.settings = await invoke<Settings>('load_settings')
+  // 兼容旧版仅保存在 WebView 偏好的隐私开关。任一侧关闭时优先保护历史。
+  if (configState.settings.recent_hidden) configState.prefs.recordRecent = false
+  if (!configState.prefs.recordRecent) {
+    sessionStorage.removeItem('md-path')
+    if (!configState.settings.recent_hidden) {
+      configState.settings.recent_hidden = true
+      await invoke('save_settings', {settings: configState.settings})
+        .then(() => invoke('refresh_app_menu'))
+        .catch(() => reportFailure('最近文件菜单隐藏失败，请在设置中重新保存'))
+    }
+  }
+  applySettings()
+  void invoke<string>('app_platform')
+    .then((os) => {
+      document.documentElement.dataset.platform = os
+      applyRevealPhrase(os, baseCommands)
+    })
+    .catch(() => undefined)
+
+  const pending = await invoke<string[]>('take_pending_paths')
+  // 外部打开请求优先；HMR/刷新用 sessionStorage；冷启动按「通用 → 启动」。
+  // 「恢复上次打开」必须走 claim_recent：Rust open_document 只接受本次授权过的路径。
+  const startupSource = resolveStartupSource(
+    pending,
+    sessionStorage.getItem('md-path'),
+    configState.prefs.startup,
+    configState.settings.recent,
+    configState.prefs.recordRecent,
+  )
+  let path: string | null = null
+  if (startupSource.kind === 'path') path = startupSource.path
+  else if (startupSource.kind === 'recent') {
+    try {
+      path = await invoke<string | null>('claim_recent', { index: startupSource.index })
+    } catch {
+      path = null
+    }
+  }
+  // sessionStorage 的路径重启后也补一次授权：若它仍在 recent 里，claim_recent 会重新 grant。
+  if (path && startupSource.kind === 'path' && !pending[0]) {
+    const recentIndex = configState.settings.recent.indexOf(path)
+    if (recentIndex >= 0) {
+      try {
+        const granted = await invoke<string | null>('claim_recent', { index: recentIndex })
+        if (granted) path = granted
+      } catch {
+        /* 保留原路径再试 openDoc */
+      }
+    }
+  }
+
+  const t0 = performance.now()
+  editorState.v = new Virtualizer(
+    scroller,
+    spacer,
+    content,
+    (from, count) => fetchBlocks(from, count),
+    (el, i) => {
+      // details 展开态跨重渲染保留（否则块内打一个字就闭合）；高度变了立即重新量。
+      if (restoreDetailsOpen(el, i)) editorState.v?.remeasure(i)
+      // 专注模式：重挂当下就标 .focus，避免先以 0.3 透明度上屏再闪亮。
+      // 启动/刚打开文档时 activeBlock 可能还是 -1：以视口块作为当前块。
+      if (focusMode && !editorState.wholeDoc) {
+        // activeBlock 可能不在视口（长文全选删除后撤销恢复：caret_block=0 而 scroll 在文末）；
+        // 节点没挂载时回退到视口块，否则没有任何 .focus → 整篇 0.3 透明（真机复现）。
+        let want = editorState.activeBlock >= 0 ? editorState.activeBlock : (editorState.v?.viewportBlock() ?? -1)
+        if (want >= 0 && !editorState.v?.nodeAt(want)) want = editorState.v?.viewportBlock() ?? -1
+        if (i === want) el.classList.add('focus')
+      }
+      // 前端渲染的重元素（KaTeX / mermaid / 本地图片）：块挂上之后才处理。
+      void (async () => {
+        const h0 = el.offsetHeight
+        await renderMath(el)
+        await renderDiagrams(el)
+        for (const diagram of el.querySelectorAll<HTMLElement>('.md-mermaid, .md-mermaid-error')) {
+          diagram.title = '点击在分栏中编辑图表源码'
+        }
+        await resolveLocalImages(el, i)
+        const src = i === editorState.activeBlock && editorState.activeRaw ? editorState.activeRaw : await sourceOf(i)
+        enhanceWikilinks(el, src ?? undefined)
+        wireFrontMatter(el, i)
+        // `==高亮==` 是正式渲染语法，与「标记在光标离开后是否收起」无关；旧门控让 foldMarks=false
+        // 时高亮彻底变成字面 ==高亮==（与 **粗体** 行为不一致）。始终折叠。
+        if (src) foldEqIn(el, src)
+        if (src) {
+          applyImageWidths(el, src)
+          if (isTable(src) || isHtmlTable(src)) {
+            annotateHtmlTables(el, src)
+            applyTableWidths(el, src)
+            wireTable(el, i, src)
+          }
+        }
+        wireDocAnchors(el)
+        wireBlockGrip(el, i)
+        wireLinkHints(el)
+        if (src) void fillLiveToc(el, src)
+        paintFindMarks()
+        // 公式和图表的盒子要算进块高，否则下一块会盖上来。
+        // 高度变了才重量。重量很贵（要读全量布局）——每次按键都重量的话，
+        // "按键→上屏"的 P95 会从 3 ms 顶到 50 ms 以上（实测踩过）。
+        const heavy = !!el.querySelector('.md-math, .md-math-display, .md-mermaid')
+        if (heavy || el.offsetHeight !== h0) editorState.v.remeasure(i)
+        if (configState.prefs.spellcheck) scheduleSpellSoon(420)
+      })()
+    },
+  )
+  // 分栏/书架/大纲切换会改 #scroller 宽度：宽度变了必须重标 charsPerLine 并重估整篇。
+  let lastScrollerWidth = scroller.clientWidth
+  new ResizeObserver(() => {
+    const w = scroller.clientWidth
+    if (w !== lastScrollerWidth) {
+      lastScrollerWidth = w
+      relayoutSoon(40)
+    }
+  }).observe(scroller)
+  // 调试钩子：调估算器时用 CDP 直接对账"估算 vs 真实"。
+  ;(window as unknown as { __md: Virtualizer }).__md = editorState.v
+  // 调试钩子：Rust 的每个命令都要带 tab id，验收脚本要拿它。
+  ;(window as unknown as { __mdTab: () => string }).__mdTab = () => tid()
+  // 调试钩子：编辑路径的分段耗时（invoke 往返 / applyEdit）。
+  ;(window as unknown as { __mdEditTimings: number[] }).__mdEditTimings = editTimings
+  // 调试钩子：自动保存定时器的状态（验收脚本要看它有没有真的挂上）。
+  ;(window as unknown as { __mdAutosave: () => { secs: number; armed: boolean } }).__mdAutosave = () => ({
+    secs: autosaveSecs,
+    armed: autosaveTimer !== 0,
+  })
+  ;(window as unknown as { __mdGrant: (path: string) => Promise<void> }).__mdGrant = (path) =>
+    invoke('debug_grant_path', { path })
+  ;(window as unknown as { __mdOpen: (path: string) => Promise<unknown> }).__mdOpen = (path) => openDoc(path, true)
+  ;(window as unknown as { __mdSource: () => Promise<string> }).__mdSource = () =>
+    invoke('get_document_text', { tab: tid() })
+  ;(window as unknown as { __mdPath: () => string }).__mdPath = () => docState.docPath
+  ;(window as unknown as { __mdFocusEditor: () => Promise<boolean> }).__mdFocusEditor = async () => {
+    if (editorState.v.metaCount() === 0) beginEmptyEdit()
+    else {
+      await editorState.v.scrollTo(0)
+      const src = await sourceOf(0)
+      if (src !== null) await activateBlock(0, src, src.length)
+    }
+    proxy.ta.focus()
+    return document.activeElement === proxy.ta
+  }
+
+  let meta: DocMeta
+  try {
+    meta = path ? await openDoc(path, false) : await newDoc()
+  } catch (e) {
+    renderStats(`没打开：${String(e)}`)
+    meta = await newDoc()
+  }
+  const tMeta = performance.now()
+  await editorState.v.whenSettled()
+  const tFirst = performance.now()
+  if (configState.prefs.recordRecent) sessionStorage.setItem('md-path', docState.docPath)
+  if (path) statusState.lastSavedAt = Date.now()
+
+  wireInput()
+  paintShortcutChrome()
+  // 左侧书架：一棵树（筛文件 / 双链也在书架里切换）；大纲是右侧停靠栏。
+  const shelfBody = document.querySelector<HTMLElement>('#sidebar-body')!
+  shelfBody.appendChild(library.el)
+  shelfBody.appendChild(sidebarSearchEl)
+  shelfBody.appendChild(backlinksPanel.el)
+  void refreshLibrary()
+  // 冷启动多文件（Finder 多选/命令行多个）：首篇已打开，其余逐个开新标签。
+  if (pending.length > 1) void openManyPaths(pending.slice(1))
+  document.body.appendChild(settingsPanel.el)
+  document.body.appendChild(readingPanel.el)
+  document.querySelector('#workarea')!.appendChild(outlinePanel.el)
+  void invoke<string>('app_version')
+    .then((v) => {
+      const badge = document.getElementById('brand-ver')
+      if (badge && v) badge.textContent = `v${v}`
+    })
+    .catch(() => undefined)
+  if (readingDocked) applyReadingDock(true, false)
+  document.body.appendChild(searchPanel.el)
+  document.body.appendChild(exportPanel.el)
+  document.body.appendChild(historyPanel.el)
+  document.body.appendChild(trashPanel.el)
+  document.body.appendChild(uploadPanel.el)
+  document.body.appendChild(commandPalette.el)
+  document.body.appendChild(ctxMenu.el)
+  wireSidebarChrome()
+  wireWelcome()
+  applyPrefs()
+  syncSrcButtons()
+  updateDocInfo()
+  updateWelcome()
+  welcomeState.shellReady = true
+  syncTopbarHeight()
+  // 侧栏开合会改滚动容器尺寸 → 虚拟滚动器要重新算视口。
+  new ResizeObserver(() => editorState.v?.update()).observe(scroller)
+  scroller.addEventListener(
+    'scroll',
+    () => {
+      if (!editorState.v?.nodeAt(editorState.activeBlock)) document.getElementById('math-bar')?.remove()
+    },
+    { passive: true },
+  )
+  // 窗口尺寸变了（含最大化 / 拖边）：宽度变了要重新校准折行与高度。
+  let resizeTimer = 0
+  window.addEventListener('resize', () => {
+    syncReadingDockForWidth()
+    if (readingPanel.visible) positionReadingPanel()
+    clearTimeout(resizeTimer)
+    resizeTimer = window.setTimeout(() => {
+      editorState.v.relayout()
+      updateDocStats()
+    }, 120)
+  })
+  // 字体/样式就绪后只校准一次：多个触发源（fonts.ready / 400ms / load）合并，避免反复全量重排。
+  let layoutSettled = false
+  const settleLayout = (): void => {
+    if (layoutSettled) return
+    layoutSettled = true
+    editorState.v.relayout()
+    updateDocStats()
+  }
+  void document.fonts.ready.then(settleLayout)
+  window.setTimeout(settleLayout, 400)
+  window.addEventListener('load', settleLayout)
+  // 大纲高亮与“第 N 行”跟着视口走（没点过正文时以视口顶部块为准）。
+  let scrollTick = 0
+  scroller.addEventListener(
+    'scroll',
+    () => {
+      if (scrollTick) return
+      scrollTick = requestAnimationFrame(() => {
+        scrollTick = 0
+        outlinePanel.setCurrent(editorState.activeBlock >= 0 ? editorState.activeBlock : editorState.v.viewportBlock())
+        if (editorState.activeBlock < 0) updateDirtyUI()
+        if (configState.prefs.spellcheck) scheduleSpellSoon(420)
+      })
+    },
+    { passive: true },
+  )
+  // 顶栏高度会变（标签行换行、状态栏文字变长、字号缩放）→ 用 ResizeObserver 跟着改。
+  // 只在启动时量一次的话，滚动容器的 padding 会比顶栏矮一截（实测 53 vs 71）：
+  // 文档顶部被顶栏盖住，顶部那一条还点不到（右键菜单弹不出来、Ctrl+1 不生效都是它引起的）。
+  new ResizeObserver(() => syncTopbarHeight()).observe(document.querySelector<HTMLElement>('#topbar')!)
+  // 应用已运行时再双击 .md → 单实例插件 → Rust 发事件 → 这里打开。
+  void listenOpenRequests()
+  void listenClose()
+  // 拖进来的 .md 文件（FA.6）
+  void listenDragDrop()
+  renderTabBar()
+
+  const elements = elementsOf()
+  statusState.baseParts = [
+    `${(meta.byte_len / 1024).toFixed(0)} KB`,
+    `${meta.block_count} 块`,
+    `挂载 ${editorState.v.mountedCount()} 块 / ${elements} 元素`,
+    `取索引 ${(tMeta - t0).toFixed(1)} ms`,
+    `首屏 ${(tFirst - tMeta).toFixed(1)} ms（布局 ${editorState.v.firstLayoutMs().toFixed(1)} ms）`,
+    `总 ${(tFirst - t0).toFixed(1)} ms`,
+    // 首屏高度校正的位移：估算高度换成真实高度时，视口里的块挪了多远。
+    `首屏校正 ${editorState.v.driftPx().toFixed(1)} px`,
+    `每行 ${editorState.v.calibratedCharsPerLine().toFixed(0)} 字`,
+    `估算偏差 ${editorState.v.worstKind()}`,
+  ]
+  renderStats()
+  // 样式/字体已就绪：用真实的正文字号重新校准一次（生产构建里 JS 可能先于 CSS 生效）。
+  editorState.v.relayout()
+  updateDocStats()
+  const params = new URLSearchParams(location.search)
+  if (params.has('all')) {
+    const m = await editorState.v.measureAll()
+    statusState.baseParts.push(
+      `估算总高 ${(m.estimated / 1000).toFixed(1)}k px / 真实 ${(m.real / 1000).toFixed(1)}k px / 误差 ${m.errorPct.toFixed(2)}%`,
+    )
+  }
+  // ?bench=N → M1.2 验收：程序化滚动 N 步，收集帧间隔
+  if (params.has('bench')) {
+    const b = await editorState.v.benchScroll(Number(params.get('bench')) || 120)
+    statusState.baseParts.push(
+      `滚动 中位 ${b.median.toFixed(1)} ms / P95 ${b.p95.toFixed(1)} ms / 跳动 ${editorState.v.driftPx().toFixed(1)} px`,
+    )
+  }
+  renderStats()
+
+  // ?selftest / ?diag：验收脚本可直接触发段落换行（生产路径不挂全局）。
+  if (params.has('selftest') || params.has('diag') || params.has('verify')) {
+    ;(window as unknown as { __mdHandleEnter: (shift?: boolean) => boolean }).__mdHandleEnter = (shift = false) =>
+      handleEnter(!!shift)
+  }
+
+  // ?selftest=1 → M2 验收：IME 6/6 + caret 往返 + 按键上屏 + Enter/ZWSP
+  if (params.has('selftest')) {
+    try {
+      const { runSelfTest, runModuleSelfTests } = await import('../diagnostics/verify')
+      const r = await runSelfTest()
+      renderStats(r + '｜' + (await runModuleSelfTests()))
+    } catch (e) {
+      // 自检挂掉要**看得见**：之前异常被 promise 吞掉，状态栏一直停在基线数据，
+      // 看起来像"自检没跑"（多标签改造漏传 tab 就是这样被藏住的）。
+      renderStats(`自检抛异常：${String(e)}`)
+    }
+  }
+  // ?ui=appearance|mindmap|present|backlinks|outline|source|split → 验收入口（不依赖前台快捷键）
+  const uiShot = params.get('ui')
+  if (uiShot === 'appearance') void openSettings('appearance')
+  else if (uiShot === 'mindmap') void openMindmap()
+  else if (uiShot === 'present') void openPresent()
+  else if (uiShot === 'backlinks') setSidebarTab('backlinks')
+  else if (uiShot === 'outline') setOutline(true)
+  else if (uiShot === 'source') void toggleSourceMode()
+  else if (uiShot === 'split') void toggleSplitPreview()
+  else if (uiShot === 'focus') {
+    toggleFocusMode()
+    void (window as unknown as { __mdFocusEditor?: () => Promise<boolean> }).__mdFocusEditor?.()
+  } else if (uiShot === 'typewriter') toggleTypewriterMode()
+  else if (uiShot === 'zen') toggleZenMode(true)
+
+  // ?verify=1 → 总验收：滚动 + 编辑 + 定位（含"滚动中输入"）
+  if (params.has('verify')) {
+    const W = window as unknown as { __verifyStage?: string }
+    try {
+      const { runSelfTest, driftText, benchScrollType } = await import('../diagnostics/verify')
+      W.__verifyStage = 'benchScroll'
+      editorState.v.resetDrift()
+      const b = await editorState.v.benchScroll(120)
+      const d1 = driftText()
+      W.__verifyStage = 'scrollType'
+      editorState.v.resetDrift()
+      const st = await benchScrollType(30)
+      const d2 = driftText()
+      W.__verifyStage = 'selftest'
+      const r = await runSelfTest()
+      renderStats(
+        `滚动 中位 ${b.median.toFixed(1)} ms / P95 ${b.p95.toFixed(1)} ms / 跳动 ${d1}` +
+          `｜滚动中输入 中位 ${median(st).toFixed(1)} ms / P95 ${p95(st).toFixed(1)} ms（n=${st.length}）/ 跳动 ${d2}` +
+          `｜${r}`,
+      )
+      W.__verifyStage = 'done'
+    } catch (e) {
+      const stage = W.__verifyStage
+      W.__verifyStage = 'error'
+      renderStats(`验收异常（${stage}）：${String(e)}`)
+    }
+  }
+}
+
+/** 取块 HTML；期间切了标签就作废（否则旧标签的结果会盖到新标签上）。 */
+async function fetchBlocks(from: number, count: number): Promise<string[]> {
+  const id = docState.curId
+  const htmls = await invoke<string[]>('get_blocks_html', { tab: id, from, count })
+  if (id !== docState.curId) return []
+  return htmls
+}

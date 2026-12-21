@@ -54,7 +54,11 @@ fn allocate_entry_dir(root: &Path, now: u64, name: &str) -> Result<(String, Path
         return Err("回收站条目编号不合法".to_string());
     }
     for n in 1..=10_000u32 {
-        let id = if n == 1 { base.clone() } else { format!("{base}-{n}") };
+        let id = if n == 1 {
+            base.clone()
+        } else {
+            format!("{base}-{n}")
+        };
         if !safe_id(&id) {
             return Err("回收站条目编号过长".to_string());
         }
@@ -131,8 +135,7 @@ where
         .unwrap_or_else(|| "未命名".to_string());
     let (id, dir) = allocate_entry_dir(root, now, &name)?;
     let dest = dir.join("content");
-    let original = src.to_string_lossy();
-    let original = original.strip_prefix(r"\\?\").unwrap_or(&original).to_string();
+    let original = super::files::strip_verbatim(&src);
     let entry = TrashEntry {
         id,
         original_path: original,
@@ -306,7 +309,10 @@ mod tests {
             assert!(id.len() <= 80, "id 过长：{id}");
             assert_eq!(dir, root.join(&id));
             assert!(dir.is_dir(), "条目目录应已创建：{}", dir.display());
-            assert!(!ids.contains(&id), "同一毫秒内的中文名不应复用条目 id：{id}");
+            assert!(
+                !ids.contains(&id),
+                "同一毫秒内的中文名不应复用条目 id：{id}"
+            );
             ids.push(id);
         }
         let _ = fs::remove_dir_all(&root);
@@ -352,7 +358,11 @@ mod tests {
         assert_eq!(c2, "第二份内容".as_bytes());
         assert!(read_entry(&root.join(&e1.id)).is_some(), "第一条应有 meta");
         assert!(read_entry(&root.join(&e2.id)).is_some(), "第二条应有 meta");
-        assert_eq!(fs::read_dir(&root).unwrap().count(), 2, "只应留下两个回收条目目录");
+        assert_eq!(
+            fs::read_dir(&root).unwrap().count(),
+            2,
+            "只应留下两个回收条目目录"
+        );
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&src_root);
     }
@@ -364,10 +374,19 @@ mod tests {
         let src = src_root.join("重要.md");
         fs::write(&src, "不能丢的内容").unwrap();
 
-        let err = trash_path_with(&root, src.to_str().unwrap(), 42, |_, _| Err("模拟写索引失败".into()))
-            .unwrap_err();
-        assert!(err.contains("索引失败"), "错误信息应说明索引写入失败：{err}");
-        assert_eq!(fs::read(&src).unwrap(), "不能丢的内容".as_bytes(), "回滚后原文件内容必须完好");
+        let err = trash_path_with(&root, src.to_str().unwrap(), 42, |_, _| {
+            Err("模拟写索引失败".into())
+        })
+        .unwrap_err();
+        assert!(
+            err.contains("索引失败"),
+            "错误信息应说明索引写入失败：{err}"
+        );
+        assert_eq!(
+            fs::read(&src).unwrap(),
+            "不能丢的内容".as_bytes(),
+            "回滚后原文件内容必须完好"
+        );
         assert_eq!(
             fs::read_dir(&root).unwrap().count(),
             0,
@@ -398,7 +417,11 @@ mod tests {
             .collect();
         assert_eq!(entries.len(), 1, "无法回滚时应保留唯一的回收站目录：{err}");
         let content = entries[0].join("content");
-        assert_eq!(fs::read(&content).unwrap(), "不能丢的内容".as_bytes(), "内容不能丢");
+        assert_eq!(
+            fs::read(&content).unwrap(),
+            "不能丢的内容".as_bytes(),
+            "内容不能丢"
+        );
         assert!(
             err.contains(&entries[0].display().to_string()),
             "错误信息要指出残留的回收站目录：{err}"
@@ -418,7 +441,9 @@ mod tests {
         fs::write(&original, "原文件").unwrap();
         let stamp = "20261216-220000123";
         assert_eq!(restore_stamp().len(), 18, "恢复时间戳应精确到毫秒");
-        assert!(restore_stamp().chars().all(|c| c.is_ascii_digit() || c == '-'));
+        assert!(restore_stamp()
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '-'));
 
         let first = free_restore_dest(&original, "笔记.md", stamp);
         assert_eq!(first, d.join("笔记 (恢复 20261216-220000123).md"));
@@ -433,6 +458,14 @@ mod tests {
         assert_ne!(second, third);
         let _ = fs::remove_dir_all(&d);
     }
+    #[test]
+    fn unc路径去掉verbatim前缀后仍保留unc() {
+        assert_eq!(
+            crate::app::files::strip_verbatim(Path::new(r"\\?\UNC\server\share\笔记.md")),
+            r"\\server\share\笔记.md"
+        );
+    }
+
     #[test]
     fn 真实回收站入口跟随数据目录覆盖_回收列表恢复() {
         let d = crate::app::settings::use_test_data_dir("trash_real");
@@ -452,5 +485,4 @@ mod tests {
         crate::app::settings::clear_test_data_dir();
         let _ = fs::remove_dir_all(&d);
     }
-
 }

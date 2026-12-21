@@ -1,0 +1,158 @@
+/* --- 编辑层（M2） -------------------------------------------------------
+   光标与代理 textarea 都挂在 #overlay 里：#overlay 定位在 #content 的原点，
+   所以屏幕坐标减去 overlay 的坐标就是内容坐标，滚动时自动跟随。 */
+.md-sel {
+  position: absolute;
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+  pointer-events: auto;
+  cursor: text;
+}
+
+/* 全选（⌘A）：整篇选区带盖住当前视口；不拦点击/拖动，靠边线在深浅背景上都可辨。 */
+.md-sel.whole-sel {
+  pointer-events: none;
+  cursor: default;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 46%, transparent);
+}
+
+#overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  /* 预编辑幽灵/光标/选区必须压在块文字之上（组字时 DOM 里还是旧字） */
+  z-index: 30;
+}
+
+/* 默认可编辑细条光标（毛笔笔锋曾在表内/CJK 显成黑渍）。 */
+.md-caret {
+  position: absolute;
+  width: 2px;
+  margin: 0;
+  padding: 0;
+  pointer-events: none;
+  z-index: 6;
+  border-radius: 1px;
+  background: var(--accent);
+  transform: none;
+  animation: md-caret-blink 1.05s steps(1, end) infinite;
+}
+
+.md-caret.steady {
+  animation: none;
+  opacity: 1;
+}
+
+@keyframes md-caret-blink {
+  0%,
+  62% {
+    opacity: 1;
+  }
+  63%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.md-caret.composing {
+  animation: none;
+  opacity: 0.55;
+  width: 2px;
+  transform: none;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+/* 光标进入行内样式：展开 `**` / `*` / `` ` `` 等源码标记；离开后收起。 */
+.md-inline-reveal {
+  white-space: pre-wrap;
+}
+
+.md-inline-reveal .md-mark {
+  font-weight: 400;
+  font-style: normal;
+  text-decoration: none;
+  opacity: 0.55;
+  color: var(--fg-muted, var(--fg));
+}
+
+/* 组字预编辑：渲染层幽灵字，代理 textarea 本身透明看不见。 */
+.md-ime-preedit {
+  position: absolute;
+  display: inline-block;
+  margin: 0;
+  padding: 0 1px;
+  border: 0;
+  border-bottom: 2px solid var(--accent);
+  /* 不透明底色：组字预编辑要盖住下方旧字（否则小字号拼音叠在汉字笔画上，看成旧字被选中） */
+  background: var(--bg);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--fg);
+  font: inherit;
+  white-space: pre;
+  pointer-events: none;
+  z-index: 32;
+  box-sizing: border-box;
+}
+
+/* 选词已确认、Rust 尚未 patch：实心待落盘，避免确认瞬间闪空。 */
+.md-ime-preedit.pending {
+  border-bottom: 0;
+  background: transparent;
+  padding: 0;
+}
+
+/* 代理 textarea：透明、默认 1px 宽，贴在 caret 处；组字期可被拉宽。
+   Windows WebView2 候选窗锚在 textarea caret 上——不要全局 opacity:0。
+   macOS WKWebView（html.md-webkit）另加 opacity:0，压掉 CJK 方块光标。 */
+.md-proxy {
+  position: absolute;
+  width: 1px;
+  height: 1em;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0 !important;
+  box-shadow: none !important;
+  resize: none;
+  overflow: hidden;
+  white-space: pre;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: transparent !important;
+  caret-shape: bar;
+  background: transparent;
+  font: inherit;
+  line-height: inherit;
+  pointer-events: none;
+  z-index: 7;
+}
+
+html.md-webkit .md-proxy {
+  opacity: 0;
+}
+
+/* 源码编辑模式（逃生开关）：整篇一个纯 textarea，绕开渲染层。 */
+#srcmode {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  width: 100%;
+  height: 100%;
+  padding: 48px 16px 16px;
+  border: 0;
+  outline: 0;
+  resize: none;
+  overflow: auto;
+  white-space: pre;
+  font-family: var(--md-mono);
+  font-size: 14px;
+  line-height: 1.6;
+  background: var(--bg);
+  color: var(--fg);
+}

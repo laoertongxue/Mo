@@ -1,0 +1,226 @@
+import { updateTitle, saveTab } from './actions'
+import { srcModeOn, selection, editorState, editTail, seedTabHistory } from '../editor/session'
+import { sourceOf } from '../editor/block-source'
+import { proxy } from '../editor/instance'
+import type { Tab } from '../app/types'
+import { clearImeOverlay } from '../editor/composition'
+import { clearImageSelection } from '../editor/images'
+import { clearCellRange } from '../editor/tables'
+import { tabs, docState, cur } from './session'
+import { clearSpan } from '../editor/selection'
+import { slashMenu, wikilinkMenu } from '../editor/completion'
+import { clearInlineReveal, drawCaret } from '../editor/caret'
+import { overlayState } from '../editor/overlay'
+import { typingState, beginEmptyEdit } from '../editor/typing'
+import { searchState } from '../editor/search'
+import { flushU16 } from '../virtual'
+import { applyReading } from '../settings/reading'
+import { readingPanel } from '../settings/reading-panel'
+import { scroller, srcMode } from '../app/dom'
+import { statusState, updateDocInfo, updateDocStats, updateCrumb, updateDirtyUI } from '../app/status'
+import { library } from '../library/sidebar'
+import { refreshLibrary } from '../library/notes'
+import { refreshOutline } from '../library/outline'
+import { applyFocusMark } from '../editor/modes'
+import { configState } from '../settings/preferences'
+import { refreshBacklinks } from '../library/backlinks'
+import { sourceState } from '../editor/source'
+import { invoke } from '@tauri-apps/api/core'
+import { normalizeSource, rawToNorm } from '../proxy'
+import { activateBlock } from '../editor/activation'
+import { visualStartOffset } from '../caret-entry'
+import { askSave, tabTitle, clearProtection, retireDraft } from './lifecycle'
+import { canClose } from '../save-state'
+import { dropImgBytes } from '../editor/media'
+import { newDoc } from './open'
+import { welcomeState, updateWelcome } from '../app/welcome'
+import { type TabInfo, renderTabs } from '../ui'
+
+let gotoGen = 0
+/** 切到某个标签页（重建视图 + 恢复光标状态）。 */
+export async function gotoTab(id: string): Promise<void> {
+  clearImageSelection()
+  clearCellRange()
+  const target = tabs.find((t) => t.id === id)
+  if (!target) return
+  const gen = ++gotoGen
+  const stale = () => gen !== gotoGen || docState.curId !== id
+  const switched = id !== docState.curId
+  if (switched) {
+    seedTabHistory(target.id)
+    snapshot()
+    selection.dragSeq++
+    selection.dragging = false
+    selection.dragBlock = -1
+    clearSpan()
+    slashMenu.hide()
+    wikilinkMenu.hide()
+    clearInlineReveal()
+    overlayState.lastCaretGeom = null
+    proxy.setValue('', 0)
+    typingState.inputRun = undefined
+    docState.curId = id
+    restore(target)
+    searchState.searchHits = []
+    searchState.searchBind = null
+    searchState.searchCur = -1
+  }
+  editorState.v.commitU16()
+  flushU16(target.blocks, target.u16)
+  applyReading(target.reading)
+  readingPanel.refresh()
+  // 先恢复目标标签滚动位置，再 setBlocks：首轮 update 直接取目标视口（否则 activateBlock 可能找不到目标块）。
+  if (switched) scroller.scrollTop = target.scrollY ?? 0
+  editorState.v.setFrontMatterOpen(target.fmOpen ?? false)
+  editorState.v.setBlocks(target.blocks)
+  statusState.docCharsCache = -1
+  statusState.lastSavedAt = target.savedAt
+  await editorState.v.whenSettled()
+  if (stale()) return
+  updateTitle()
+  renderTabBar()
+  updateDocInfo()
+  updateDocStats()
+  library.setActive(docState.docPath)
+  updateCrumb()
+  void refreshLibrary()
+  void refreshOutline()
+  applyFocusMark()
+  if (configState.prefs.showSidebar && configState.prefs.sidebarTab === 'backlinks') void refreshBacklinks()
+  if (srcModeOn) {
+    const raw = await invoke<string>('get_document_text', { tab: id })
+    if (stale()) return
+    sourceState.srcRaw = raw
+    sourceState.srcNorm = normalizeSource(sourceState.srcRaw)
+    target.fullRaw = sourceState.srcRaw
+    target.whole = false
+    editorState.wholeDoc = false
+    srcMode.value = sourceState.srcNorm
+    const start = target.blocks[target.activeBlock]?.u16_start ?? 0
+    const pos = rawToNorm(raw, start + target.caretRaw)
+    srcMode.setSelectionRange(pos, pos)
+    if (editorState.viewMode === 'split' && target.activeBlock >= 0) {
+      proxy.setValue(target.activeNorm, rawToNorm(target.activeRaw, target.caretRaw))
+    }
+  } else if (target.whole) {
+    editorState.wholeDoc = true
+    editorState.activeBlock = -1
+    editorState.activeRaw = target.fullRaw
+    editorState.activeNorm = normalizeSource(target.fullRaw)
+    editorState.caretRaw = editorState.activeRaw.length
+    proxy.setValue(editorState.activeNorm, 0)
+    proxy.ta.setSelectionRange(0, editorState.activeNorm.length)
+  } else if (target.activeBlock >= 0) {
+    const src = await sourceOf(target.activeBlock, id)
+    if (stale() || src === null) return
+    await activateBlock(target.activeBlock, src, target.caretRaw)
+    if (stale()) return
+  } else if (target.blocks.length) {
+    // 新打开的非空文件尚无光标，先在首个可见块绑定本标签的输入框。
+    const index = Math.max(0, editorState.v.viewportBlock())
+    const src = await sourceOf(index, id)
+    if (stale() || src === null) return
+    await activateBlock(index, src, visualStartOffset(src, editorState.v.metaAt(index)?.kind ?? 0), false)
+    if (stale()) return
+  }
+  if (switched && !target.blocks.length && !srcModeOn && !editorState.wholeDoc) beginEmptyEdit()
+  // 切回一个全选态的标签：重新画全选带并藏掉光标。
+  applyFocusMark()
+  drawCaret()
+}
+
+/** 关掉标签页。脏的先问保存 / 不保存 / 取消。 */
+export async function closeTab(id: string): Promise<boolean> {
+  const t = tabs.find((x) => x.id === id)
+  if (!t) return true
+  await editTail.get(t.id)
+  if (editTail.has(t.id)) return false
+  let discardedRev: number | undefined
+  if (t.dirty) {
+    if (t.id !== docState.curId) await gotoTab(t.id)
+    const promptRev = t.rev
+    const choice = await askSave(tabTitle(t), !!t.restoredPending, !t.path)
+    if (choice === 'cancel') return false
+    if (choice === 'save') {
+      const ok = await saveTab(t)
+      if (!ok) return false
+    } else if (choice === 'discard') {
+      discardedRev = promptRev
+    }
+  }
+  if (!canClose(t, editTail.has(id), discardedRev)) return false
+  if (discardedRev !== undefined) await retireDraft(t)
+  if (!canClose(t, editTail.has(id), discardedRev)) return false
+  await invoke('close_document', { tab: id })
+  dropImgBytes(id)
+  const i = tabs.indexOf(t)
+  if (i < 0) return true
+  tabs.splice(i, 1)
+  clearProtection(t)
+  if (docState.curId === id) {
+    docState.curId = ''
+    const next = tabs[Math.min(i, tabs.length - 1)]
+    if (next) await gotoTab(next.id)
+    else {
+      // 关掉最后一个标签：回到欢迎页（不是永久压在空白未命名页后面）。
+      await newDoc(false)
+      welcomeState.welcomeDismissed = false
+      updateWelcome()
+    }
+  }
+  renderTabBar()
+  return true
+}
+
+/** 标签栏。 */
+export function renderTabBar() {
+  const host = document.querySelector<HTMLElement>('#tabs')!
+  const infos: TabInfo[] = tabs.map((t) => ({
+    id: t.id,
+    title: t.path
+      ? t.path
+          .split(/[\\/]/)
+          .pop()!
+          .replace(/\.(md|markdown|mdown)$/i, '')
+      : '未命名',
+    dirty: t.dirty,
+  }))
+  renderTabs(
+    host,
+    infos,
+    docState.curId,
+    (id) => void gotoTab(id),
+    (id) => void closeTab(id),
+  )
+  updateDirtyUI()
+}
+
+/** 把模块级的"当前文档"状态存进标签页对象（切走前调用）。 */
+function snapshot() {
+  const t = cur()
+  if (!t) return
+  t.dirty = docState.dirty
+  t.path = docState.docPath
+  t.activeBlock = editorState.activeBlock
+  t.activeRaw = editorState.activeRaw
+  t.activeNorm = editorState.activeNorm
+  t.caretRaw = editorState.caretRaw
+  t.titleBase = docState.titleBase
+  t.whole = editorState.wholeDoc
+  t.scrollY = scroller.scrollTop
+}
+
+/** 从标签页对象恢复"当前文档"状态（切进来时调用）。 */
+function restore(t: Tab) {
+  docState.dirty = t.dirty
+  docState.docPath = t.path
+  editorState.activeBlock = t.activeBlock
+  editorState.activeRaw = t.activeRaw
+  editorState.activeNorm = t.activeNorm
+  overlayState.paintBaseRaw = t.activeRaw
+  editorState.caretRaw = t.caretRaw
+  docState.titleBase = t.titleBase
+  editorState.wholeDoc = t.whole
+  clearImeOverlay(false)
+  overlayState.deferredPatch = null
+}

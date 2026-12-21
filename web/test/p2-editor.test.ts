@@ -1,3 +1,4 @@
+import { appSource, functionSource, styles } from './sources.ts'
 // P2-18/19/20/23/24/26/27 守卫 + P2-21 无外框 GFM 表格行为测试
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -34,8 +35,8 @@ assert.equal(tableDeleteRowAt(plain, 2), 'a | b | c\n--- | --- | ---\n1 | 2 | 3'
 assert.equal(tableDeleteRowAt(plain, 0), plain, 'header row must not be deleted')
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-const main = read('../src/main.ts')
-const css = read('../src/style.css')
+const main = appSource()
+const css = styles()
 const exporter = read('../src/exporter.ts')
 
 assert.ok(/tableInsertColAt\(src, clickedCol/.test(main) && /tableDeleteRowAt\(src, clickedRow/.test(main), 'table menu must use clicked row/col')
@@ -72,12 +73,12 @@ for (const [kind, bg] of [
 
 // P2-24：切标签/块重挂后清图片选中态与手柄
 assert.ok(/function clearImageSelection\(/.test(main), 'clearImageSelection helper missing')
-const goto = main.slice(main.indexOf('async function gotoTab('), main.indexOf('/** 关掉标签页。'))
+const goto = functionSource('documents/tabs', 'gotoTab')
 assert.ok(/clearImageSelection\(/.test(goto), 'gotoTab must clear image selection')
 assert.ok(/selectedImg && !selectedImg\.isConnected/.test(main), 'disconnected image selection must be cleared')
 
 // P2-26：关窗前等编辑队列；保存时用 rev 判脏，避免保存期间新输入被清 dirty
-const closeReq = main.slice(main.indexOf('async function onCloseRequested'), main.indexOf('async function onCloseRequested') + 1500)
+const closeReq = functionSource('documents/lifecycle', 'onCloseRequested')
 assert.ok(/await editTail\.get\(/.test(closeReq), 'window close must await editTail')
 assert.ok(/revAtSave|t\.rev\s*!==/.test(main), 'saveTab must compare rev before clearing dirty')
 
@@ -89,23 +90,23 @@ assert.ok((main.match(/v\.relayout\(\)/g) || []).length <= 4, 'too many raw v.re
 assert.ok(/systemSpellRanges/.test(main) && /scheduleSpellSoon/.test(main), 'spell chunking/recompute missing')
 assert.equal(/text\.length >= 20000/.test(main), false, 'spell 20k cap remains')
 assert.ok(/n >= 2000/.test(main), 'spell mark cap should be raised')
-const spellChunk = main.slice(main.indexOf('async function systemSpellRanges'), main.indexOf('function paintSpellRange'))
+const spellChunk = functionSource('editor/spelling', 'systemSpellRanges')
 assert.ok(/offset \+ start/.test(spellChunk) && /spellChunks\(text\)/.test(spellChunk), 'spell chunk offsets must be restored')
 const ctxTs = read('../src/editor-context.ts')
 assert.ok(/export function spellChunks\(text: string, max = 4000/.test(ctxTs), 'spell chunk splitter must default to 4000')
 
 // P2-15/17：打印与 PDF 共用前端渲染后的打印台 + 内联 CSS/图片；不再走裸 doc_html
-const printFn = main.slice(main.indexOf('async function printDocument'), main.indexOf('async function exportPdfDirect'))
+const printFn = functionSource('export/document', 'printDocument')
 assert.ok(/preparePrintStage\(\)/.test(printFn) && /stageDocumentHtml\(/.test(printFn), 'print should use rendered stage')
 assert.equal(/doc_html/.test(printFn), false, 'print must not use bare Rust doc_html')
-const pdfFn = main.slice(main.indexOf('async function exportPdfDirect'), main.indexOf('async function exportDocumentPngPages'))
+const pdfFn = functionSource('export/document', 'exportPdfDirect')
 assert.ok(/stageDocumentHtml\(stage/.test(pdfFn), 'PDF should use stageDocumentHtml')
 const exportTs = read('../src/export-html.ts')
 assert.ok(/inlineStageImages/.test(exportTs) && /blobToDataUrl/.test(exportTs), 'PDF/print should inline blob images')
 assert.ok(/pageStyleText/.test(exportTs), 'export should collect app CSS')
 const exportRs = read('../../src-tauri/src/app/export.rs')
 assert.ok(/\.hl-keyword/.test(exportRs), 'HTML export CSS should include highlight classes')
-assert.ok(/import \{ stageDocumentHtml \} from '\.\/export-html'/.test(main) && /@page\{size:\$\{paper\};margin:\$\{margin\}\}/.test(exportTs), 'print/pdf @page must use paper/margin')
+assert.ok(/import \{ stageDocumentHtml \} from '\.\.\/export-html'/.test(main) && /@page\{size:\$\{paper\};margin:\$\{margin\}\}/.test(exportTs), 'print/pdf @page must use paper/margin')
 assert.ok(/parse_pdf_page_spec/.test(read('../../src-tauri/src/lib.rs')), 'Windows PDF must parse @page settings')
 
 // P2-44：macOS Overlay 隐藏原生标题（不再重复「墨」）；平台标记与安全区；窗口标题本地化
@@ -115,6 +116,21 @@ assert.ok(/dataset\.platform = os/.test(main), 'platform dataset missing')
 assert.ok(/data-platform='macos'\] #shelf-head/.test(css) && /padding-top:\s*40px/.test(css), 'macOS traffic-light safe area missing')
 assert.ok(/data-tauri-drag-region/.test(read('../index.html')), 'drag region missing')
 assert.ok(/set_title\(app_display_name\(\)\)/.test(read('../../src-tauri/src/lib.rs')), 'localized window title missing')
+
+// 长文测量边界及最终镜像门禁
+const perf = readFileSync(new URL('../../README.md', import.meta.url), 'utf8')
+assert.doesNotMatch(perf, /打开和滚动不跟全文长度一起涨/)
+assert.match(perf, /读取全文/)
+const verifyDmg = readFileSync(new URL('../../scripts/verify-dmg.sh', import.meta.url), 'utf8')
+assert.match(verifyDmg, /hdiutil attach -readonly[\s\S]*trap cleanup EXIT[\s\S]*codesign --verify --deep --strict/)
+assert.match(verifyDmg, /stapler validate "\$dmg"/)
+assert.match(verifyDmg, /stapler validate "\$app"/)
+assert.match(verifyDmg, /kill -0 "\$pid"/)
+for (const workflow of ['ci', 'release']) {
+  const yaml = readFileSync(new URL(`../../.github/workflows/${workflow}.yml`, import.meta.url), 'utf8')
+  assert.match(yaml, /bash scripts\/verify-dmg\.sh .*\*\.dmg[\s\S]*actions\/upload-artifact/)
+  if (workflow === 'release') assert.match(yaml, /notarytool submit[\s\S]*stapler staple[\s\S]*verify-dmg\.sh dist\//)
+}
 
 console.log('p2-editor ok')
 

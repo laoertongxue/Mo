@@ -52,7 +52,8 @@ impl DocSession {
     pub fn open(path: &str) -> Result<Self, String> {
         let path = canonical_key(path)?;
         let bytes = std::fs::read(&path).map_err(|e| format!("读取 {path} 失败：{e}"))?;
-        let text = String::from_utf8(bytes.clone()).map_err(|_| format!("{path} 不是合法的 UTF-8"))?;
+        let text =
+            String::from_utf8(bytes.clone()).map_err(|_| format!("{path} 不是合法的 UTF-8"))?;
         Ok(Self {
             path,
             editor: Editor::new(&text),
@@ -227,7 +228,10 @@ mod tests {
         assert!(meta.blocks[1].chars > 0);
         // 块的全局 UTF-16 起点：第 2 块在 "# 标题\n\n" 之后
         assert_eq!(meta.blocks[0].u16_start, 0);
-        assert_eq!(meta.blocks[1].u16_start, "# 标题\n\n".chars().count() as u32);
+        assert_eq!(
+            meta.blocks[1].u16_start,
+            "# 标题\n\n".chars().count() as u32
+        );
 
         // 按需渲染：只取第 2 块
         let htmls = s.blocks_html(1, 1);
@@ -251,10 +255,8 @@ mod tests {
     #[test]
     #[allow(non_snake_case)]
     fn 裸CR文件能打开渲染并按LF保存() {
-        let p = std::env::temp_dir().join(format!(
-            "md_editor_cr_open_test_{}.md",
-            std::process::id()
-        ));
+        let p =
+            std::env::temp_dir().join(format!("md_editor_cr_open_test_{}.md", std::process::id()));
         std::fs::write(&p, "alpha\rbeta\r\r# 标题\r\r[c]: http://x\r").unwrap();
         let mut s = DocSession::open(p.to_str().unwrap()).unwrap();
         let meta = s.meta();
@@ -276,7 +278,8 @@ mod tests {
 
     #[test]
     fn 同长度同修改时间的外部改写也会被检测() {
-        let p = std::env::temp_dir().join(format!("md_editor_stamp_test_{}.md", std::process::id()));
+        let p =
+            std::env::temp_dir().join(format!("md_editor_stamp_test_{}.md", std::process::id()));
         let orig = "# 标题\n\nabcd\n";
         let changed = "# 标题\n\nwxyz\n";
         assert_eq!(orig.len(), changed.len());
@@ -295,8 +298,15 @@ mod tests {
         assert_eq!(std::fs::metadata(&p).unwrap().len(), orig.len() as u64);
 
         let err = s.save().unwrap_err();
-        assert!(err.contains("其他程序"), "同长度同 mtime 改写被漏过了：{err}");
-        assert_eq!(std::fs::read_to_string(&p).unwrap(), changed, "外部修改被覆盖了");
+        assert!(
+            err.contains("其他程序"),
+            "同长度同 mtime 改写被漏过了：{err}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&p).unwrap(),
+            changed,
+            "外部修改被覆盖了"
+        );
         let _ = std::fs::remove_file(&p);
     }
 
@@ -310,7 +320,11 @@ mod tests {
 
         // 没改过 → 写回去字节不变
         s.save().unwrap();
-        assert_eq!(std::fs::read(&p).unwrap(), orig.as_bytes(), "未改动却写坏了文件");
+        assert_eq!(
+            std::fs::read(&p).unwrap(),
+            orig.as_bytes(),
+            "未改动却写坏了文件"
+        );
 
         // 改一个字 → 写回去只有那一处变了（行尾仍是 CRLF）
         // 注意：`edit` 收的是**全局 UTF-16** 偏移，不是字节偏移（"标题"是中文，两者不等）。
@@ -319,7 +333,10 @@ mod tests {
         s.editor.edit(u16, u16, "新");
         s.save().unwrap();
         let after = std::fs::read_to_string(&p).unwrap();
-        assert!(after.starts_with("# 标题\r\n\r\n新正文"), "写回内容不对：{after:?}");
+        assert!(
+            after.starts_with("# 标题\r\n\r\n新正文"),
+            "写回内容不对：{after:?}"
+        );
         assert!(after.contains("\r\n"), "行尾风格被改了：{after:?}");
 
         // 另存为：内容写到新路径，归属路径换过去

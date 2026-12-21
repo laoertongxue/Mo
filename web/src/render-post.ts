@@ -26,8 +26,9 @@ export function enhanceWikilinks(el: HTMLElement, src?: string): void {
     if (parent.closest('code, pre, a, script, style, svg, .katex, .md-math, .md-math-display, .md-mermaid, [data-math-style]')) continue
     if (parent.closest('kbd, u, sub, sup, samp, var')) continue
     if (!/\[\[[^\]]+\]\]/.test(text.nodeValue ?? '')) continue
-    if (src !== undefined) {
+    if (src) {
       // 源码里是 `\[\[不是双链\]\]`（转义示例）：没有未转义的 `[[` 就不该生成可点双链。
+      // 空串与缺失同义（finalizeExportStage 缺 sources 时会传 ''），不能当成"有源码但未转义"。
       const host = parent.closest('[data-src]')
       const raw = host?.getAttribute('data-src') ?? ''
       const k = raw.indexOf(':')
@@ -122,22 +123,23 @@ export type FinalizeExportOptions = {
 
 /** 导出台里的表格也要套上编辑器拖出来的列宽（Markdown 表靠 `mo-cols` 注释，HTML 表靠 colgroup）。 */
 function applyExportTableWidths(el: HTMLElement, src: string): void {
-  const widths = tableColWidths(src)
-  const table = el.querySelector('table')
-  if (!table || !widths.length) return
-  table.style.tableLayout = 'fixed'
-  const cols = table.querySelectorAll('colgroup col')
-  if (cols.length) {
-    cols.forEach((colEl, i) => {
-      const w = widths[i]
-      if (w && colEl instanceof HTMLElement) colEl.style.width = `${w}px`
-    })
-    return
-  }
-  table.querySelectorAll('tr').forEach((tr) => {
-    ;[...tr.children].forEach((cell, i) => {
-      const w = widths[i]
-      if (w && cell instanceof HTMLElement) cell.style.width = `${w}px`
+  ;[...el.querySelectorAll('table')].forEach((table, ti) => {
+    const widths = tableColWidths(src, ti)
+    if (!widths.length) return
+    table.style.tableLayout = 'fixed'
+    const cols = table.querySelectorAll('colgroup col')
+    if (cols.length) {
+      cols.forEach((colEl, i) => {
+        const w = widths[i]
+        if (w && colEl instanceof HTMLElement) colEl.style.width = `${w}px`
+      })
+      return
+    }
+    table.querySelectorAll('tr').forEach((tr) => {
+      ;[...tr.children].forEach((cell, i) => {
+        const w = widths[i]
+        if (w && cell instanceof HTMLElement) cell.style.width = `${w}px`
+      })
     })
   })
 }

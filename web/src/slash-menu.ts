@@ -3,6 +3,10 @@
  */
 
 import { BLOCK_COMMANDS, type BlockCommand, type BlockCommandItem } from './paragraph.ts'
+import { diagrams } from './writing.ts'
+export type SlashCommand = BlockCommand | typeof diagrams[number]['cmd']
+type SlashItem = Omit<BlockCommandItem, 'cmd'> & { cmd: SlashCommand }
+const items: SlashItem[] = [...BLOCK_COMMANDS, ...diagrams]
 import { shortcutLabel } from './shortcuts.ts'
 
 export type SlashMatch = {
@@ -26,10 +30,10 @@ export function detectSlash(src: string, caret: number): SlashMatch | null {
   return { start: i, query }
 }
 
-export function filterSlashItems(query: string): BlockCommandItem[] {
+export function filterSlashItems(query: string): SlashItem[] {
   const q = query.trim().toLowerCase()
-  if (!q) return BLOCK_COMMANDS
-  return BLOCK_COMMANDS.filter(
+  if (!q) return items
+  return items.filter(
     (c) =>
       c.cmd.includes(q) ||
       c.label.toLowerCase().includes(q) ||
@@ -42,14 +46,14 @@ export type SlashMenu = {
   open: boolean
   index: number
   match: SlashMatch | null
-  items: BlockCommandItem[]
-  show: (anchor: { left: number; top: number; height: number }, match: SlashMatch, items: BlockCommandItem[]) => void
+  items: SlashItem[]
+  show: (anchor: { left: number; top: number; height: number }, match: SlashMatch, items: SlashItem[]) => void
   hide: () => void
   move: (delta: number) => void
-  current: () => BlockCommandItem | null
+  current: () => SlashItem | null
 }
 
-export function createSlashMenu(onPick: (cmd: BlockCommand, match: SlashMatch) => void): SlashMenu {
+export function createSlashMenu(onPick: (cmd: SlashCommand, match: SlashMatch) => void): SlashMenu {
   const el = document.createElement('div')
   el.id = 'slash-menu'
   el.className = 'slash-menu'
@@ -134,8 +138,12 @@ export function createSlashMenu(onPick: (cmd: BlockCommand, match: SlashMatch) =
         if (state.match) onPick(item.cmd, state.match)
       })
       btn.addEventListener('mouseenter', () => {
+        if (state.index === i) return
         state.index = i
-        paint()
+        el.querySelectorAll('button').forEach((b, j) => {
+          b.classList.toggle('on', j === i)
+          b.setAttribute('aria-selected', String(j === i))
+        })
       })
       el.appendChild(btn)
     })

@@ -99,6 +99,84 @@ export async function inlineStageImages(stage: HTMLElement): Promise<void> {
   )
 }
 
+const DROP_TAGS = new Set([
+  'script',
+  'iframe',
+  'object',
+  'embed',
+  'applet',
+  'frame',
+  'frameset',
+  'base',
+  'link',
+  'template',
+  'noscript',
+  'animate',
+  'animatetransform',
+  'animatemotion',
+  'set',
+  'discard',
+])
+
+const URL_ATTRS = new Set(['href', 'xlink:href', 'src', 'action', 'formaction', 'poster', 'background'])
+
+/** 折叠空白/控制字符后判危险协议：javascript:/vbscript: 与除图片 src 外的 data:。 */
+export function unsafeUrl(value: string, allowDataImage = false): boolean {
+  const v = value
+    .replace(/[\u0000-\u0020\u00a0\u1680\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\ufeff]+/g, '')
+    .toLowerCase()
+  if (v.startsWith('javascript:') || v.startsWith('vbscript:')) return true
+  if (!v.startsWith('data:')) return false
+  return !(allowDataImage && v.startsWith('data:image/'))
+}
+
+/**
+ * 导出克隆体白名单清洗：剥掉可执行/嵌入元素、所有 on* 事件属性与危险 URL，
+ * 保留排版标签、KaTeX/MathML、mermaid SVG、图片 data URL 与代码高亮 class。
+ * keepStyles 只给打印 iframe 保留自身内联样式表；正文用户 `<style>`（mermaid 生成的除外）一律剥掉。
+ */
+export function sanitizeHtmlTree(root: ParentNode, opts: { keepStyles?: boolean } = {}): void {
+  for (const el of [...root.querySelectorAll('*')]) {
+    const tag = el.localName.toLowerCase()
+    if (tag === 'style') {
+      if (!opts.keepStyles && !el.closest('.md-mermaid')) el.remove()
+      continue
+    }
+    if (tag === 'meta') {
+      const keepCharset =
+        !!opts.keepStyles &&
+        (!!el.getAttribute('charset') || /^content-type$/i.test(el.getAttribute('http-equiv') || ''))
+      if (!keepCharset) el.remove()
+      continue
+    }
+    if (DROP_TAGS.has(tag)) {
+      el.remove()
+      continue
+    }
+    for (const attr of [...el.attributes]) {
+      const name = attr.name.toLowerCase()
+      if (name.startsWith('on') || name === 'srcdoc' || name === 'srcset') {
+        el.removeAttribute(attr.name)
+        continue
+      }
+      if (URL_ATTRS.has(name)) {
+        const dataImg = (tag === 'img' || tag === 'image') && (name === 'src' || name === 'href' || name === 'xlink:href')
+        if (unsafeUrl(attr.value, dataImg)) el.removeAttribute(attr.name)
+        continue
+      }
+      if (name === 'style' && /(?:javascript:|expression\s*\()/i.test(attr.value)) el.removeAttribute(attr.name)
+    }
+  }
+}
+
+/** 打印 iframe 的整篇 HTML 清洗：保留内联样式表/字体，剥掉可执行内容，并让分页规则命中。 */
+export function sanitizeHtmlDocument(html: string): string {
+  const parsed = new DOMParser().parseFromString(html, 'text/html')
+  parsed.documentElement.dataset.printing = '1'
+  sanitizeHtmlTree(parsed.documentElement, { keepStyles: true })
+  return `<!doctype html>${parsed.documentElement.outerHTML}`
+}
+
 /** 把打印台克隆成可独立打开的正文 HTML（内联 app CSS；去掉离屏定位，版心跟随 --md-col-w）。 */
 export async function stageDocumentHtml(
   stage: HTMLElement,
@@ -110,7 +188,8 @@ export async function stageDocumentHtml(
   clone.style.cssText =
     'position:static;left:auto;top:auto;width:calc(var(--md-col-w) + 32px);max-width:100%;margin:0 auto;padding:0;background:#fff;color:#1f2328'
   await inlineStageImages(clone)
+  sanitizeHtmlTree(clone)
   const safe = title.replace(/[&<>]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'))
   const assets = `<style>${await pageStyleText()}</style><style>@page{size:${paper};margin:${margin}} html,body{margin:0;padding:0;background:#fff} #content{position:static!important;transform:none!important;left:auto!important;width:auto!important;height:auto!important} .md-export-stage{position:static!important;left:auto!important;top:auto!important;width:calc(var(--md-col-w) + 32px);max-width:100%;margin:0 auto;padding:0} .md-export-stage .blk{position:static;display:flow-root;padding:0 16px}</style>`
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${safe}</title>${assets}</head><body><div id="content">${clone.outerHTML}</div></body></html>`
+  return `<!doctype html><html lang="zh-CN" data-printing="1"><head><meta charset="utf-8"><title>${safe}</title>${assets}</head><body><div id="content">${clone.outerHTML}</div></body></html>`
 }

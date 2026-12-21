@@ -1,0 +1,308 @@
+.blk {
+  position: absolute;
+  left: 0;
+  right: 0;
+  padding: 0 16px;
+}
+
+/* 导出台（PNG 导出用）：在 #content 里，但块改成普通流 → 画出来是一整篇。
+   放在屏幕外（left:-30000px），用户看不见。 */
+#content .md-export-stage .blk {
+  position: static;
+  left: auto;
+  right: auto;
+  top: auto;
+  /* 每块独立 BFC：静态流里子元素 margin 不再和邻块折叠，h1→h2 等间距与编辑器绝对定位块一致。 */
+  display: flow-root;
+  /* 导出台 append 在 #content 里：专注模式/全选 CSS 不能压暗 PNG 导出（EXP-02）。 */
+  opacity: 1 !important;
+}
+
+/* PNG 用 html2canvas 1.4.1：不认 color-mix 的 color(srgb …) → 任意链接（含本轮新增的 wikilink 锚点）
+   会抛 unsupported color function 让导出失败（EXP-01）。导出台链接改纯色。 */
+#content .md-export-stage a {
+  text-decoration-color: var(--accent);
+}
+#content .md-export-stage a.md-wikilink {
+  border-bottom-color: var(--accent);
+}
+
+/* --- 块样式：高度必须与 virtual.ts 的 estimateHeight 对得上 --- */
+#content p {
+  margin: 0 0 var(--md-gap);
+  font-size: var(--md-font-size);
+  line-height: var(--md-line-h);
+}
+
+#content h1 {
+  font-size: 32px;
+  line-height: 1.32;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  margin: 0 0 24px;
+}
+
+#content h2 {
+  font-size: 21px;
+  line-height: 1.4;
+  font-weight: 650;
+  margin: 22px 0 12px;
+}
+
+#content h3 {
+  font-size: 18px;
+  line-height: 1.45;
+  font-weight: 650;
+  margin: 18px 0 10px;
+}
+
+#content h4,
+#content h5,
+#content h6 {
+  font-size: var(--md-font-size);
+  line-height: var(--md-line-h);
+  font-weight: 650;
+  margin: 14px 0 10px;
+}
+
+#content ul,
+#content ol {
+  margin: 0 0 var(--md-gap);
+  padding-left: 22px;
+  font-size: var(--md-font-size);
+  line-height: var(--md-line-h);
+}
+
+#content li {
+  margin: 2px 0;
+}
+
+#content pre {
+  margin: 0 0 22px;
+  padding: 15px 18px;
+  font-family: var(--md-mono);
+  font-size: var(--md-code-size);
+  line-height: var(--md-code-line-h);
+  overflow-x: auto;
+  background: var(--code-bg);
+  border: 1px solid var(--code-line);
+  border-radius: 8px;
+}
+
+#content code {
+  font-family: var(--md-mono);
+  font-size: 0.86em;
+  padding: 1px 5px;
+  background: var(--code-bg);
+  border: 1px solid var(--code-line);
+  border-radius: 4px;
+}
+
+#content pre code {
+  padding: 0;
+  background: none;
+  border: 0;
+  font-size: inherit;
+}
+
+#content blockquote {
+  margin: 0 0 22px;
+  padding: 2px 0 2px 18px;
+  color: var(--fg-dim);
+  font-size: 16px;
+  line-height: 1.8;
+  border-left: 2px solid var(--quote);
+}
+
+#content table {
+  width: 100%;
+  margin: 0 0 22px;
+  border-collapse: collapse;
+  font-size: 14.5px;
+  line-height: 1.7;
+}
+
+#content th,
+#content td {
+  padding: 7px 0;
+  text-align: left;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+#content th {
+  font-weight: 600;
+  color: var(--fg-dim);
+}
+
+#content th + th,
+#content td + td {
+  padding-left: 28px;
+}
+
+#content hr {
+  height: 1px;
+  margin: 8px 0 26px;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+#content img {
+  max-width: 100%;
+}
+
+/* 任务列表的勾选框：点击 = 改源码里的 "[ ]" ↔ "[x]" */
+#content input[type='checkbox'] {
+  cursor: pointer;
+  margin-right: 4px;
+}
+
+/* 引用式链接定义行（`[label]: url`）：原样显示，让用户在渲染视图里就能改。
+   行高必须还是 --md-line-h：估算器按同一行高算的，改了估算器就得跟着改。 */
+#content p.md-refdef {
+  font-family: var(--md-mono);
+  font-size: 13px;
+  color: var(--fg-dim);
+}
+
+/* --- 警告框 / callout（`> [!NOTE]`）----------------------------------
+   高度必须与 virtual.ts 的 KIND.ALERT 估算对上。 */
+#content .markdown-alert {
+  margin: 0 0 22px;
+  padding: 11px 14px;
+  border-left: 3px solid var(--border);
+  border-radius: 0 6px 6px 0;
+  background: var(--code-bg);
+  font-size: 14.5px;
+  line-height: 1.7;
+}
+
+#content .markdown-alert-title {
+  margin: 0 0 4px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+#content .markdown-alert p {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.7;
+}
+
+/* --- M4.3 语法高亮：syntect 只输出 class；固定一套常青绿配色 --- */
+:root {
+  --hl-keyword: #2a7a55;
+  --hl-string: #5f7a45;
+  --hl-comment: #9aa0a6;
+  --hl-number: #3a7c8c;
+  --hl-constant: #3a7c8c;
+  --hl-function: #1f6f5c;
+  --hl-type: #2a7a55;
+  --hl-variable: #3d4144;
+  --hl-macro: #8a6a3a;
+  --hl-tag: #2a7a55;
+  --hl-attr: #3a7c8c;
+  --hl-namespace: #5b6065;
+  --hl-operator: #5b6065;
+  --hl-punct: #8b9094;
+  --hl-preproc: #8a6a3a;
+  --hl-invalid: #b4453a;
+}
+.hl-keyword {
+  color: var(--hl-keyword);
+}
+.hl-string {
+  color: var(--hl-string);
+}
+.hl-comment {
+  color: var(--hl-comment);
+  font-style: italic;
+}
+.hl-number {
+  color: var(--hl-number);
+}
+.hl-constant {
+  color: var(--hl-constant);
+}
+.hl-function {
+  color: var(--hl-function);
+}
+.hl-type {
+  color: var(--hl-type);
+}
+.hl-variable {
+  color: var(--hl-variable);
+}
+.hl-macro {
+  color: var(--hl-macro);
+}
+.hl-tag {
+  color: var(--hl-tag);
+}
+.hl-attr {
+  color: var(--hl-attr);
+}
+.hl-namespace {
+  color: var(--hl-namespace);
+}
+.hl-operator {
+  color: var(--hl-operator);
+}
+.hl-punct {
+  color: var(--hl-punct, var(--fg-dim));
+}
+.hl-preproc {
+  color: var(--hl-preproc);
+}
+.hl-invalid {
+  color: var(--hl-invalid);
+  text-decoration: underline wavy;
+}
+.hl-other {
+  color: inherit;
+}
+
+/* --- M4.1 数学公式 / M4.2 mermaid 图表 --- */
+.md-math-display {
+  display: block;
+  position: relative;
+  margin: 0.2em 0 var(--md-gap);
+  text-align: center;
+  overflow-x: auto;
+}
+
+/* KaTeX 把 display 公式的 .katex 设成 block，宽度等于整列。
+   积分号、根号是 position:absolute 的 SVG，width:100%。
+   #content 带 transform，包含块会落到整列上，公式就被画到列的底部。
+   收成 inline-block 后，包含块是公式自己，高度也算进所在的块。 */
+.md-math-display .katex-display {
+  margin: 0;
+}
+.md-math-display .katex-display > .katex {
+  display: inline-block;
+  text-align: initial;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.md-mermaid {
+  margin: 0 0 var(--md-gap);
+  text-align: center;
+}
+
+.md-mermaid-error {
+  margin: 0 0 var(--md-gap);
+  padding: 8px 12px;
+  font-family: var(--md-mono);
+  font-size: 13px;
+  color: var(--fg-dim);
+  background: var(--code-bg);
+  border-left: 3px solid var(--accent);
+  white-space: pre-wrap;
+}
+
+.md-mermaid-error-msg {
+  margin: 0 0 4px;
+  font-size: 12px;
+  color: var(--danger);
+}

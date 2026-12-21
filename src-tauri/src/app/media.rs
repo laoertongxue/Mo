@@ -66,8 +66,8 @@ pub fn save_image_near(
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建目录 {} 失败：{e}", dir.display()))?;
 
     let (name, path) = write_new(&dir, &ext, bytes)?;
-    let abs =
-        std::path::absolute(&path).map_err(|e| format!("取绝对路径 {} 失败：{e}", path.display()))?;
+    let abs = std::path::absolute(&path)
+        .map_err(|e| format!("取绝对路径 {} 失败：{e}", path.display()))?;
 
     Ok(SavedImage {
         abs_path: abs.to_string_lossy().into_owned(),
@@ -118,24 +118,12 @@ fn image_path_in_doc(doc_path: &str, src: &str) -> Result<PathBuf, String> {
     Ok(real)
 }
 
-/// `file` 必须是 `dir` 下面的文件，不能只是字符串前缀（`docs` 不能盖住 `docs-secret`）。
+/// `file` 必须是 `dir` 下面的文件，不能只是字符串前缀（`docs` 不能盖住 `docs-secret`），
+/// 且按组件精确比较——大小写折叠会让 Linux 大小写敏感卷上的 `/Docs` 冒充 `/docs`。
 fn contained(dir: &Path, file: &Path) -> bool {
-    let dir = strip_key(dir).trim_end_matches(['/', '\\']).replace('\\', "/");
-    let file = strip_key(file).replace('\\', "/");
-    let dir = dir.to_ascii_lowercase();
-    let file = file.to_ascii_lowercase();
-    file.starts_with(&(dir + "/"))
-}
-
-fn strip_key(path: &Path) -> String {
-    let s = path.to_string_lossy();
-    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
-        return format!(r"\\{rest}");
-    }
-    if let Some(rest) = s.strip_prefix(r"\\?\") {
-        return rest.to_string();
-    }
-    s.into_owned()
+    file.strip_prefix(dir)
+        .map(|rel| !rel.as_os_str().is_empty())
+        .unwrap_or(false)
 }
 
 /// 校验图片子目录：必须是文档目录下的**相对**路径，且不能含 ".."（防目录穿越）。
@@ -192,7 +180,7 @@ fn write_new(dir: &Path, ext: &str, bytes: &[u8]) -> Result<(String, PathBuf), S
 }
 
 /// 8 位十六进制随机后缀：没有 rand 依赖，借 `RandomState` 的随机种子 + 时间戳凑。
-fn rand_hex8() -> String {
+pub(crate) fn rand_hex8() -> String {
     let mut h = RandomState::new().build_hasher();
     h.write_u64(std::process::id() as u64);
     h.write_u64(
@@ -247,7 +235,11 @@ mod tests {
 
         // 大写扩展名也要认（统一转小写）
         let r = save_image_near(doc.to_str().unwrap(), b"x", "PNG", "img").unwrap();
-        assert!(r.rel_path.starts_with("img/"), "rel_path 不对：{}", r.rel_path);
+        assert!(
+            r.rel_path.starts_with("img/"),
+            "rel_path 不对：{}",
+            r.rel_path
+        );
         assert!(r.rel_path.ends_with(".png"));
         assert!(d.join("img").is_dir());
         assert!(d.join(&r.rel_path).is_file());
@@ -292,6 +284,17 @@ mod tests {
     }
 
     #[test]
+    fn contained按路径组件精确比较且不折叠大小写() {
+        assert!(contained(Path::new("/a/docs"), Path::new("/a/docs/x.png")));
+        assert!(!contained(
+            Path::new("/a/docs"),
+            Path::new("/a/docs-secret/x.png")
+        ));
+        assert!(!contained(Path::new("/a/docs"), Path::new("/a/Docs/x.png")));
+        assert!(!contained(Path::new("/a/docs"), Path::new("/a/docs")));
+    }
+
+    #[test]
     fn 连存两次不覆盖() {
         let d = tmp_dir("twice");
         let doc = d.join("notes.md");
@@ -316,7 +319,10 @@ mod tests {
         let secret = outside.join("secret.png");
         std::fs::write(&secret, b"SECRET").unwrap();
 
-        assert_eq!(read_image_in_doc(doc.to_str().unwrap(), "a.png").unwrap(), b"PNG");
+        assert_eq!(
+            read_image_in_doc(doc.to_str().unwrap(), "a.png").unwrap(),
+            b"PNG"
+        );
         let up = format!(
             "../{}/secret.png",
             outside.file_name().unwrap().to_string_lossy()

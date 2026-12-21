@@ -385,7 +385,9 @@ fn html_block_start(content: &str, can_interrupt: bool) -> Option<HtmlEnd> {
     // type 6：`<tag` / `</tag`，tag 必须是块级标签；后面只能是空白 / `>` / 行尾
     let after_name = if let Some(r) = lower.strip_prefix("</") {
         r
-    } else { lower.strip_prefix('<')? };
+    } else {
+        lower.strip_prefix('<')?
+    };
     for tag in HTML_BLOCK_TAGS {
         if let Some(after) = after_name.strip_prefix(tag) {
             if after.is_empty() || after.starts_with([' ', '\t', '>']) {
@@ -538,9 +540,9 @@ fn table_breaker(line: &str) -> bool {
         || fence_open_of(c).is_some()
         || is_math_fence(c)
         || {
-        // HTML 块开头（表格行不可能以 `<` 开头）
-        c.starts_with('<') && html_block_start(c, true).is_some()
-    }
+            // HTML 块开头（表格行不可能以 `<` 开头）
+            c.starts_with('<') && html_block_start(c, true).is_some()
+        }
 }
 
 /// 这一行是不是**容器起始**（引用块 / 列表项）。
@@ -896,10 +898,12 @@ pub fn scan_def_lines(text: &str) -> Vec<DefLine<'_>> {
     }
     // front matter：文首 `---` 到闭合 `---` 之间是原样块，不算定义。
     let mut fm_end: Option<usize> = None;
-    if lines
-        .first()
-        .is_some_and(|l| l.trim_start_matches('\u{feff}').trim_end_matches(['\r', '\n']).trim_end() == "---")
-    {
+    if lines.first().is_some_and(|l| {
+        l.trim_start_matches('\u{feff}')
+            .trim_end_matches(['\r', '\n'])
+            .trim_end()
+            == "---"
+    }) {
         for (j, l) in lines.iter().enumerate().skip(1) {
             if l.trim_end_matches(['\r', '\n']).trim_end() == "---" {
                 fm_end = Some(j);
@@ -1072,9 +1076,7 @@ pub fn scan_def_lines(text: &str) -> Vec<DefLine<'_>> {
                     let rest = rest_raw.replace("\r\n", "\n");
                     if let Some(pos) = scan_ref_def_tail(after, &rest) {
                         let consumed = pos.saturating_sub(after.len());
-                        let extra = rest[..consumed.min(rest.len())]
-                            .matches('\n')
-                            .count();
+                        let extra = rest[..consumed.min(rest.len())].matches('\n').count();
                         let after_start = byte + indent + (content.len() - after.len());
                         let end = after_start + norm_prefix_raw_len(&text[after_start..], pos);
                         let start = byte + indent;
@@ -1209,9 +1211,7 @@ pub(crate) fn strip_container_prefix(line: &str) -> (&str, usize) {
             }
             continue;
         }
-        if matches!(b[i], b'-' | b'+' | b'*')
-            && i + 1 < b.len()
-            && matches!(b[i + 1], b' ' | b'\t')
+        if matches!(b[i], b'-' | b'+' | b'*') && i + 1 < b.len() && matches!(b[i + 1], b' ' | b'\t')
         {
             i += 2;
             while i < b.len() && matches!(b[i], b' ' | b'\t') {
@@ -1242,7 +1242,11 @@ pub(crate) fn strip_container_prefix(line: &str) -> (&str, usize) {
 
 /// 从容器块（List / Quote）里收集单行链接定义候选（`- [a]: url` / `> [a]: url`）。
 /// 真假由调用方的 `ref_def_ok` 再用 comrak 重解析校验。
-fn collect_container_ref_defs(text: &str, block: &super::blocks::Block, out: &mut Vec<(String, usize, usize)>) {
+fn collect_container_ref_defs(
+    text: &str,
+    block: &super::blocks::Block,
+    out: &mut Vec<(String, usize, usize)>,
+) {
     let mut off = block.start_byte;
     for line in text[block.start_byte..block.end_byte].split_inclusive('\n') {
         let raw = line.trim_end_matches(['\r', '\n']);
@@ -1255,10 +1259,7 @@ fn collect_container_ref_defs(text: &str, block: &super::blocks::Block, out: &mu
                 } else {
                     (label, is_footnote)
                 };
-                if !is_footnote
-                    && label_ok(label)
-                    && is_link_ref_def_single(label, after)
-                {
+                if !is_footnote && label_ok(label) && is_link_ref_def_single(label, after) {
                     out.push((label.to_string(), off + consumed, off + raw.len()));
                 }
             }
@@ -1267,42 +1268,68 @@ fn collect_container_ref_defs(text: &str, block: &super::blocks::Block, out: &mu
     }
 }
 
-/// 容器里的定义：用 comrak 重解析**这个容器块**，看候选行是不是还被
+/// 容器块里所有非容器节点的行覆盖区间（块内 1-based，含两端）。
+fn container_covered_lines(snippet: &str) -> Vec<(usize, usize)> {
+    let arena = Arena::new();
+    let root = parse_document(&arena, snippet, &super::options());
+    fn collect<'a>(node: &'a comrak::nodes::AstNode<'a>, out: &mut Vec<(usize, usize)>) {
+        for c in node.children() {
+            {
+                let d = c.data.borrow();
+                let sp = d.sourcepos;
+                // 容器（BlockQuote / List / Item / 脚注定义）自身覆盖候选行但不是“消费”，只看其内部叶块；
+                // CodeBlock/HtmlBlock/Table 等覆盖候选行 → 候选在代码/HTML/表格里，不是定义
+                // （R-06：`>~~~\n>[a]: url\n>~~~` 曾误收假定义）。
+                let container = matches!(
+                    d.value,
+                    NodeValue::Document
+                        | NodeValue::BlockQuote
+                        | NodeValue::List(_)
+                        | NodeValue::Item(_)
+                        | NodeValue::FootnoteDefinition(_)
+                );
+                if !container {
+                    out.push((sp.start.line, sp.end.line));
+                }
+            }
+            collect(c, out);
+        }
+    }
+    let mut out = Vec::new();
+    collect(root, &mut out);
+    out
+}
+
+/// 容器里的定义：每个容器只解析一次（结果缓存），看候选行是不是还被
 /// 段落 / 标题盖着（盖着 = comrak 没把它当定义消费，例如 `- text` 后接 `[a]: url`）。
-fn container_def_ok(text: &str, block: &super::blocks::Block, start: usize, end: usize) -> bool {
+fn container_def_ok(
+    cache: &mut HashMap<usize, Vec<(usize, usize)>>,
+    text: &str,
+    bi: usize,
+    block: &super::blocks::Block,
+    start: usize,
+    end: usize,
+) -> bool {
     let snippet = &text[block.start_byte..block.end_byte];
-    let rel_start = start.saturating_sub(block.start_byte);
-    let rel_end = end.saturating_sub(block.start_byte);
-    if rel_start >= snippet.len() || rel_end > snippet.len() || rel_start >= rel_end {
+    let mut rel_start = start.saturating_sub(block.start_byte).min(snippet.len());
+    let mut rel_end = end.saturating_sub(block.start_byte).min(snippet.len());
+    while rel_start > 0 && !snippet.is_char_boundary(rel_start) {
+        rel_start -= 1;
+    }
+    while rel_end > rel_start && !snippet.is_char_boundary(rel_end) {
+        rel_end -= 1;
+    }
+    if rel_start >= rel_end {
         return false;
     }
     let start_line = snippet[..rel_start].matches('\n').count() + 1;
     let end_line = snippet[..rel_end].matches('\n').count() + 1;
-    let arena = Arena::new();
-    let root = parse_document(&arena, snippet, &super::options());
-    fn covered<'a>(node: &'a comrak::nodes::AstNode<'a>, sl: usize, el: usize) -> bool {
-        for c in node.children() {
-            let d = c.data.borrow();
-            let sp = d.sourcepos;
-            // 容器（BlockQuote / List / Item / 脚注定义）自身覆盖候选行但不是“消费”，只看其内部叶块；
-            // CodeBlock/HtmlBlock/Table 等覆盖候选行 → 候选在代码/HTML/表格里，不是定义
-            // （R-06：`>~~~\n>[a]: url\n>~~~` 曾误收假定义）。
-            let container = matches!(
-                d.value,
-                NodeValue::Document
-                    | NodeValue::BlockQuote
-                    | NodeValue::List(_)
-                    | NodeValue::Item(_)
-                    | NodeValue::FootnoteDefinition(_)
-            );
-            let hit = !container && sp.start.line <= el && sp.end.line >= sl;
-            if hit || covered(c, sl, el) {
-                return true;
-            }
-        }
-        false
-    }
-    !covered(root, start_line, end_line)
+    let covered = cache
+        .entry(bi)
+        .or_insert_with(|| container_covered_lines(snippet));
+    !covered
+        .iter()
+        .any(|&(s, e)| s <= end_line && e >= start_line)
 }
 
 /// 候选定义是不是 comrak 真正消费的定义。
@@ -1310,19 +1337,25 @@ fn container_def_ok(text: &str, block: &super::blocks::Block, start: usize, end:
 /// - 没有被任何顶层块盖住 → 被 comrak 吃掉 = 顶层链接定义（CORE-05）。
 /// - 落在列表 / 引用容器里 → 容器内定义（comrak 认）→ 校验候选行确实被消费（CORE-07）。
 /// - 落在段落 / 标题 / 代码 / HTML / 表格等顶层块里 → 是普通内容，不能当定义（CORE-06）。
-fn ref_def_ok(text: &str, blocks: &[super::blocks::Block], start: usize, end: usize) -> bool {
+fn ref_def_ok(
+    text: &str,
+    blocks: &[super::blocks::Block],
+    cache: &mut HashMap<usize, Vec<(usize, usize)>>,
+    start: usize,
+    end: usize,
+) -> bool {
     // blocks 按起点有序且互不重叠（end 单调）：二分到第一个可能重叠的块，
     // 不再每个候选线性扫全表。密定义文档（1.7 万定义 × 1.8 万块）是重扫热点；
     // 线性 filter+Vec 分配在 Windows debug CI 曾把 2.4 MB 重扫推到 2s 阈值外。
     let first = blocks.partition_point(|b| b.end_byte <= start);
-    for b in &blocks[first..] {
+    for (bi, b) in blocks.iter().enumerate().skip(first) {
         if b.start_byte >= end {
             break;
         }
         if !matches!(b.kind, BlockKind::List | BlockKind::Quote) {
             return false;
         }
-        if !container_def_ok(text, b, start, end) {
+        if !container_def_ok(cache, text, bi, b, start, end) {
             return false;
         }
     }
@@ -1369,15 +1402,18 @@ impl DocDefs {
             }
         }
         cands.sort_by_key(|c| c.1);
+        let mut container_cache: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
         for (label, start, end) in cands {
-            if !ref_def_ok(text, &info.blocks, start, end) {
+            let key = label.to_lowercase();
+            // 同名只留第一条有效定义（跟 comrak 一致）→ 后面的重复标签不必再校验。
+            if defs.ref_index.contains_key(&key) {
                 continue;
             }
-            let key = label.to_lowercase();
-            if !defs.ref_index.contains_key(&key) {
-                defs.ref_index.insert(key, defs.refs.len());
-                defs.refs.push(RefDef { label, start, end });
+            if !ref_def_ok(text, &info.blocks, &mut container_cache, start, end) {
+                continue;
             }
+            defs.ref_index.insert(key, defs.refs.len());
+            defs.refs.push(RefDef { label, start, end });
         }
         // 脚注编号顺序：comrak 解析出的引用顺序（行内代码 / 围栏 / 转义 / FM 不算）。
         defs.assign_ix(&info.footnote_order);
@@ -1421,8 +1457,11 @@ impl DocDefs {
     /// 顶层定义块的 start == 定义起点；容器里的定义（`- [^f]: …` / `> [^f]: …`）
     /// 起点在容器块里面 → 用区间找。
     pub fn footnote_in(&self, start: usize, end: usize) -> Option<&FootnoteDef> {
-        self.footnote_at(start)
-            .or_else(|| self.footnotes.iter().find(|d| d.start >= start && d.start < end))
+        self.footnote_at(start).or_else(|| {
+            self.footnotes
+                .iter()
+                .find(|d| d.start >= start && d.start < end)
+        })
     }
 
     /// 渲染某块时拼在**后面**的定义原文。
@@ -1462,10 +1501,13 @@ impl DocDefs {
             .map(|d| format!("[^{}]", d.label))
     }
 
-    /// 同 `self_ref`，但按块区间找（容器里的脚注定义也能拿到自己的自引用）。
-    pub fn self_ref_in(&self, block_start: usize, block_end: usize) -> Option<String> {
-        self.footnote_in(block_start, block_end)
+    /// 按块区间收集所有自引用（容器里可以有多条脚注定义）。
+    pub fn self_refs_in(&self, block_start: usize, block_end: usize) -> Vec<String> {
+        self.footnotes
+            .iter()
+            .filter(|d| d.start >= block_start && d.start < block_end)
             .map(|d| format!("[^{}]", d.label))
+            .collect()
     }
 }
 
@@ -1506,6 +1548,28 @@ mod tests {
             //（当前反而更快），Windows CI 正常 1.0s / 1.9–2.0s 波动会偶发越线；2000 → 3000ms 仍能
             // 挡住 O(n²)/整篇逐行重解析这类真回归（会到 10s+）。
             assert!(ms < 3000.0, "重扫慢得离谱：{ms:.2} ms");
+        }
+    }
+
+    /// 容器内大量定义不能退化成逐条重解析容器（O(n²)）；阈值与整篇重扫同口径。
+    #[test]
+    fn 容器内定义重扫耗时() {
+        for (name, prefix) in [("列表", "- "), ("引用", "> ")] {
+            let mut text = String::new();
+            for i in 0..2000 {
+                text.push_str(&format!("{prefix}[a{i}]: http://example.com/x\n"));
+            }
+            text.push_str("\n正文 [a0]\n");
+            let t = std::time::Instant::now();
+            let defs = DocDefs::scan(&text);
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            eprintln!(
+                "容器内定义重扫（{name} 2000 条）：{} 字节 {ms:.2} ms（{} 个定义）",
+                text.len(),
+                defs.refs.len()
+            );
+            assert_eq!(defs.refs.len(), 2000, "{name}: 容器内定义应全部回收");
+            assert!(ms < 3000.0, "{name}: 容器内定义重扫慢得离谱：{ms:.2} ms");
         }
     }
 
@@ -1635,7 +1699,10 @@ mod tests {
         let defs = DocDefs::scan(text);
         assert_eq!(defs.refs.len(), 1, "多行目标定义要认：{:?}", defs.refs);
         assert_eq!(defs.refs[0].label, "doc");
-        assert_eq!(&text[defs.refs[0].start..defs.refs[0].end], "[doc]:\n  https://example.com");
+        assert_eq!(
+            &text[defs.refs[0].start..defs.refs[0].end],
+            "[doc]:\n  https://example.com"
+        );
 
         // 标题在下一行
         let text = "正文 [doc]\n\n[doc]: https://example.com\n  \"标题\"\n\n后文\n";
@@ -1660,7 +1727,12 @@ mod tests {
             "[k]: http://example.com/k (ti\\)tle)\n[i]: http://example.com/i 'title'\n",
         ] {
             let defs = DocDefs::scan(src);
-            assert_eq!(defs.refs.len(), 2, "转义标题与下一行定义都要认：{src:?} → {:?}", defs.refs);
+            assert_eq!(
+                defs.refs.len(),
+                2,
+                "转义标题与下一行定义都要认：{src:?} → {:?}",
+                defs.refs
+            );
             assert_eq!(defs.refs[0].label, "k");
             assert_eq!(defs.refs[1].label, "i");
         }
@@ -1671,10 +1743,7 @@ mod tests {
         assert_eq!(defs.refs.len(), 1, "跨行标题要认：{:?}", defs.refs);
         assert!(text[defs.refs[0].start..defs.refs[0].end].contains("b\""));
         let text = "正文 [k]\n\n[k]: http://example.com/k \"a\n\nb\"\n";
-        assert!(
-            DocDefs::scan(text).refs.is_empty(),
-            "标题不能跨空行"
-        );
+        assert!(DocDefs::scan(text).refs.is_empty(), "标题不能跨空行");
         // 未闭合标题 / 括号标题里套括号 → 不是定义
         for bad in [
             "[k]: http://example.com/k \"unclosed\n",
@@ -1797,7 +1866,10 @@ mod tests {
                 "{line:?} 不该算脚注定义：{:?}",
                 defs.footnotes
             );
-            assert!(scan_def_lines(line).iter().all(|d| !d.is_footnote), "{line:?}");
+            assert!(
+                scan_def_lines(line).iter().all(|d| !d.is_footnote),
+                "{line:?}"
+            );
         }
 
         // 链接引用定义标签允许空格（不能误伤）
@@ -1824,17 +1896,32 @@ mod tests {
             "| hello\n[a]: http://example.com/a\n\n正文 [a]\n",
         ] {
             let defs = DocDefs::scan(src);
-            assert!(defs.refs.is_empty(), "{src:?} 不该有链接定义：{:?}", defs.refs);
+            assert!(
+                defs.refs.is_empty(),
+                "{src:?} 不该有链接定义：{:?}",
+                defs.refs
+            );
             let doc = Document::new(src);
             let idx = super::super::blocks::BlockIndex::build(&doc);
             for w in idx.blocks.windows(2) {
-                assert!(w[0].end_byte <= w[1].start_byte, "{src:?} 块重叠 {:?}", idx.blocks);
+                assert!(
+                    w[0].end_byte <= w[1].start_byte,
+                    "{src:?} 块重叠 {:?}",
+                    idx.blocks
+                );
             }
-            let ref_html = super::super::render::render_block(&doc, idx.blocks.last().unwrap(), &defs);
-            assert!(!ref_html.contains("<a "), "{src:?} 正文 [a] 不该变链接：{ref_html}");
+            let ref_html =
+                super::super::render::render_block(&doc, idx.blocks.last().unwrap(), &defs);
+            assert!(
+                !ref_html.contains("<a "),
+                "{src:?} 正文 [a] 不该变链接：{ref_html}"
+            );
             let e = crate::doc::edit::Editor::new(src);
             let html = e.blocks_html(0, e.index.len()).join("\n");
-            assert!(!html.contains("http://example.com/a\">a</a>"), "{src:?}: {html}");
+            assert!(
+                !html.contains("http://example.com/a\">a</a>"),
+                "{src:?}: {html}"
+            );
         }
         // 真 HTML 块（`<div>`）后面的定义只在空行之后成立
         let src = "<div>text\n[a]: http://example.com/a\n\n正文 [a]\n";
@@ -1854,12 +1941,20 @@ mod tests {
         ] {
             let src = format!("{prefix}[a]: http://example.com/a\n\n正文 [a]\n");
             let defs = DocDefs::scan(&src);
-            assert_eq!(defs.refs.len(), 1, "{prefix:?} 后的定义要认：{:?}", defs.refs);
+            assert_eq!(
+                defs.refs.len(),
+                1,
+                "{prefix:?} 后的定义要认：{:?}",
+                defs.refs
+            );
             assert_eq!(defs.refs[0].label, "a");
             let e = crate::doc::edit::Editor::new(&src);
             assert!(
-                e.index.blocks.iter().any(|b| b.kind == super::super::blocks::BlockKind::RefDef
-                    && b.source(&e.doc) == "[a]: http://example.com/a"),
+                e.index
+                    .blocks
+                    .iter()
+                    .any(|b| b.kind == super::super::blocks::BlockKind::RefDef
+                        && b.source(&e.doc) == "[a]: http://example.com/a"),
                 "{prefix:?} 定义行要可见：{:?}",
                 e.index.blocks
             );
@@ -1869,9 +1964,16 @@ mod tests {
                 e.index.blocks
             );
             let html = e.blocks_html(0, e.index.len()).join("\n");
-            assert!(html.contains("href=\"http://example.com/a\""), "{prefix:?}: {html}");
+            assert!(
+                html.contains("href=\"http://example.com/a\""),
+                "{prefix:?}: {html}"
+            );
             for w in e.index.blocks.windows(2) {
-                assert!(w[0].end_byte <= w[1].start_byte, "{prefix:?} 块重叠：{:?}", e.index.blocks);
+                assert!(
+                    w[0].end_byte <= w[1].start_byte,
+                    "{prefix:?} 块重叠：{:?}",
+                    e.index.blocks
+                );
             }
         }
 
@@ -1880,20 +1982,38 @@ mod tests {
             "> [a]: http://example.com/a\n\n正文 [a]\n",
         ] {
             let defs = DocDefs::scan(src);
-            assert_eq!(defs.refs.len(), 1, "{src:?} 容器里的定义要认：{:?}", defs.refs);
+            assert_eq!(
+                defs.refs.len(),
+                1,
+                "{src:?} 容器里的定义要认：{:?}",
+                defs.refs
+            );
             assert_eq!(defs.refs[0].label, "a");
-            assert_eq!(&src[defs.refs[0].start..defs.refs[0].end], "[a]: http://example.com/a");
+            assert_eq!(
+                &src[defs.refs[0].start..defs.refs[0].end],
+                "[a]: http://example.com/a"
+            );
             let e = crate::doc::edit::Editor::new(src);
             for w in e.index.blocks.windows(2) {
-                assert!(w[0].end_byte <= w[1].start_byte, "{src:?} 块重叠：{:?}", e.index.blocks);
+                assert!(
+                    w[0].end_byte <= w[1].start_byte,
+                    "{src:?} 块重叠：{:?}",
+                    e.index.blocks
+                );
             }
             // 定义行本身不是顶层块（不会造重叠 RefDef），但引用要解析成链接
             assert!(
-                !e.index.blocks.iter().any(|b| b.kind == super::super::blocks::BlockKind::RefDef),
+                !e.index
+                    .blocks
+                    .iter()
+                    .any(|b| b.kind == super::super::blocks::BlockKind::RefDef),
                 "{src:?} 容器定义不该单独成块"
             );
             let html = e.blocks_html(0, e.index.len()).join("\n");
-            assert!(html.contains("href=\"http://example.com/a\""), "{src:?}: {html}");
+            assert!(
+                html.contains("href=\"http://example.com/a\""),
+                "{src:?}: {html}"
+            );
         }
 
         // 假定义：列表项 / 引用段落的续行不是定义（comrak 不认）
@@ -1912,10 +2032,18 @@ mod tests {
         // 表格后的脚注定义：表格状态不能吞掉它
         let src = "正文\n| a | b |\n| --- | --- |\n[^f]: 脚注\n\n正文[^f]\n";
         let defs = DocDefs::scan(src);
-        assert_eq!(defs.footnotes.len(), 1, "表格后的脚注定义要认：{:?}", defs.footnotes);
+        assert_eq!(
+            defs.footnotes.len(),
+            1,
+            "表格后的脚注定义要认：{:?}",
+            defs.footnotes
+        );
         assert_eq!(defs.footnotes[0].label, "f");
         assert_eq!(defs.footnotes[0].ix, 1);
-        assert_eq!(scan_def_lines(src).iter().filter(|d| d.is_footnote).count(), 1);
+        assert_eq!(
+            scan_def_lines(src).iter().filter(|d| d.is_footnote).count(),
+            1
+        );
     }
 
     /// CORE-09：脚注编号/定义以 comrak AST 为准——行内代码、围栏、转义里的
@@ -1929,8 +2057,14 @@ mod tests {
         assert_eq!(defs.footnote("b").unwrap().ix, 2);
         let e = crate::doc::edit::Editor::new(src);
         let html = e.blocks_html(1, 1).join("");
-        assert!(html.contains("href=\"#fn-a\" id=\"fnref-a\" data-footnote-ref>1</a>"), "{html}");
-        assert!(html.contains("href=\"#fn-b\" id=\"fnref-b\" data-footnote-ref>2</a>"), "{html}");
+        assert!(
+            html.contains("href=\"#fn-a\" id=\"fnref-a\" data-footnote-ref>1</a>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("href=\"#fn-b\" id=\"fnref-b\" data-footnote-ref>2</a>"),
+            "{html}"
+        );
 
         // 围栏代码里的 [^b] 同理
         let src = "```\n[^b]\n```\n\n正文[^a] 与[^b]\n\n[^a]: A 的内容\n\n[^b]: B 的内容\n";
@@ -1947,7 +2081,11 @@ mod tests {
         // front matter 里的 `[^f]:` 不算定义，正文引用保持字面，无悬空锚点
         let src = "---\ntitle: x\n[^f]: 脚注\n---\n\n正文[^f]\n";
         let defs = DocDefs::scan(src);
-        assert!(defs.footnotes.is_empty(), "FM 里的定义不算：{:?}", defs.footnotes);
+        assert!(
+            defs.footnotes.is_empty(),
+            "FM 里的定义不算：{:?}",
+            defs.footnotes
+        );
         let e = crate::doc::edit::Editor::new(src);
         assert_eq!(e.footnote_block("f"), None);
         let html = e.blocks_html(0, e.index.len()).join("\n");
@@ -1967,7 +2105,12 @@ mod tests {
             "> [^q]: 引用里的脚注\n\n正文[^q]\n",
         ] {
             let defs = DocDefs::scan(src);
-            assert_eq!(defs.footnotes.len(), 1, "{src:?} 容器里的脚注定义要认：{:?}", defs.footnotes);
+            assert_eq!(
+                defs.footnotes.len(),
+                1,
+                "{src:?} 容器里的脚注定义要认：{:?}",
+                defs.footnotes
+            );
             let e = crate::doc::edit::Editor::new(src);
             let html = e.blocks_html(0, e.index.len()).join("\n");
             assert!(html.contains("id=\"fn-"), "{src:?} 定义块要有锚点：{html}");
@@ -1997,14 +2140,26 @@ mod tests {
         ] {
             let defs = DocDefs::scan(src);
             assert_eq!(defs.footnotes.len(), 1, "{src:?}: {:?}", defs.footnotes);
-            assert_eq!(defs.refs.len(), 1, "{src:?} 数学块后的定义要认：{:?}", defs.refs);
+            assert_eq!(
+                defs.refs.len(),
+                1,
+                "{src:?} 数学块后的定义要认：{:?}",
+                defs.refs
+            );
             assert_eq!(defs.refs[0].label, "a");
-            assert_eq!(&src[defs.refs[0].start..defs.refs[0].end], "[a]: http://example.com/a");
+            assert_eq!(
+                &src[defs.refs[0].start..defs.refs[0].end],
+                "[a]: http://example.com/a"
+            );
             let d = scan_def_lines(src);
             assert!(
-                d.iter().any(|x| x.is_footnote && x.label == "f" && &src[x.start..x.end] == "[^f]: 内容"),
+                d.iter().any(|x| x.is_footnote
+                    && x.label == "f"
+                    && &src[x.start..x.end] == "[^f]: 内容"),
                 "{src:?} 脚注范围不该吞掉数学块：{:?}",
-                d.iter().map(|x| (x.label, x.start, x.end)).collect::<Vec<_>>()
+                d.iter()
+                    .map(|x| (x.label, x.start, x.end))
+                    .collect::<Vec<_>>()
             );
         }
 
@@ -2017,9 +2172,12 @@ mod tests {
             let defs = DocDefs::scan(src);
             let d = scan_def_lines(src);
             assert!(
-                d.iter().any(|x| x.is_footnote && x.label == "ẞ" && &src[x.start..x.end] == "[^ẞ]:"),
+                d.iter()
+                    .any(|x| x.is_footnote && x.label == "ẞ" && &src[x.start..x.end] == "[^ẞ]:"),
                 "{src:?} 脚注只该有首行：{:?}",
-                d.iter().map(|x| (x.label, x.is_footnote, x.start, x.end)).collect::<Vec<_>>()
+                d.iter()
+                    .map(|x| (x.label, x.is_footnote, x.start, x.end))
+                    .collect::<Vec<_>>()
             );
             if src.contains("1. 2") {
                 // 数学块正常闭合 → 后面的 `[p]:.` 是真定义
@@ -2036,7 +2194,10 @@ mod tests {
     #[test]
     fn 容器行里的原样块起始要认() {
         assert_eq!(verbatim_kind(">~~~]"), Some(Verbatim::Fence('~', 3, true)));
-        assert_eq!(verbatim_kind("> - ```"), Some(Verbatim::Fence('`', 3, false)));
+        assert_eq!(
+            verbatim_kind("> - ```"),
+            Some(Verbatim::Fence('`', 3, false))
+        );
         assert_eq!(verbatim_kind("- ```"), Some(Verbatim::Fence('`', 3, false)));
         assert_eq!(verbatim_kind("> <div>"), Some(Verbatim::Html("div".into())));
         assert_eq!(verbatim_kind("> $$"), Some(Verbatim::Math));

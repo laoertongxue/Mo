@@ -1,0 +1,179 @@
+/* --- 设置里的开关 / 大纲计数 / 源码模式位置 --- */
+.switch {
+  width: 30px;
+  height: 16px;
+  border-radius: 20px;
+  border: 0;
+  padding: 0;
+  background: var(--border);
+  position: relative;
+  flex: none;
+  cursor: pointer;
+}
+
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+}
+
+.switch.on {
+  background: var(--accent);
+}
+
+.switch.on::after {
+  left: 16px;
+}
+
+.outline-count {
+  font-family: var(--md-mono);
+  font-size: 10.5px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--fg-faint);
+}
+
+html[data-mode='detailed'] #srcmode {
+  top: 48px;
+  bottom: 0;
+  padding: 24px 16px 16px;
+  font-family: var(--md-mono);
+}
+
+html[data-mode='minimal'] #srcmode {
+  top: 46px;
+  bottom: 0;
+  padding: 24px 16px 16px;
+}
+
+/* 正文顶部留白：极简 80 / 详细 46（46+34+46 = 46+80 = 126，切换不跳） */
+:root {
+  --content-inset: 46px;
+}
+
+#spacer {
+  box-sizing: content-box;
+  padding-top: var(--content-inset, 0);
+}
+
+#content {
+  top: var(--content-inset, 0);
+}
+
+/* 多标签：标签多了横向滚动，不裁掉 */
+#topbar .tabs {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+#topbar .tabs::-webkit-scrollbar {
+  display: none;
+}
+#topbar .topbar-spacer {
+  display: none;
+}
+
+/* 导出弹窗（ui.ts 只造 DOM，外观在这里；否则会以无定位的 div 挂在 body 末尾，
+   body overflow hidden → 点导出看起来“没反应”） */
+#export-panel {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+#export-panel .settings-box {
+  box-shadow: 0 18px 48px var(--shadow);
+}
+
+/* 设置里的视图切换按钮 */
+.writing-modes {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.writing-modes button {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  color: var(--fg-dim);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.writing-modes button:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* 导出弹窗：跟新面板同一套卡片样式 */
+#export-panel .settings-box {
+  width: min(460px, 92vw);
+  padding: 20px 22px 18px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 24px 64px var(--shadow);
+}
+
+#export-panel .panel-title {
+  padding: 0 0 10px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--fg);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+#export-panel .settings-sub {
+  margin: 10px 0 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--fg-faint);
+}
+
+#export-panel .settings-actions {
+  margin-top: 18px;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+#export-panel .settings-actions button {
+  padding: 6px 13px;
+  font-size: 12.5px;
+  color: var(--fg-dim);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+#export-panel .settings-actions button:first-child {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+#export-panel .settings-actions button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+#export-panel .settings-actions button:first-child:hover {
+  color: #fff;
+  filter: brightness(1.06);
+}

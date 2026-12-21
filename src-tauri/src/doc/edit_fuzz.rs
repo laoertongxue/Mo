@@ -110,6 +110,15 @@ const LINES: &[&str] = &[
     "[^f]:m\n\"\n",
     // —— R-13：脚注定义自引用 ——
     "正文[^a]\n\n[^a]: 内容里引用自己[^a]\n",
+    // —— 本轮高危分支：CRLF / 容器多脚注 / 注释根标签 / 注释阻塞合并 / mo-cols / 嵌套 details ——
+    "\r\n",
+    "段落文本。\r\n",
+    "[a]: http://example.com/a\r\n",
+    "> [^a]: 甲\n> [^b]: 乙\n\n正文[^a][^b]\n",
+    "<!-- <div> note --> <div>内容</div>\n",
+    "<div>\n前文 <!-- 注释\n\n段落\n\n</div>\n",
+    "| a | b |\n| --- | --- |\n<!-- mo-cols: 180,0 -->\n",
+    "<details>\n<summary>外</summary>\n\n<details>\n<summary>内</summary>\n\n内文\n\n</details>\n\n外文\n\n</details>\n",
 ];
 
 /// 插入用的碎片——覆盖能把定义/引用**拆开**的最小改动。
@@ -151,6 +160,16 @@ const TOKENS: &[&str] = &[
     "[!NOTE]",
     "[!XOTE]",
     "https://example.com",
+    // —— 本轮高危分支的最小改动碎片 ——
+    "\r\n",
+    "\r",
+    "<!--",
+    "-->",
+    "</div>",
+    "<details>",
+    "</details>",
+    "<!-- mo-cols: 1,0 -->",
+    "> [^c]: ",
 ];
 
 /// 种子随机数（xorshift64）——为一个 PRNG 引依赖不划算。
@@ -488,6 +507,103 @@ fn 增量维护与整篇重算始终一致() {
     }
     assert!(变了 > 0, "fuzz 没碰到「定义渲染结果变了」的场景");
     assert!(重扫了 > 0, "fuzz 没碰到「触发整篇重扫」的场景");
+}
+
+/// CRLF 文档差分 fuzz：编辑范围随机且允许切开 `\r\n`，增量三张表仍等于整篇重建。
+#[test]
+fn CRLF文档差分fuzz不panic且索引一致() {
+    const CRLF_LINES: &[&str] = &[
+        "段落文本。\r\n",
+        "\r\n",
+        "# 标题\r\n",
+        "- 列表项\r\n",
+        "> 引用\r\n",
+        "[a]: http://example.com/a\r\n",
+        "[^f]: 脚注\r\n",
+        "见[^f] 与 [a]。\r\n",
+        "> [^a]: 甲\r\n> [^b]: 乙\r\n",
+        "正文[^a][^b]\r\n",
+        "<!--\r\n注释\r\n-->\r\n",
+        "<div>\r\n",
+        "</div>\r\n",
+        "| a | b |\r\n| --- | --- |\r\n",
+        "```\r\n代码\r\n```\r\n",
+        "<!-- <div> note --> <div>内容</div>\r\n",
+    ];
+    for seed in 1..=seeds() {
+        let mut rng = Rng::new(seed ^ 0x00C2_00C2);
+        let n = 4 + rng.below(16);
+        let mut doc = String::new();
+        for _ in 0..n {
+            doc.push_str(CRLF_LINES[rng.below(CRLF_LINES.len())]);
+        }
+        let mut e = Editor::new(&doc);
+        for step in 0..steps().div_ceil(2).max(20) {
+            let old_text = e.doc.text().to_string();
+            let len16 = old_text.chars().map(char::len_utf16).sum::<usize>();
+            let mut edit = gen_edit(&mut rng, len16);
+            // 1/3 概率专门切开一处 `\r\n`（删 `\n` 或在 `\r` 与 `\n` 之间插入）。
+            if rng.below(3) == 0 {
+                let breaks: Vec<usize> = old_text.match_indices("\r\n").map(|(i, _)| i).collect();
+                if !breaks.is_empty() {
+                    let p = breaks[rng.below(breaks.len())];
+                    let nl = (old_text[..p].chars().map(char::len_utf16).sum::<usize>() + 1) as u32;
+                    edit = if rng.below(2) == 0 {
+                        (nl, nl + 1, "")
+                    } else {
+                        (nl, nl, TOKENS[rng.below(TOKENS.len())])
+                    };
+                }
+            }
+            let (s, en, tok) = edit;
+            let out = match catch_msg(|| e.edit(s, en, tok)) {
+                Ok(o) => o,
+                Err(msg) => panic!(
+                    "CRLF 编辑里 panic: {msg}\n{}",
+                    diagnose(&e, &old_text, s, en, tok, seed, step)
+                ),
+            };
+            let bytes = e.doc.text().as_bytes();
+            assert!(
+                !bytes.windows(2).any(|w| w[0] == b'\r' && w[1] != b'\n')
+                    && !bytes.last().is_some_and(|&b| b == b'\r'),
+                "留下裸 CR：seed={seed} step={step} text={:?}",
+                e.doc.text()
+            );
+            assert_eq!(
+                index_sig(&e.index),
+                index_sig(&BlockIndex::build(&e.doc)),
+                "seed={seed} step={step} 块索引与整篇重建不一致\n{}",
+                diagnose(&e, &old_text, s, en, tok, seed, step)
+            );
+            assert_eq!(
+                sig(&e.defs),
+                sig(&DocDefs::scan(e.doc.text())),
+                "seed={seed} step={step} 定义表与整篇重扫不一致\n{}",
+                diagnose(&e, &old_text, s, en, tok, seed, step)
+            );
+            assert!(
+                !e.doc.table_rebuilt,
+                "seed={seed} step={step} 行首表靠整表重建兜底\n{}",
+                diagnose(&e, &old_text, s, en, tok, seed, step)
+            );
+            let _ = out;
+            if step % 6 == 5 {
+                let _ = e.undo().expect("应能撤销");
+                assert_eq!(
+                    index_sig(&e.index),
+                    index_sig(&BlockIndex::build(&e.doc)),
+                    "seed={seed} step={step} 撤销后块索引不一致"
+                );
+                let _ = e.redo().expect("应能重做");
+                assert_eq!(
+                    index_sig(&e.index),
+                    index_sig(&BlockIndex::build(&e.doc)),
+                    "seed={seed} step={step} 重做后块索引不一致"
+                );
+            }
+        }
+    }
 }
 
 /// comrak 当预言机：定义行口径必须跟它**完全一致**。

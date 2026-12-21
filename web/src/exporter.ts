@@ -8,7 +8,7 @@
  * - PNG：html2canvas 把**渲染视图**画到 canvas 上 → toBlob → 落盘。
  */
 
-import html2canvas from 'html2canvas'
+import { sanitizeHtmlDocument } from './export-html'
 import { PNG_PAGE_PX, blockTooTall, groupHeights } from './png-pages'
 
 /** 当前阅读排版的版心宽（根内联 `--md-col-w`，读不到时用样式表默认 744）。 */
@@ -49,8 +49,9 @@ export function printHtml(
   }
   const doc = iframe.contentDocument
   if (!doc) return
+  // 打印 iframe 是独立文档：与导出的 HTML 一样清洗，且补 data-printing 让分页规则生效。
   doc.open()
-  doc.write(html)
+  doc.write(sanitizeHtmlDocument(html))
   doc.close()
 }
 
@@ -112,6 +113,7 @@ export async function elementToPngPages(stage: HTMLElement): Promise<Uint8Array[
 
 /** 把元素画成 PNG 字节。 */
 export async function elementToPng(el: HTMLElement): Promise<Uint8Array> {
+  const { default: html2canvas } = await import('html2canvas')
   const canvas = await html2canvas(el, {
     backgroundColor: getComputedStyle(document.body).backgroundColor || '#ffffff',
     scale: 2,

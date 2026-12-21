@@ -264,7 +264,7 @@ function tableColumnCpl(b: BlockMeta, cols: number, colW: number): number[] {
   const rowChars = b.table_row_chars ?? []
   const rowBreaks = b.table_row_breaks ?? []
   // max-content 取列内最宽的一行：带 <br> 的单元格最宽行 ≈ 总字符 / 行数（有普通单元格时不缩）。
-  const maxChars = colChars.map((max, i) => {
+  const maxChars = colChars.map((max) => {
     let hasPlain = false
     let brPeak = 0
     for (let r = 0; r < rows && r < rowChars.length; r++) {

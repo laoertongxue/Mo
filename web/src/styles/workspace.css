@@ -1,0 +1,379 @@
+/* --- 工作区：左两栏（笔记导航 + 列表）+ 正文 --- */
+#workarea {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  background: var(--desk);
+}
+
+#sidebar {
+  flex: none;
+  display: flex;
+  min-height: 0;
+  background: var(--bg-outline);
+  border-right: 1px solid var(--border);
+  width: calc(176px + var(--sidebar-w, 224px));
+}
+
+html[data-sidebar='0'] #sidebar {
+  display: none !important;
+}
+
+/* 第一栏：笔记库导航。 */
+#sidebar-nav {
+  flex: none;
+  width: 176px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border-soft);
+}
+
+.nav-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 10px 10px 14px;
+}
+
+.nav-brand {
+  font-family: var(--md-serif);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  color: var(--fg);
+}
+
+.nav-collapse {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-faint);
+  cursor: pointer;
+}
+
+.nav-collapse:hover {
+  background: var(--code-bg);
+  color: var(--fg);
+}
+
+.nav-collapse svg,
+.nav-tool svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+
+#sidebar-nav-tools {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 10px 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.nav-tool {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg-dim);
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nav-tool:hover,
+.nav-tool[aria-selected='true'] {
+  background: var(--paper);
+  color: var(--fg);
+}
+
+.nav-tool[aria-selected='true'] {
+  font-weight: 650;
+  box-shadow: inset 2px 0 0 var(--fg);
+}
+
+#sidebar-nav-slot {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* 第二栏：当前分类 / 筛文件 / 双链的内容。 */
+#sidebar-list {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+html[data-sidebar='0'] #sidebar-split {
+  display: none !important;
+}
+
+.sidebar-split {
+  flex: none;
+  width: 4px;
+  margin-left: -2px;
+  cursor: col-resize;
+  position: relative;
+  z-index: 5;
+  background: transparent;
+}
+
+.sidebar-split:hover,
+.sidebar-split.dragging {
+  background: var(--accent);
+  opacity: 0.35;
+}
+
+#mainpane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  background: var(--bg);
+}
+
+#welcome {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: clamp(12px, 2.5vh, 24px);
+  overflow-y: auto;
+  background: var(--bg);
+  padding: 7vh 24px 32px;
+}
+
+#welcome[hidden] {
+  display: none !important;
+}
+
+/* 高度不足时滚动整个欢迎页，按钮组不能作为 flex 子项被压扁。 */
+#welcome > * { flex-shrink: 0; }
+.welcome-brand {
+  text-align: center;
+}
+
+.welcome-mark {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 16px;
+  border-radius: 50%;
+  border: 2px solid var(--fg);
+  display: grid;
+  place-items: center;
+  font-family: "Songti SC", "Source Han Serif SC", "Noto Serif SC", var(--md-serif), serif;
+  font-size: 30px;
+  font-weight: 600;
+  color: var(--fg);
+  position: relative;
+}
+
+.welcome-mark::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+
+.welcome-brand h1 {
+  margin: 0;
+  font-family: "Songti SC", "Source Han Serif SC", "Noto Serif SC", var(--md-serif), serif;
+  font-size: 40px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+
+.welcome-brand p {
+  margin: 8px 0 0;
+  color: var(--fg-dim);
+  font-size: 14px;
+}
+
+.welcome-actions {
+  width: min(360px, 100%);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--paper);
+  box-shadow: 0 16px 40px var(--shadow);
+  overflow: hidden;
+}
+
+.welcome-actions button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border: 0;
+  border-bottom: 1px solid var(--border-soft);
+  border-radius: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.welcome-actions button:last-child {
+  border-bottom: 0;
+}
+
+.welcome-actions button:hover,
+.welcome-actions button:focus-visible {
+  background: var(--accent-soft);
+  outline-offset: -3px;
+}
+
+.welcome-actions kbd {
+  font-family: var(--md-mono);
+  font-size: 11px;
+  color: var(--fg-faint);
+  background: none;
+  border: 0;
+  padding: 0;
+}
+
+.welcome-side {
+  position: absolute;
+  right: 28px;
+  top: 50%;
+  writing-mode: vertical-rl;
+  letter-spacing: 0.28em;
+  color: var(--fg-faint);
+  font-size: 12px;
+  margin: 0;
+  pointer-events: none;
+}
+
+#sidebar-search {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 12px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+#sidebar-search .panel-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--fg-faint);
+}
+
+#sidebar-search input {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  padding: 8px 10px;
+}
+
+#sidebar-search .panel-empty {
+  color: var(--fg-dim);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+#scroller {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  position: relative;
+  background: var(--bg);
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+}
+
+#scroller.welcome-hidden {
+  visibility: hidden;
+}
+
+#scroller::-webkit-scrollbar {
+  width: 12px;
+}
+
+#scroller::-webkit-scrollbar-thumb {
+  background: var(--scrollbar);
+  border-radius: 8px;
+  border: 3px solid var(--bg);
+}
+
+#scroller::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+#spacer {
+  position: relative;
+}
+
+#spacer::before {
+  content: "";
+  display: none;
+  position: absolute;
+  z-index: 0;
+  left: 50%;
+  top: 16px;
+  bottom: 16px;
+  width: min(calc(var(--md-col-w) + 112px), calc(100% - 48px));
+  transform: translateX(-50%);
+  background: var(--paper);
+  box-shadow: 0 18px 40px rgba(31, 35, 40, 0.06);
+  pointer-events: none;
+}
+
+/* content 铺满整列但自身不产生高度，块用绝对定位 + 全局偏移挂在上面 */
+#content {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: 1;
+  transform: translateX(-50%);
+  /* 窄窗（侧栏开/窗口 <1056）也必须给左侧拖动把手留 22px gutter：
+     否则 left:-20px 的 .blk-grip 出 #scroller 边界被书架盖住点不到（UX2-05）。 */
+  width: min(calc(var(--md-col-w) + 32px), calc(100% - 44px));
+  font-family: var(--md-font);
+}

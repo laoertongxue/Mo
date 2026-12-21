@@ -1,3 +1,4 @@
+import { appSource, functionSource } from './sources.ts'
 // CORE-13：连续单字输入/退格合并为一帧撤销——前端 burst 判据 + 跨层接线守卫。
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -43,23 +44,23 @@ assert.equal(burstMode('input', 'abc', { start: 1, end: 2, text: 'X' }, true), '
 assert.equal(burstMerge('input', 'ab', { start: 2, end: 2, text: 'c' }), true, '无 seed 时 burstMerge 兼容仍为 true')
 assert.equal(burstMerge('ime-confirm', 'ab', { start: 2, end: 2, text: 'c' }), false)
 
-const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
-const commitInput = main.slice(main.indexOf('async function commitInput('), main.indexOf('async function commitSource('))
+const main = appSource()
+const commitInput = functionSource('editor/typing', 'commitInput')
 assert.ok(/const seed = takeMergeSeed\(\)\s*const mode = burstMode\(reason, baseNorm, d, seed\)\s*const merge = mode === 'merge'\s*const mergeSeed = mode === 'seed'/.test(commitInput), 'commitInput uses three-state burstMode with one-shot seed after tab switch')
 assert.ok(/if \(!d \|\| isNoopEdit\(baseNorm, d\)\) return/.test(commitInput), 'commitInput must short-circuit no-op edits')
 assert.ok(/invoke<EditOut>\('edit', \{[\s\S]*?text: inserted,\s*merge,\s*mergeSeed,/.test(commitInput), 'commitInput must send merge + mergeSeed flags')
-assert.ok(/async function commitInput\(tab: string, block: number, whole: boolean, value: string, t0: number, reason: BurstReason = 'input'\)/.test(main), 'commitInput must receive input reason')
+assert.ok(/async function commitInput\(\s*tab: string,\s*block: number,\s*whole: boolean,\s*value: string,\s*t0: number,\s*reason: BurstReason = 'input',\s*session\?: InputRun,?\s*\)/.test(main), 'commitInput must receive input reason')
 const onInput = main.slice(main.indexOf('onInput: (value, sel, reason) => {'), main.indexOf('onKey: (e) => onKey(e)'))
-assert.ok(/commitInput\(tab, block, whole, value, t0, reason\)/.test(onInput), 'onInput must forward reason to commitInput')
-const commitSource = main.slice(main.indexOf('async function commitSource('), main.indexOf('/** 源码框不经过代理差分的那些编辑'))
+assert.ok(/queueTyping\(value,\s*t0,\s*reason\)/.test(onInput) && /commitInput\(tab,\s*block,\s*session.whole,\s*value,\s*t0,\s*reason,\s*session\)/.test(main), 'onInput must forward reason to commitInput')
+const commitSource = functionSource('editor/source', 'commitSource')
 assert.ok(/const seed = takeMergeSeed\(\)\s*const mode = burstMode\(reason, baseNorm, d, seed\)\s*const merge = mode === 'merge'\s*const mergeSeed = mode === 'seed'/.test(commitSource), 'commitSource must use three-state burstMode + one-shot seed')
 assert.ok(/invoke<EditOut>\('edit', \{ tab, start, end, text, merge, mergeSeed \}\)/.test(commitSource), 'commitSource must send merge + mergeSeed flags')
 assert.ok(/if \(!d \|\| isNoopEdit\(baseNorm, d\)\) return/.test(commitSource), 'commitSource must short-circuit no-op edits')
-const gotoTab = main.slice(main.indexOf('async function gotoTab('), main.indexOf('/** 关掉标签页。'))
-assert.ok(/if \(switched\) \{\s*mergeSeedNext = mergeOpenTabs\.has\(target\.id\)/.test(gotoTab), 'switching tab seeds the next edit only when target tab still has an open chain')
-assert.ok(/if \(mode !== 'off'\) mergeOpenTabs\.add\(tab\)/.test(main.slice(main.indexOf('async function commitInput('), main.indexOf('async function commitSource('))), 'commitInput must record open chain after merge or seed edit')
+const gotoTab = functionSource('documents/tabs', 'gotoTab')
+assert.ok(/if \(switched\) \{\s*seedTabHistory\(target\.id\)/.test(gotoTab) && /mergeSeedNext = mergeOpenTabs\.has\(id\)/.test(main), 'switching tab seeds the next edit only when target tab still has an open chain')
+assert.ok(/if \(mode !== 'off'\) mergeOpenTabs\.add\(tab\)/.test(functionSource('editor/typing', 'commitInput')), 'commitInput must record open chain after merge or seed edit')
 assert.ok(/if \(mode !== 'off'\) mergeOpenTabs\.add\(tab\)/.test(commitSource), 'commitSource must record open chain after merge or seed edit')
-assert.ok(/mergeOpenTabs\.delete\(origin\)/.test(main.slice(main.indexOf('function applyEdit('), main.indexOf('/** 跨块选择状态'))), 'non-commit edits must clear open chain')
+assert.ok(/mergeOpenTabs\.delete\(origin\)/.test(functionSource('editor/patch', 'applyEdit')), 'non-commit edits must clear open chain')
 // 粘贴来源识别：beforeinput.inputType 一次性标记 → Proxy 把 input 标成 paste（单字粘贴也不合并）
 const proxy = readFileSync(new URL('../src/proxy.ts', import.meta.url), 'utf8')
 assert.ok(/beforeinput/.test(proxy) && /insertFromPaste/.test(proxy) && /h\.onInput\(v, sel, pasted && reason === 'input' \? 'paste' : reason\)/.test(proxy), 'Proxy must classify paste input as paste')

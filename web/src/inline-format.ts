@@ -71,7 +71,7 @@ export function applyInline(src: string, a: number, b: number, cmd: InlineComman
   }
 }
 
-function replaced(src: string, start: number, end: number, text: string, selFrom: number, selTo: number): InlineResult {
+function replaced(start: number, end: number, text: string, selFrom: number, selTo: number): InlineResult {
   return {
     start,
     end,
@@ -90,7 +90,7 @@ function unwrapTag(src: string, a: number, b: number, tag: string): InlineResult
   const close = `</${tag}>`
   if (!tagAround(src, a, b, open, close)) return null
   const inner = src.slice(a, b)
-  return replaced(src, a - open.length, b + close.length, inner, 0, inner.length)
+  return replaced(a - open.length, b + close.length, inner, 0, inner.length)
 }
 
 function flanked(src: string, a: number, b: number, open: string, close: string): boolean {
@@ -147,12 +147,12 @@ function wrapEmphasis(
     !(open === '*' && (core.startsWith('*') || core.endsWith('*')))
   if (safe) {
     const text = strippedLead + open + core + open + strippedTail
-    return replaced(src, a, b, text, strippedLead.length + open.length, strippedLead.length + open.length + core.length)
+    return replaced(a, b, text, strippedLead.length + open.length, strippedLead.length + open.length + core.length)
   }
   // 两边全是标点/标记字符等极端：用等价 HTML 标签保证所见即所得。
   if (core.length > 0 && !/[<>\n]/.test(core)) {
     const html = `<${tag}>${core}</${tag}>`
-    return replaced(src, s, e, html, tag.length + 2, tag.length + 2 + core.length)
+    return replaced(s, e, html, tag.length + 2, tag.length + 2 + core.length)
   }
   return null
 }
@@ -160,7 +160,7 @@ function wrapEmphasis(
 function toggleEmphasis(src: string, a: number, b: number, open: '**' | '~~', tag: 'strong' | 'del'): InlineResult {
   if (a === b) {
     const text = open + open
-    return replaced(src, a, b, text, open.length, open.length)
+    return replaced(a, b, text, open.length, open.length)
   }
   const { a: ta, b: tb } = trimWs(src, a, b)
   if (ta >= tb) return unchanged(src, a, b)
@@ -168,11 +168,11 @@ function toggleEmphasis(src: string, a: number, b: number, open: '**' | '~~', ta
   // 1) 选区本身含标记：去掉
   if (inner.startsWith(open) && inner.endsWith(open) && inner.length >= open.length * 2) {
     const text = inner.slice(open.length, inner.length - open.length)
-    return replaced(src, ta, tb, text, 0, text.length)
+    return replaced(ta, tb, text, 0, text.length)
   }
   // 2) 选区紧贴标记内侧：去掉标记
   if (flanked(src, ta, tb, open, open)) {
-    return replaced(src, ta - open.length, tb + open.length, inner, 0, inner.length)
+    return replaced(ta - open.length, tb + open.length, inner, 0, inner.length)
   }
   // 3) 已是 HTML 标签包着：解包（允许再按一次取消）
   const un = unwrapTag(src, ta, tb, tag)
@@ -184,56 +184,56 @@ function toggleEmphasis(src: string, a: number, b: number, open: '**' | '~~', ta
 }
 
 function toggleItalic(src: string, a: number, b: number): InlineResult {
-  if (a === b) return replaced(src, a, b, '**', 1, 1)
+  if (a === b) return replaced(a, b, '**', 1, 1)
   const { a: ta, b: tb } = trimWs(src, a, b)
   if (ta >= tb) return unchanged(src, a, b)
   const inner = src.slice(ta, tb)
   // 粗斜体整体：***both*** → 去掉斜体保留粗体；***both*** 内选 both 同理
   if (inner.startsWith('***') && inner.endsWith('***') && inner.length >= 6) {
     const text = `**${inner.slice(3, -3)}**`
-    return replaced(src, ta, tb, text, 2, text.length - 2)
+    return replaced(ta, tb, text, 2, text.length - 2)
   }
   if (ta >= 3 && tb + 3 <= src.length && src.slice(ta - 3, ta) === '***' && src.slice(tb, tb + 3) === '***') {
-    return replaced(src, ta - 3, tb + 3, `**${inner}**`, 2, 2 + inner.length)
+    return replaced(ta - 3, tb + 3, `**${inner}**`, 2, 2 + inner.length)
   }
   const whole = inner.startsWith('*') && inner.endsWith('*') && !inner.startsWith('**') && !inner.endsWith('**') && inner.length >= 2
   if (whole) {
     const text = inner.slice(1, -1)
-    return replaced(src, ta, tb, text, 0, text.length)
+    return replaced(ta, tb, text, 0, text.length)
   }
   if (flanked(src, ta, tb, '*', '*')) {
-    return replaced(src, ta - 1, tb + 1, inner, 0, inner.length)
+    return replaced(ta - 1, tb + 1, inner, 0, inner.length)
   }
-  if (tagAround(src, ta, tb, '<em>', '</em>')) return replaced(src, ta - 4, tb + 5, inner, 0, inner.length)
-  if (tagAround(src, ta, tb, '<i>', '</i>')) return replaced(src, ta - 3, tb + 4, inner, 0, inner.length)
+  if (tagAround(src, ta, tb, '<em>', '</em>')) return replaced(ta - 4, tb + 5, inner, 0, inner.length)
+  if (tagAround(src, ta, tb, '<i>', '</i>')) return replaced(ta - 3, tb + 4, inner, 0, inner.length)
   const wrapped = wrapEmphasis(src, ta, tb, '*', 'em')
   return wrapped ?? unchanged(src, a, b)
 }
 
 function toggleHighlight(src: string, a: number, b: number): InlineResult {
-  if (a === b) return replaced(src, a, b, '====', 2, 2)
+  if (a === b) return replaced(a, b, '====', 2, 2)
   const { a: ta, b: tb } = trimWs(src, a, b)
   if (ta >= tb) return unchanged(src, a, b)
   const inner = src.slice(ta, tb)
   for (const [open, close] of [['==', '=='], ['<mark>', '</mark>']] as const) {
     if (inner.startsWith(open) && inner.endsWith(close) && inner.length >= open.length + close.length) {
       const text = inner.slice(open.length, inner.length - close.length)
-      return replaced(src, ta, tb, text, 0, text.length)
+      return replaced(ta, tb, text, 0, text.length)
     }
     if (flanked(src, ta, tb, open, close)) {
-      return replaced(src, ta - open.length, tb + close.length, inner, 0, inner.length)
+      return replaced(ta - open.length, tb + close.length, inner, 0, inner.length)
     }
   }
   // 我们的高亮扩展由 foldEqIn 识别 `==[^=\n]+==`；内容含 = 或换行时改用 HTML <mark>。
   if (/[=\n]/.test(inner) || inner.includes('<')) {
     const text = `<mark>${inner}</mark>`
-    return replaced(src, ta, tb, text, 6, 6 + inner.length)
+    return replaced(ta, tb, text, 6, 6 + inner.length)
   }
-  return replaced(src, ta, tb, `==${inner}==`, 2, 2 + inner.length)
+  return replaced(ta, tb, `==${inner}==`, 2, 2 + inner.length)
 }
 
 function toggleCode(src: string, a: number, b: number): InlineResult {
-  if (a === b) return replaced(src, a, b, '``', 1, 1)
+  if (a === b) return replaced(a, b, '``', 1, 1)
   const { a: ta, b: tb } = trimWs(src, a, b)
   if (ta >= tb) return unchanged(src, a, b)
   const inner = src.slice(ta, tb)
@@ -252,15 +252,15 @@ function toggleCode(src: string, a: number, b: number): InlineResult {
     if (f) {
       let text = inner.slice(f.len, inner.length - f.len)
       if (f.pad && text.startsWith(' ') && text.endsWith(' ')) text = text.slice(1, -1)
-      return replaced(src, ta, tb, text, 0, text.length)
+      return replaced(ta, tb, text, 0, text.length)
     }
   }
-  if (tagAround(src, ta, tb, '<code>', '</code>')) return replaced(src, ta - 6, tb + 7, inner, 0, inner.length)
+  if (tagAround(src, ta, tb, '<code>', '</code>')) return replaced(ta - 6, tb + 7, inner, 0, inner.length)
   // 选区内紧贴单个反引号（不是多反引号围栏的一部分）→ 去掉
   if (ta >= 1 && tb + 1 <= src.length && src[ta - 1] === '`' && src[tb] === '`') {
     const beforeRun = ta >= 2 && src[ta - 2] === '`'
     const afterRun = tb + 1 < src.length && src[tb + 1] === '`'
-    if (!beforeRun && !afterRun) return replaced(src, ta - 1, tb + 1, inner, 0, inner.length)
+    if (!beforeRun && !afterRun) return replaced(ta - 1, tb + 1, inner, 0, inner.length)
   }
   // 新包：围栏长度取内容中最长反引号串 +1；首尾是反引号时两侧补空格（CommonMark 会剥掉一层）。
   let maxRun = 0
@@ -269,7 +269,7 @@ function toggleCode(src: string, a: number, b: number): InlineResult {
   const pad = inner.startsWith('`') || inner.endsWith('`')
   const text = fence + (pad ? ' ' : '') + inner + (pad ? ' ' : '') + fence
   const off = fence.length + (pad ? 1 : 0)
-  return replaced(src, ta, tb, text, off, off + inner.length)
+  return replaced(ta, tb, text, off, off + inner.length)
 }
 
 function escapeLinkText(s: string): string {
@@ -293,15 +293,15 @@ function applyLink(src: string, a: number, b: number): InlineResult {
     if (/[\s<>]/.test(inner) || /[()]/.test(inner)) {
       const dest = `<${inner.replace(/</g, '\\<').replace(/>/g, '\\>')}>`
       const text = `[](${dest})`
-      return replaced(src, a, b, text, 3, 3 + inner.length)
+      return replaced(a, b, text, 3, 3 + inner.length)
     }
     const text = `[](${inner})`
-    return replaced(src, a, b, text, 3, 3 + inner.length)
+    return replaced(a, b, text, 3, 3 + inner.length)
   }
   const safe = escapeLinkText(inner)
   const text = `[${safe}]()`
   const urlAt = 1 + safe.length + 2
-  return replaced(src, a, b, text, urlAt, urlAt)
+  return replaced(a, b, text, urlAt, urlAt)
 }
 
 function linkCovering(
@@ -373,7 +373,7 @@ function clearFormat(src: string, a: number, b: number): InlineResult {
   }
   const chunk = src.slice(start, end)
   const text = stripMarks(chunk)
-  return replaced(src, start, end, text, 0, text.length)
+  return replaced(start, end, text, 0, text.length)
 }
 
 function stripMarks(chunk: string): string {

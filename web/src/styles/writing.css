@@ -1,0 +1,41 @@
+/* 选区工具和写作预览 */
+.writing-tools {
+  position: fixed; z-index: 110; display: flex; align-items: center; gap: 2px;
+  padding: 4px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--bg-panel); color: var(--fg); box-shadow: 0 4px 18px #0002;
+  user-select: none; max-width: calc(100vw - 16px); overflow-x: auto;
+}
+.writing-tools[hidden], #writing-divider { display: none; }
+.writing-tools button, .writing-preview button {
+  color: inherit; background: transparent; font: 13px var(--md-font); white-space: nowrap;
+  padding: 0 8px; min-width: 30px; height: 30px; border: 0; border-radius: 6px; cursor: pointer;
+}
+.writing-tools button:hover, .writing-preview button:hover { background: var(--accent-soft); color: var(--accent); }
+.writing-tools [data-action=bold] { font: bold 17px Georgia, serif; }
+.writing-tools [data-action=italic] { font: italic 17px Georgia, serif; }
+.writing-tools [data-action=strike] { text-decoration: line-through; }
+.writing-tools [data-action=highlight] { text-decoration: underline 3px #dbb353; }
+.writing-tools [data-action=card], .writing-preview button:last-child { background: var(--accent-soft); color: var(--accent); }
+html[data-view='split'] #mainpane { grid-template-columns: minmax(0, var(--source-share, 50%)) minmax(0, 1fr); }
+html[data-view='split'] #writing-divider {
+  display: grid; place-items: center; width: 11px; grid-column: 2; grid-row: 3; margin-left: -6px;
+  z-index: 6; cursor: col-resize; touch-action: none; user-select: none; justify-self: start;
+}
+#writing-divider::after { content: ''; background: var(--fg-faint); opacity: .55; height: 36px; width: 3px; border-radius: 2px; }
+#writing-divider:is(:hover,.moving,:focus-visible)::after { background: var(--accent); opacity: 1; height: 100%; }
+.writing-preview { max-width: calc(100vw - 32px); max-height: 90vh; padding: 0; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-panel); color: var(--fg); box-shadow: 0 16px 64px #0003; }
+.writing-preview::backdrop { background: #101a244d; }
+.writing-preview header { display: flex; align-items: center; gap: 6px; padding: 10px 12px; position: sticky; top: 0; background: var(--bg-panel); border-bottom: 1px solid var(--border); }
+.writing-preview strong { flex: 1; padding-left: 4px; font-size: 14px; }
+.writing-preview iframe { display:block; width:375px; height:min(74vh, 812px); border:none; background:white; }
+.writing-preview canvas { display:block; width:440px; }
+@media print { .writing-tools, #writing-divider, .writing-preview { display:none !important; } }
+#content .blk :is(.md-mermaid, .md-mermaid-error) { cursor: text; }
+.writing-publish { display:flex; align-items:center; gap:4px; padding:10px; border-top:1px solid var(--border); }
+.writing-publish span { flex:1; font-size:12px; color:var(--fg-dim); }
+.writing-publish button { color:var(--accent); background:var(--accent-soft); }
+.writing-tools button:disabled { opacity:.4; cursor:default; }
+.history-compare { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.history-compare pre { min-width:0; }
+.history-compare .removed { background: color-mix(in srgb,#cc4949 15%,transparent); color:var(--fg); }
+.history-compare .added { background: color-mix(in srgb,#239767 17%,transparent); color:var(--fg); }

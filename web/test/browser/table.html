@@ -137,7 +137,7 @@ async function main() {
   ok('widths read back incl. zero placeholder', tableColWidths(wm).join(',') === '0,200')
   const once = tableSetColWidth(wm, 0, 180)
   const twice = tableSetColWidth(once, 0, 180)
-  ok('HTML col width set idempotent + single comment', once === twice && (once.match(/<!--\s*mo-cols:/g) || []).length === 1)
+  ok('HTML col width set idempotent + single comment', once === twice && (once.match(/\x3c!--\s*mo-cols:/g) || []).length === 1)
   const tw2 = render(twice)
   const cols2 = [...tw2.querySelectorAll('colgroup col')]
   ok('HTML col width updates colgroup in DOM', cols2[0].style.width === '180px' && cols2[1].style.width === '200px' && tw2.querySelectorAll('colgroup').length === 1)
@@ -168,7 +168,7 @@ async function main() {
   const b1Caret = tableCellStart(b1src, 1, 2)
   const b1Typed = render(typeAt(b1src, b1Caret, 'D'))
   ok('F-09 insert-col caret types into the new body cell, not old 3', b1Typed.rows[1].cells[2].textContent === 'D' && b1Typed.rows[1].cells[3].textContent === '3', texts(b1Typed.rows[1]).join('|'))
-  const hm = '<table>\n<colgroup><col><col style="width:180px"><col></colgroup>\n<thead><tr><th colspan="2">AB</th><th>C</th></tr></thead>\n<tbody><tr><td>1</td><td>2</td><td>3</td></tr></tbody>\n</table>\n<!-- mo-cols: 0,180,0 -->'
+  const hm = '<table>\n<colgroup><col><col style="width:180px"><col></colgroup>\n<thead><tr><th colspan="2">AB</th><th>C</th></tr></thead>\n<tbody><tr><td>1</td><td>2</td><td>3</td></tr></tbody>\n</table>\n\x3c!-- mo-cols: 0,180,0 -->'
   const hi = tableInsertColAt(hm, 0)
   const thi = render(hi)
   const hcols = [...thi.querySelectorAll('colgroup col')].map((c) => c.style.width)
@@ -178,13 +178,13 @@ async function main() {
   ok('F-09 combined span+widths: new th/td still share left', Math.abs(hiNewTh.left - hiNewTd.left) <= 1.5, `th.left=${hiNewTh.left.toFixed(1)} td.left=${hiNewTd.left.toFixed(1)}`)
 
   // 7) F-11：mo-cols 只认表尾；单元格字面注释保留；表+空行+注释加行紧贴表体
-  const cellComment = '| a | b |\n| --- | --- |\n| <!-- mo-cols: 111,222 --> | 2 |'
+  const cellComment = '| a | b |\n| --- | --- |\n| \x3c!-- mo-cols: 111,222 --> | 2 |'
   ok('F-11 cell literal mo-cols is not column widths', tableColWidths(cellComment).length === 0)
   const cellSized = tableSetColWidth(cellComment, 0, 150)
-  ok('F-11 setWidth keeps literal cell comment', cellSized.includes('| <!-- mo-cols: 111,222 --> | 2 |') && tableColWidths(cellSized).join(',') === '150,0' && cellSized.endsWith('<!-- mo-cols: 150,0 -->'), JSON.stringify(cellSized))
-  const blank = '| a | b |\n| --- | --- |\n| 1 | 2 |\n\n<!-- mo-cols: 100,0 -->'
+  ok('F-11 setWidth keeps literal cell comment', cellSized.includes('| \x3c!-- mo-cols: 111,222 --> | 2 |') && tableColWidths(cellSized).join(',') === '150,0' && cellSized.endsWith('\x3c!-- mo-cols: 150,0 -->'), JSON.stringify(cellSized))
+  const blank = '| a | b |\n| --- | --- |\n| 1 | 2 |\n\n\x3c!-- mo-cols: 100,0 -->'
   const blankAdded = tableAddRow(blank)
-  ok('F-11 addRow inserts directly after last table row (before blank/comment)', blankAdded === '| a | b |\n| --- | --- |\n| 1 | 2 |\n|  |  |\n\n<!-- mo-cols: 100,0 -->' && tableRowCount(blankAdded) === 3, JSON.stringify(blankAdded))
+  ok('F-11 addRow inserts directly after last table row (before blank/comment)', blankAdded === '| a | b |\n| --- | --- |\n| 1 | 2 |\n|  |  |\n\n\x3c!-- mo-cols: 100,0 -->' && tableRowCount(blankAdded) === 3, JSON.stringify(blankAdded))
   ok('F-11 table+blank+comment widths remain readable', tableColWidths(blank).join(',') === '100,0' && tableColWidths(blankAdded).join(',') === '100,0')
 
   // 8) F-12：多顶层/任意嵌套 raw HTML 表：按目标表操作；外层加行/插列/列宽不动内层，内层反之。
@@ -359,8 +359,8 @@ async function main() {
   ok('F-06 quote md merge (real DOM): colspan=2 body cell inside blockquote, addRow keeps 3 rows', qMergedT.rows[1].cells.length === 1 && qMergedT.rows[1].cells[0].colSpan === 2 && (() => { host.innerHTML = `<blockquote class="md-quote">${tableAddRow(qMergedSrc).replace(/^> ?/gm, '')}</blockquote>`; return host.querySelector('table').rows.length === 3 })())
 
   // 10) F-06：容器内 raw HTML 表：onMount 标注 data-src → 点击/光标/选区映射到格内；加行/插列/删行/列宽保留容器
-  const qh = '> <table>\n> <thead><tr><th>A</th><th>B</th></tr></thead>\n> <tbody><tr><td>1</td><td>2</td></tr></tbody>\n> </table>\n> <!-- mo-cols: 150,80 -->'
-  const lh = '- <table>\n  <thead><tr><th>A</th><th>B</th></tr></thead>\n  <tbody><tr><td>1</td><td>2</td></tr></tbody>\n  </table>\n  <!-- mo-cols: 150,80 -->'
+  const qh = '> <table>\n> <thead><tr><th>A</th><th>B</th></tr></thead>\n> <tbody><tr><td>1</td><td>2</td></tr></tbody>\n> </table>\n> \x3c!-- mo-cols: 150,80 -->'
+  const lh = '- <table>\n  <thead><tr><th>A</th><th>B</th></tr></thead>\n  <tbody><tr><td>1</td><td>2</td></tr></tbody>\n  </table>\n  \x3c!-- mo-cols: 150,80 -->'
   host.innerHTML = `<blockquote class="md-quote">${qh.replace(/^> ?/gm, '')}</blockquote>`
   annotateHtmlTables(host, qh)
   const qhTable = host.querySelector('table')
@@ -396,7 +396,7 @@ async function main() {
   const qhH0 = qhSizedT.rows[0].cells[0].getBoundingClientRect().width
   const qhH1 = qhSizedT.rows[0].cells[1].getBoundingClientRect().width
   const qhB1 = qhSizedT.rows[1].cells[1].getBoundingClientRect().width
-  ok('F-06 quote HTML col width (real geometry): col0≈150px, col1≈200px, header/body aligned', Math.abs(qhH0 - 150) <= 2 && Math.abs(qhH1 - 200) <= 2 && Math.abs(qhH1 - qhB1) <= 1.5, `h0=${qhH0.toFixed(1)} h1=${qhH1.toFixed(1)} b1=${qhB1.toFixed(1)} comment=${qhSizedSrc.includes('> <!-- mo-cols: 150,200 -->')}`)
+  ok('F-06 quote HTML col width (real geometry): col0≈150px, col1≈200px, header/body aligned', Math.abs(qhH0 - 150) <= 2 && Math.abs(qhH1 - 200) <= 2 && Math.abs(qhH1 - qhB1) <= 1.5, `h0=${qhH0.toFixed(1)} h1=${qhH1.toFixed(1)} b1=${qhB1.toFixed(1)} comment=${qhSizedSrc.includes('> \x3c!-- mo-cols: 150,200 -->')}`)
   const qhInsSrc = tableInsertColAt(qh, 0)
   const qhInsT = (host.innerHTML = `<blockquote class="md-quote">${qhInsSrc.replace(/^> ?/gm, '')}</blockquote>`, host.querySelector('table'))
   ok('F-06 quote HTML insertCol (real DOM): 3 cells per row, header th + body td', qhInsT.rows.length === 2 && [...qhInsT.rows].every((r) => r.cells.length === 3) && qhInsT.rows[0].cells[1].tagName === 'TH' && qhInsT.rows[1].cells[1].tagName === 'TD', `${qhInsT.rows[0].cells.length}/${qhInsT.rows[1].cells.length}`)

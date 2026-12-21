@@ -1,5 +1,6 @@
 //! 崩溃草稿：写在应用数据目录的 drafts/，不进版本历史，也不写用户的文件。
 
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -10,6 +11,7 @@ use super::atomic::atomic_write;
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct DraftInfo {
     pub key: String,
+    pub error: Option<String>,
     pub path: String,
     pub title: String,
     pub mtime_ms: u64,
@@ -27,10 +29,18 @@ fn drafts_root() -> PathBuf {
 }
 
 fn safe_key(key: &str) -> Result<String, String> {
-    if key.is_empty() || key.len() > 200 || key.contains('/') || key.contains('\\') || key.contains("..") {
+    if key.is_empty()
+        || key.len() > 200
+        || key.contains('/')
+        || key.contains('\\')
+        || key.contains("..")
+    {
         return Err("草稿键无效".into());
     }
-    if !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+    if !key
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
         return Err("草稿键无效".into());
     }
     Ok(key.to_string())
@@ -46,81 +56,141 @@ pub fn write_draft(key: &str, path: &str, title: &str, text: &str) -> Result<(),
         mtime_ms: now_ms(),
     };
     let json = serde_json::to_string(&meta).map_err(|e| e.to_string())?;
-    atomic_write(&dir.join(format!("{key}.json")), json.as_bytes())?;
+    // 先写正文再写 meta：两步之间崩溃时旧 meta 不会把旧正文伪装成最新草稿。
     atomic_write(&dir.join(format!("{key}.md")), text.as_bytes())?;
+    atomic_write(&dir.join(format!("{key}.json")), json.as_bytes())?;
     Ok(())
 }
 
 pub fn read_draft(key: &str) -> Result<Option<(String, DraftMeta)>, String> {
     let key = safe_key(key)?;
-    let dir = drafts_root();
-    let meta_path = dir.join(format!("{key}.json"));
-    let body_path = dir.join(format!("{key}.md"));
-    if !body_path.is_file() {
+    let Some((mut file, meta)) = open_draft(&drafts_root(), &key)? else {
         return Ok(None);
-    }
-    let text = std::fs::read_to_string(&body_path).map_err(|e| e.to_string())?;
-    let meta = std::fs::read_to_string(&meta_path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or(DraftMeta {
-            path: String::new(),
-            title: String::new(),
-            mtime_ms: 0,
-        });
+    };
+    let mut text = String::new();
+    file.read_to_string(&mut text)
+        .map_err(|e| format!("读取草稿正文 {key} 失败：{e}"))?;
     Ok(Some((text, meta)))
+}
+
+// 列表与恢复共用检查；枚举时只打开正文，不把所有正文载入内存。
+fn open_draft(dir: &Path, key: &str) -> Result<Option<(std::fs::File, DraftMeta)>, String> {
+    let file = match std::fs::File::open(dir.join(format!("{key}.md"))) {
+        Ok(file) => file,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("打开草稿正文 {key} 失败：{e}")),
+    };
+    let info = file
+        .metadata()
+        .map_err(|e| format!("检查草稿正文 {key} 失败：{e}"))?;
+    if !info.is_file() {
+        return Err(format!("草稿正文 {key} 不是普通文件"));
+    }
+    let fallback = |reason: &str| DraftMeta {
+        path: String::new(),
+        title: format!("未命名草稿（元数据{reason}，可恢复正文）"),
+        mtime_ms: 0,
+    };
+    let mut meta = match std::fs::read(dir.join(format!("{key}.json"))) {
+        Ok(bytes) => {
+            serde_json::from_slice::<DraftMeta>(&bytes).unwrap_or_else(|_| fallback("损坏"))
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => fallback("缺失"),
+        Err(e) => return Err(format!("读取草稿元数据 {key} 失败：{e}")),
+    };
+    // 正文先于元数据写入，崩溃后以实际正文时间为准。
+    if let Ok(modified) = info.modified() {
+        meta.mtime_ms = modified
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+    }
+    Ok(Some((file, meta)))
+}
+
+fn file_mtime_ms(path: &Path) -> Option<u64> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    Some(
+        modified
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
+    )
 }
 
 /// 草稿比磁盘上的文件新，才值得问要不要恢复。文件不存在时也算更新。
 pub fn draft_is_newer(path: &str, draft_mtime_ms: u64) -> bool {
-    let Ok(modified) = std::fs::metadata(path).and_then(|m| m.modified()) else {
+    let Some(file_ms) = file_mtime_ms(Path::new(path)) else {
         return true;
     };
-    let file_ms = modified
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
     draft_mtime_ms > file_ms
 }
 
 pub fn delete_draft(key: &str) -> Result<(), String> {
     let key = safe_key(key)?;
     let dir = drafts_root();
-    let _ = std::fs::remove_file(dir.join(format!("{key}.json")));
-    let _ = std::fs::remove_file(dir.join(format!("{key}.md")));
+    for ext in ["json", "md"] {
+        if let Err(e) = std::fs::remove_file(dir.join(format!("{key}.{ext}"))) {
+            if e.kind() != ErrorKind::NotFound {
+                return Err(format!("删除草稿 {key}.{ext} 失败：{e}"));
+            }
+        }
+    }
     Ok(())
 }
 
-pub fn list_untitled() -> Vec<DraftInfo> {
+pub fn list_untitled() -> Result<Vec<DraftInfo>, String> {
     untitled_in(&drafts_root())
 }
 
-/// 列出目录里所有未绑定文件路径的草稿，按修改时间倒序。
-fn untitled_in(dir: &Path) -> Vec<DraftInfo> {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return Vec::new();
+/// 以正文为入口，避免正文已写入而元数据尚未落盘时漏掉未命名稿。
+fn untitled_in(dir: &Path) -> Result<Vec<DraftInfo>, String> {
+    let rd = match std::fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("读取草稿目录失败：{e}")),
     };
     let mut out = Vec::new();
-    for ent in rd.flatten() {
-        let name = ent.file_name().to_string_lossy().to_string();
-        let Some(key) = name.strip_suffix(".json") else { continue };
-        if !key.starts_with("untitled-") {
+    for entry in rd {
+        let ent = entry.map_err(|e| format!("枚举草稿失败：{e}"))?;
+        let name = ent.file_name();
+        let Some(key) = name.to_str().and_then(|n| n.strip_suffix(".md")) else {
+            continue;
+        };
+        if !key.starts_with("untitled-") || safe_key(key).is_err() {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(ent.path()) else { continue };
-        let Ok(meta) = serde_json::from_str::<DraftMeta>(&text) else { continue };
+        let meta = match open_draft(dir, key) {
+            Ok(Some((_, meta))) => meta,
+            Ok(None) => continue,
+            Err(error) => {
+                out.push(DraftInfo {
+                    key: key.to_owned(),
+                    error: Some(error),
+                    title: "草稿暂时不可读".into(),
+                    path: String::new(),
+                    mtime_ms: 0,
+                });
+                continue;
+            }
+        };
         if !meta.path.is_empty() {
             continue;
         }
         out.push(DraftInfo {
             key: key.to_string(),
+            error: None,
             path: meta.path,
-            title: if meta.title.is_empty() { "未命名".into() } else { meta.title },
+            title: if meta.title.is_empty() {
+                "未命名".into()
+            } else {
+                meta.title
+            },
             mtime_ms: meta.mtime_ms,
         });
     }
     out.sort_by_key(|b| std::cmp::Reverse(b.mtime_ms));
-    out
+    Ok(out)
 }
 
 fn now_ms() -> u64 {
@@ -152,6 +222,14 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         // 7 条真实未命名草稿（超过原来的 5 条上限），再加一条绑定文件的草稿干扰。
         for i in 1..=7u64 {
+            let body = d.join(format!("untitled-t{i}.md"));
+            std::fs::write(&body, "正文").unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(body)
+                .unwrap()
+                .set_modified(UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + i * 10))
+                .unwrap();
             let meta = DraftMeta {
                 path: String::new(),
                 title: format!("草稿{i}"),
@@ -163,27 +241,89 @@ mod tests {
             )
             .unwrap();
         }
+        std::fs::write(d.join("untitled-t8.md"), "已绑定").unwrap();
         let bound = DraftMeta {
             path: "/tmp/real.md".into(),
             title: "已保存文档".into(),
             mtime_ms: 9_999,
         };
-        std::fs::write(d.join("untitled-t8.json"), serde_json::to_vec(&bound).unwrap()).unwrap();
+        std::fs::write(
+            d.join("untitled-t8.json"),
+            serde_json::to_vec(&bound).unwrap(),
+        )
+        .unwrap();
         std::fs::write(d.join("other-t9.json"), b"not json").unwrap();
 
-        let list = untitled_in(&d);
+        let list = untitled_in(&d).unwrap();
         assert_eq!(list.len(), 7, "7 条未命名草稿都应返回，不能截断到 5");
         assert_eq!(list[0].key, "untitled-t7");
         assert_eq!(list[6].key, "untitled-t1");
-        assert!(list.iter().all(|x| x.path.is_empty() && x.title.starts_with("草稿")));
-        assert!(list.windows(2).all(|w| w[0].mtime_ms >= w[1].mtime_ms), "应按 mtime 倒序");
+        assert!(list
+            .iter()
+            .all(|x| x.path.is_empty() && x.title.starts_with("草稿")));
+        assert!(
+            list.windows(2).all(|w| w[0].mtime_ms >= w[1].mtime_ms),
+            "应按 mtime 倒序"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
+    #[test]
+    fn 草稿先写正文再写meta_写meta失败时正文已是新的() {
+        let d = crate::app::settings::use_test_data_dir("drafts_order");
+        write_draft("order", "", "旧", "旧正文").unwrap();
+        let dir = d.join("drafts");
+        // 把 meta 文件换成同名目录 → 写 meta 必然失败。
+        std::fs::remove_file(dir.join("order.json")).unwrap();
+        std::fs::create_dir(dir.join("order.json")).unwrap();
+        assert!(write_draft("order", "", "新", "新正文").is_err());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("order.md")).unwrap(),
+            "新正文"
+        );
+        crate::app::settings::clear_test_data_dir();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn 草稿新旧比较用正文文件时间() {
+        let d = crate::app::settings::use_test_data_dir("drafts_mtime");
+        write_draft("mtime", "", "标题", "正文").unwrap();
+        let body = d.join("drafts").join("mtime.md");
+        let target = UNIX_EPOCH + std::time::Duration::from_millis(1_900_000_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&body)
+            .unwrap()
+            .set_modified(target)
+            .unwrap();
+        let (_, meta) = read_draft("mtime").unwrap().unwrap();
+        let body_ms = file_mtime_ms(&body).unwrap();
+        assert_eq!(meta.mtime_ms, body_ms, "应返回正文文件的 mtime");
+        let doc = d.join("note.md");
+        std::fs::write(&doc, "旧").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&doc)
+            .unwrap()
+            .set_modified(target - std::time::Duration::from_secs(10))
+            .unwrap();
+        assert!(draft_is_newer(doc.to_str().unwrap(), meta.mtime_ms));
+        std::fs::File::options()
+            .write(true)
+            .open(&doc)
+            .unwrap()
+            .set_modified(target + std::time::Duration::from_secs(10))
+            .unwrap();
+        assert!(!draft_is_newer(doc.to_str().unwrap(), meta.mtime_ms));
+        crate::app::settings::clear_test_data_dir();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn 真实草稿入口跟随数据目录覆盖_写入读取列出删除() {
         let d = crate::app::settings::use_test_data_dir("drafts_real");
         write_draft("untitled-real", "", "真实草稿", "正文内容").unwrap();
-        let list = list_untitled();
+        let list = list_untitled().unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].key, "untitled-real");
         let (text, meta) = read_draft("untitled-real").unwrap().unwrap();
@@ -191,9 +331,90 @@ mod tests {
         assert_eq!(meta.title, "真实草稿");
         delete_draft("untitled-real").unwrap();
         assert!(read_draft("untitled-real").unwrap().is_none());
-        assert!(list_untitled().is_empty());
+        assert!(list_untitled().unwrap().is_empty());
         crate::app::settings::clear_test_data_dir();
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    #[test]
+    fn 元数据丢失或损坏仍能从正文恢复() {
+        let d = crate::app::settings::use_test_data_dir("drafts_fallback");
+        let dir = drafts_root();
+        assert!(list_untitled().unwrap().is_empty());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("untitled-orphan.json"), "{}").unwrap();
+        std::fs::write(dir.join("p123.md"), "绑定路径").unwrap();
+        std::fs::write(dir.join("untitled-bad.json"), [0xff_u8]).unwrap();
+        for (key, reason) in [("untitled-missing", "缺失"), ("untitled-bad", "损坏")] {
+            std::fs::write(dir.join(format!("{key}.md")), "可恢复内容").unwrap();
+            let list = list_untitled().unwrap();
+            let entry = list.iter().find(|item| item.key == key).unwrap();
+            assert!(entry.title.contains(reason) && entry.title.contains("可恢复正文"));
+            let (text, meta) = read_draft(key).unwrap().unwrap();
+            assert_eq!(text, "可恢复内容");
+            assert_eq!(meta.title, entry.title);
+            assert_eq!(meta.mtime_ms, entry.mtime_ms);
+        }
+        assert_eq!(list_untitled().unwrap().len(), 2);
+        delete_draft("untitled-missing").unwrap();
+        delete_draft("untitled-missing").unwrap();
+        crate::app::settings::clear_test_data_dir();
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn 读取和删除错误不能当作草稿不存在() {
+        let d = crate::app::settings::use_test_data_dir("drafts_io_error");
+        let dir = drafts_root();
+        std::fs::create_dir_all(&dir).unwrap();
+        let body = dir.join("untitled-io.md");
+        let meta = dir.join("untitled-io.json");
+        // 用同名目录稳定触发 I/O 错误，即使测试进程有管理员权限。
+        std::fs::write(&body, "正文").unwrap();
+        std::fs::create_dir(&meta).unwrap();
+        assert!(read_draft("untitled-io").is_err());
+        write_draft("untitled-valid", "", "正常稿", "可恢复").unwrap();
+        let list = list_untitled().unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].title, "正常稿");
+        assert!(list[1].error.is_some());
+        assert!(delete_draft("untitled-io").is_err());
+        assert_eq!(std::fs::read_to_string(&body).unwrap(), "正文");
+        std::fs::remove_dir(meta).unwrap();
+        std::fs::remove_file(&body).unwrap();
+        std::fs::create_dir(body).unwrap();
+        assert!(read_draft("untitled-io").is_err());
+        assert!(list_untitled()
+            .unwrap()
+            .iter()
+            .any(|d| d.key == "untitled-io" && d.error.is_some()));
+        assert!(delete_draft("untitled-io").is_err());
+        crate::app::settings::clear_test_data_dir();
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn 草稿目录权限恢复后可重试() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = crate::app::settings::use_test_data_dir("drafts_permissions");
+        write_draft("untitled-locked", "", "权限测试", "正文").unwrap();
+        let dir = drafts_root();
+        let original = dir.metadata().unwrap().permissions();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // 特权进程可能仍可访问，按实际系统调用结果判断。
+        let denied =
+            std::fs::read_dir(&dir).is_err_and(|e| e.kind() == ErrorKind::PermissionDenied);
+        let listed = list_untitled();
+        let read = read_draft("untitled-locked");
+        std::fs::set_permissions(&dir, original).unwrap();
+        if denied {
+            assert!(listed.is_err());
+            assert!(read.is_err());
+        }
+        assert_eq!(list_untitled().unwrap().len(), 1);
+        assert_eq!(read_draft("untitled-locked").unwrap().unwrap().0, "正文");
+        crate::app::settings::clear_test_data_dir();
+        let _ = std::fs::remove_dir_all(d);
+    }
 }

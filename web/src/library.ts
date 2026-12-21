@@ -62,7 +62,9 @@ export function createLibrary(h: Handlers) {
   })
   let notes: NoteCard[] = []
   let root = ''
+  let mode: 'folder' | 'vault' = 'folder'
   let active = ''
+  const duplicateTitles = new Set<string>()
   let filter: LibraryFilter = { kind: 'all' }
   const collapsed = new Set<string>()
   let notice = ''
@@ -75,10 +77,21 @@ export function createLibrary(h: Handlers) {
     return notes
   }
 
+  const insideRoot = (path: string): boolean => {
+    const prefix = normPath(root) + '/'
+    const file = normPath(path)
+    return /^[A-Za-z]:|^\/\//.test(prefix)
+      ? file.toLowerCase().startsWith(prefix.toLowerCase())
+      : file.startsWith(prefix)
+  }
+
+  const noteTitle = (note: NoteCard) =>
+    note.title.trim() || normPath(note.path).split('/').pop() || '未命名'
+
   const relPath = (path: string): string => {
     const r = normPath(root)
     const p = normPath(path)
-    if (r && p.toLowerCase().startsWith(r.toLowerCase() + '/')) return p.slice(r.length + 1)
+    if (root && insideRoot(path)) return p.slice(r.length + 1)
     return p.split('/').pop() || p
   }
 
@@ -147,8 +160,17 @@ export function createLibrary(h: Handlers) {
     }
 
     const cap = document.createElement('div')
-    cap.className = 'tree-cap'
-    cap.textContent = '笔记'
+    cap.className = 'tree-cap tree-root'
+    const name = document.createElement('span')
+    name.textContent = `${mode === 'vault' ? '笔记库' : '当前目录'} · ${normPath(root).split('/').pop() || root}`
+    name.title = root
+    cap.appendChild(name)
+    if (mode === 'vault' && active && !insideRoot(active)) {
+      const outside = document.createElement('strong')
+      outside.textContent = '当前文件在库外'
+      outside.title = active
+      cap.appendChild(outside)
+    }
     el.appendChild(cap)
 
     if (notice) {
@@ -167,11 +189,9 @@ export function createLibrary(h: Handlers) {
       onClick: () => void,
     ) => {
       const on = current.kind === kind
-      const b = row('tree-row tree-cat' + (on ? ' on' : ''), '', label, String(count))
-      b.querySelector('.tree-ico')!.innerHTML = ICON.chevron + icon
-      b.classList.toggle('open', on)
+      const b = row('tree-row tree-cat' + (on ? ' on' : ''), icon, label, String(count))
       b.dataset.focusKey = `cat:${kind}`
-      b.setAttribute('aria-expanded', on ? 'true' : 'false')
+      b.setAttribute('aria-pressed', on ? 'true' : 'false')
       b.onclick = onClick
       el.appendChild(b)
     }
@@ -185,7 +205,7 @@ export function createLibrary(h: Handlers) {
         p.textContent = '这个目录里还没有 Markdown。'
         el.appendChild(p)
       }
-      paintFolder(tree, 1, 0)
+      paintFolder(tree, 1)
     }
 
     addCat('untagged', '无标签', ICON.tag, notes.filter((n) => n.tags.length === 0).length, () =>
@@ -229,13 +249,13 @@ export function createLibrary(h: Handlers) {
       for (const tag of tags) {
         const on = current.kind === 'tag' && current.tag === tag
         const b = row(
-          'tree-row tree-tag' + (on ? ' on open' : ''),
-          ICON.chevron + ICON.tag,
+          'tree-row tree-tag' + (on ? ' on' : ''),
+          ICON.tag,
           `#${tag}`,
           String(notes.filter((n) => hasTag(n.tags, tag)).length),
         )
         b.dataset.focusKey = `tag:${tag}`
-        b.setAttribute('aria-expanded', on ? 'true' : 'false')
+        b.setAttribute('aria-pressed', on ? 'true' : 'false')
         b.onclick = () => setFilter({ kind: 'tag', tag })
         el.appendChild(b)
         if (on) {
@@ -251,7 +271,7 @@ export function createLibrary(h: Handlers) {
       }
     }
 
-    const change = row('tree-row tree-change', ICON.folder, '更换目录')
+    const change = row('tree-row tree-change', ICON.folder, mode === 'vault' ? '更换笔记库' : '选择固定笔记库')
     change.dataset.focusKey = 'change'
     change.onclick = () => h.onPickRoot()
     el.appendChild(change)
@@ -277,18 +297,30 @@ export function createLibrary(h: Handlers) {
     b.dataset.path = note.path
     b.dataset.focusKey = `note:${note.path}`
     if (isActive) b.setAttribute('aria-current', 'true')
-    b.style.paddingLeft = `${10 + depth * 16}px`
+    b.style.setProperty('--depth', String(depth))
     b.innerHTML = `<span class="tree-ico file">${ICON.file}</span><span class="tree-label"></span>${
       note.starred ? `<span class="tree-star">${ICON.star}</span>` : ''
     }`
+    const title = noteTitle(note)
+    const path = relPath(note.path)
     const label = b.querySelector('.tree-label')!
-    label.textContent = note.title || note.path.split(/[\\/]/).pop() || '未命名'
-    b.title = note.title || note.path
+    const heading = document.createElement('span')
+    heading.textContent = title
+    const detail = document.createElement('span')
+    detail.className = 'tree-path'
+    const filename = document.createElement('bdi')
+    filename.dir = 'ltr'
+    filename.textContent = path
+    detail.appendChild(filename)
+    label.append(heading, detail)
+    b.classList.toggle('duplicate', duplicateTitles.has(title))
+    b.title = `${title} — ${path}`
+    b.setAttribute('aria-label', b.title)
     b.onclick = () => h.onOpen(note.path)
     el.appendChild(b)
   }
 
-  const paintFolder = (f: Folder, depth: number, indent: number) => {
+  const paintFolder = (f: Folder, depth: number) => {
     const dirs = [...f.folders.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh'))
     for (const sub of dirs) {
       const open = !collapsed.has(sub.path)
@@ -298,7 +330,9 @@ export function createLibrary(h: Handlers) {
         sub.name,
         String(countIn(sub)),
       )
-      b.style.paddingLeft = `${10 + indent * 16}px`
+      b.style.setProperty('--depth', String(depth))
+      b.title = sub.path
+      if (depth > 10) b.querySelector('.tree-label')!.textContent = `第 ${depth} 层 · ${sub.name}`
       b.dataset.focusKey = `folder:${sub.path}`
       b.setAttribute('aria-expanded', open ? 'true' : 'false')
       b.onclick = () => {
@@ -307,9 +341,9 @@ export function createLibrary(h: Handlers) {
         paint()
       }
       el.appendChild(b)
-      if (open) paintFolder(sub, depth + 1, indent + 1)
+      if (open) paintFolder(sub, depth + 1)
     }
-    for (const note of f.notes) paintNote(note, indent)
+    for (const note of f.notes) paintNote(note, depth)
   }
 
   const setFilter = (next: LibraryFilter) => {
@@ -322,7 +356,8 @@ export function createLibrary(h: Handlers) {
     setOpen(on: boolean) {
       el.hidden = !on
     },
-    setRoot(path: string) {
+    setRoot(path: string, nextMode: 'folder' | 'vault' = 'folder') {
+      mode = nextMode
       if (path !== root) {
         // 换目录/换库后不沿用旧筛选和折叠（否则可能显示空白/误折叠）。
         filter = { kind: 'all' }
@@ -339,6 +374,13 @@ export function createLibrary(h: Handlers) {
     },
     setNotes(next: NoteCard[]) {
       notes = next
+      duplicateTitles.clear()
+      const seen = new Set<string>()
+      for (const note of next) {
+        const title = noteTitle(note)
+        if (seen.has(title)) duplicateTitles.add(title)
+        seen.add(title)
+      }
       // 上次选中的标签在新库里不存在时回到全部笔记，避免空白无解释。
       if (filter.kind === 'tag' && !next.some((n) => hasTag(n.tags, (filter as { tag: string }).tag))) {
         filter = { kind: 'all' }
@@ -346,12 +388,23 @@ export function createLibrary(h: Handlers) {
       paint()
     },
     focusActive() {
+      // 主动定位时只展开当前路径，其他目录保留原折叠状态。
+      if (!el.querySelector('.lib-card.on') && notes.some((note) => note.path === active)) {
+        const parts = relPath(active).split('/')
+        parts.pop()
+        while (parts.length) {
+          collapsed.delete(parts.join('/'))
+          parts.pop()
+        }
+        setFilter({ kind: 'all' })
+      }
       const target =
         el.querySelector<HTMLElement>('.lib-card.on') ??
         el.querySelector<HTMLElement>('.tree-row.on') ??
         el.querySelector<HTMLElement>('.tree-row') ??
         el.querySelector<HTMLElement>('button')
       target?.focus({ preventScroll: true })
+      target?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     },
     setActive(path: string) {
       active = path

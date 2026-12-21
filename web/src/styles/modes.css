@@ -1,0 +1,159 @@
+/* ---- 专注模式：只亮当前块，其余压暗（不要 transition：重挂时会每键暗→亮闪） ---- */
+#content.focus-mode .blk {
+  opacity: 0.3;
+}
+#content.focus-mode .blk.focus {
+  opacity: 1;
+}
+/* 全选时整篇都该看得见：专注模式不能把其余块压到 0.3 像禁用，选区带才是选中反馈。 */
+#content.focus-mode.whole-selected .blk,
+#content.whole-selected .blk {
+  opacity: 1;
+}
+#content.whole-selected .md-caret {
+  display: none !important;
+}
+
+/* ---- 斜杠菜单 ---- */
+.slash-menu {
+  position: fixed;
+  z-index: 80;
+  min-width: 220px;
+  max-width: 280px;
+  max-height: min(360px, 50vh);
+  overflow: auto;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--paper);
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 40px rgba(20, 24, 30, 0.14);
+}
+.slash-menu button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.slash-menu button.on,
+.slash-menu button:hover {
+  background: var(--bg-outline);
+}
+.slash-menu kbd {
+  font: 11px var(--md-mono);
+  color: var(--fg-dim);
+}
+.slash-empty {
+  margin: 0;
+  padding: 10px;
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+.wikilink-menu {
+  min-width: 260px;
+  max-width: 360px;
+}
+
+a.md-wikilink {
+  color: var(--accent);
+  text-decoration: none;
+  border-bottom: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent);
+  cursor: pointer;
+}
+
+a.md-wikilink:hover {
+  border-bottom-style: solid;
+}
+
+/* ---- 分栏预览：左源码 / 右所见即所得 ---- */
+#icon-sidebar[aria-pressed='true'],
+#icon-outline[aria-pressed='true'],
+#icon-split[aria-pressed='true'],
+#icon-source[aria-pressed='true'] {
+  color: var(--fg);
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+html[data-view='split'] #mainpane {
+  display: flex;
+  flex-direction: row;
+  min-width: 0;
+}
+
+html[data-view='split'] #srcmode {
+  display: block !important;
+  position: relative;
+  inset: auto;
+  flex: 1 1 50%;
+  width: auto;
+  height: auto;
+  min-width: 0;
+  min-height: 0;
+  z-index: 1;
+  padding: 28px 18px 24px;
+  border-right: 1px solid var(--border);
+  background: var(--bg);
+}
+
+html[data-view='split'] #scroller {
+  display: block !important;
+  flex: 1 1 50%;
+  min-width: 0;
+}
+
+html[data-view='source'] #srcmode {
+  display: block !important;
+}
+
+html[data-view='source'] #scroller {
+  display: none !important;
+}
+
+html[data-view='wysiwyg'] #srcmode {
+  display: none !important;
+}
+
+/* ---- 禅模式：藏掉 chrome，只留正文 ---- */
+html[data-zen='1'] #topbar,
+html[data-zen='1'] #sidebar,
+html[data-zen='1'] #sidebar-split,
+html[data-zen='1'] #statusbar,
+html[data-zen='1'] #outline-panel {
+  display: none !important;
+}
+
+html[data-zen='1'] #workarea {
+  background: var(--bg);
+}
+
+html[data-zen='1'] #mainpane {
+  width: 100%;
+}
+
+html[data-zen='1']::after {
+  content: 'Esc 退出禅模式';
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 50;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--fg-dim);
+  background: color-mix(in srgb, var(--paper) 88%, transparent);
+  border: 1px solid var(--border-soft);
+  pointer-events: none;
+  opacity: 0.85;
+}

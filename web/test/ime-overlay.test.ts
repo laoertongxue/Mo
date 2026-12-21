@@ -1,6 +1,6 @@
+import { appSource, functionSource, styles } from './sources.ts'
 // 真实中文 IME（Sogou/WKWebView）组字修复：代理锚点、预编辑可见性/字体、光标落点回归守卫。
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { proxyAnchorFor } from '../src/ime-overlay.ts'
 
 const rect = { left: 360, top: 420 }
@@ -13,8 +13,8 @@ assert.deepEqual(proxyAnchorFor(rect, 30, 40, false, true), { left: 400, top: 42
 assert.deepEqual(proxyAnchorFor(rect, 30, 40, true, false), { left: 400, top: 420, width: 1, height: 30 })
 assert.deepEqual(proxyAnchorFor(rect, 30, 0, false, false), { left: 360, top: 420, width: 1, height: 30 })
 
-const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8')
-const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+const main = appSource()
+const css = styles()
 
 // 锚点接线 + webkit 判定
 assert.ok(/const webkit = document\.documentElement\.classList\.contains\('md-webkit'\)/.test(main))
@@ -22,7 +22,7 @@ assert.ok(/proxyAnchorFor\(rect, height, w, proxy\.ime\.isComposing, webkit\)/.t
 assert.equal(/proxy\.place\(new DOMRect\(rect\.left \+ w, rect\.top, 1, height\), host\)/.test(main), false, 'old unconditional move during composition must be gone')
 
 // 预编辑字体必须取光标所在元素（标题 26px 粗体/行内粗体/代码），不能取 .blk 外壳（body 15px）
-const spf = main.slice(main.indexOf('function syncProxyFont('), main.indexOf('function syncProxyFont(') + 1200)
+const spf = functionSource('editor/composition', 'syncProxyFont')
 assert.ok(/syncProxyFont\(blk: HTMLElement, src: string, off: number\)/.test(spf))
 assert.ok(/sourceToDom\(blk, src, off\)/.test(spf) && /getComputedStyle\(host\)/.test(spf), 'proxy/preedit font must come from caret element')
 assert.ok(/preeditEl\.style\.font = font/.test(spf))

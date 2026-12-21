@@ -1,0 +1,424 @@
+import { baseCommands, openNavigator, openCommandPalette, openRecentDocument, commandPalette } from './palette'
+import { ui, srcMode } from './dom'
+import { proxy } from '../editor/instance'
+import { toggleSourceMode, toggleSplitPreview } from '../editor/source'
+import { newDoc } from '../documents/open'
+import { toggleSidebar, setSidebarTab } from './sidebar'
+import { toggleOutline, setOutline } from '../library/outline'
+import {
+  toggleFocusMode,
+  toggleTypewriterMode,
+  toggleZenMode,
+  applyFocusMark,
+  applyTypewriterChrome,
+  applyZenChrome,
+  setReadOnly,
+  readOnly,
+  toggleFullscreen,
+  applyZoom,
+  viewZoom,
+  zenMode,
+  fullscreen,
+} from '../editor/modes'
+import {
+  showWordCount,
+  doOpen,
+  revealInFinder,
+  copyDocPath,
+  renameCurrentDoc,
+  toggleStatusbar,
+} from '../documents/files'
+import { docState } from '../documents/session'
+import { doSave, doSaveAs, saveAll } from '../documents/save'
+import { syncSrcButtons } from './layout'
+import { decideRunCmd } from '../editor-context'
+import { textEntryFocused, modalLayerOpen } from '../editor/focus'
+import { editorState } from '../editor/session'
+import { openSettings, settingsPanel } from '../settings/controller'
+import { tidyDocument } from '../editor/writing-actions'
+import { phonePreview } from '../export/preview'
+import { await_closeTab } from '../documents/lifecycle'
+import { doUndo, doRedo } from '../editor/history'
+import { copyRendered, copyPlainText, copyHtml, copyMarkdown, pickImage } from '../editor/clipboard'
+import { selectAll, exitWholeSelection } from '../editor/select-all'
+import { openSearch, searchPanel, closeSearchPanel } from '../editor/search'
+import { runBlockCommand } from '../editor/paragraphs'
+import type { BlockCommand } from '../paragraph'
+import { insertFootnote, insertToc } from '../editor/insert'
+import { checkUpdates } from './updates'
+import { runInline } from '../editor/formatting'
+import type { InlineCommand } from '../inline-format'
+import { printDocument, doExport, openExport, exportPanel } from '../export/document'
+import { pickNotesRoot } from '../library/notes'
+import { showAbout, showShortcuts, lookUpSelection } from './help'
+import { configState } from '../settings/preferences'
+import { library, mindmapView, presentView, outlinePanel } from '../library/sidebar'
+import { toggleReadingPanel, readingPanel, readingDocked, closeReadingPanel } from '../settings/reading-panel'
+import { openMindmap, openPresent, closeModeViews } from './views'
+import { openHistory, trashPanel, trashCurrentFile, historyPanel } from '../documents/history'
+import { syncCurrent, syncRoot } from '../sync/documents'
+import { setDefaultApp } from './desktop'
+import { listen } from '@tauri-apps/api/event'
+import { toolsBar } from '../editor/selection-tools'
+import { slashMenu, wikilinkMenu } from '../editor/completion'
+
+export function wireToolbar() {
+  // 顶栏：源码切换。
+  ui.sourceBtn?.addEventListener('click', () => void toggleSourceMode())
+  document.querySelector('#tab-add')?.addEventListener('click', () => void newDoc())
+  document.querySelector('#tabs')?.addEventListener(
+    'wheel',
+    (e) => {
+      const w = e as WheelEvent
+      if (Math.abs(w.deltaY) <= Math.abs(w.deltaX)) return
+      const el = w.currentTarget as HTMLElement
+      el.scrollLeft += w.deltaY
+      w.preventDefault()
+    },
+    { passive: false },
+  )
+  document.querySelector('#icon-sidebar')?.addEventListener('click', () => toggleSidebar())
+  document.querySelector('#icon-outline')?.addEventListener('click', toggleOutline)
+  ui.statusFocus?.addEventListener('click', () => toggleFocusMode())
+  ui.statusTypewriter?.addEventListener('click', () => toggleTypewriterMode())
+  ui.statusZen?.addEventListener('click', () => toggleZenMode())
+  ui.statusChars?.addEventListener('click', () => showWordCount())
+  ui.statusSaved?.addEventListener('click', () => {
+    if (docState.dirty) void doSave()
+  })
+  ui.splitBtn?.addEventListener('click', () => void toggleSplitPreview())
+  applyFocusMark()
+  applyTypewriterChrome()
+  applyZenChrome()
+  syncSrcButtons()
+
+  // 「更多」菜单。
+  const moreBtn = document.querySelector<HTMLButtonElement>('#icon-more')!
+  const moreMenu = document.querySelector<HTMLElement>('#more-menu')!
+  const menuItems = (): HTMLButtonElement[] => [
+    ...moreMenu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]'),
+  ]
+  const setMenu = (open: boolean, restoreFocus = false): void => {
+    const was = !moreMenu.hidden
+    moreMenu.hidden = !open
+    moreBtn.setAttribute('aria-expanded', open ? 'true' : 'false')
+    if (open) {
+      requestAnimationFrame(() => menuItems()[0]?.focus({ preventScroll: true }))
+    } else if (restoreFocus && was) {
+      moreBtn.focus({ preventScroll: true })
+    }
+  }
+  moreMenu.addEventListener('keydown', (e) => {
+    const items = menuItems()
+    if (!items.length) return
+    const i = items.indexOf(document.activeElement as HTMLButtonElement)
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      setMenu(false, true)
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+      e.preventDefault()
+      let next = i
+      if (e.key === 'ArrowDown') next = (i + 1 + items.length) % items.length
+      else if (e.key === 'ArrowUp') next = (i - 1 + items.length) % items.length
+      else if (e.key === 'Home') next = 0
+      else next = items.length - 1
+      items[next]?.focus()
+    }
+  })
+  moreMenu.addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).closest('button[role="menuitem"]')) setMenu(false, true)
+  })
+  moreBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    setMenu(moreMenu.hasAttribute('hidden'))
+  })
+  // 更多菜单与原生菜单栏共用一套分发：Rust 侧菜单条目的 id 就是这里的 case 值。
+  const runCmd = (cmd: string | undefined): void => {
+    // 原生菜单「全选」：源码 textarea 聚焦时也必须选源码本身（textEntryFocused 豁免了正文代理/源码框）。
+    if (cmd === 'select-all' && document.activeElement === srcMode) {
+      srcMode.select()
+      return
+    }
+    // 原生菜单加速键会绕过 DOM keydown：在这里给文本控件/弹层做第二道保护（决策矩阵见 editor-context）。
+    const action = decideRunCmd(cmd, textEntryFocused(), modalLayerOpen())
+    if (action === 'select-all') {
+      const ae = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null
+      ae?.select?.()
+      return
+    }
+    if (action === 'undo' || action === 'redo') {
+      try {
+        document.execCommand(action)
+      } catch {
+        /* 浏览器不支持时忽略 */
+      }
+      return
+    }
+    if (action === 'skip') return
+    if (proxy.ime.isComposing || editorState.srcComposing) return
+    if (document.querySelector('.writing-preview[open], .sync-review[open]')) return
+    if (
+      (cmd === 'navigate' || cmd === 'tidy' || cmd === 'phone-preview') &&
+      (textEntryFocused() || modalLayerOpen() || editorState.srcComposing || proxy.ime.isComposing)
+    )
+      return
+    switch (cmd) {
+      case 'new':
+        void newDoc()
+        break
+      case 'open':
+        void doOpen()
+        break
+      case 'save':
+        void doSave()
+        break
+      case 'save-as':
+        void doSaveAs()
+        break
+      case 'save-all':
+        void saveAll()
+        break
+      case 'reveal-in-finder':
+        void revealInFinder()
+        break
+      case 'copy-path':
+        void copyDocPath()
+        break
+      case 'rename':
+        void renameCurrentDoc()
+        break
+      case 'edit-tags':
+        void openSettings('general')
+        break
+      case 'toggle-statusbar':
+        toggleStatusbar()
+        break
+      case 'navigate':
+        void openNavigator()
+        break
+      case 'tidy':
+        void tidyDocument()
+        break
+      case 'phone-preview':
+        void phonePreview()
+        break
+      case 'word-count':
+        showWordCount()
+        break
+      case 'close-tab':
+        if (docState.curId) await_closeTab(docState.curId)
+        break
+      case 'undo':
+        void doUndo()
+        break
+      case 'redo':
+        void doRedo()
+        break
+      case 'copy':
+        void copyRendered()
+        break
+      case 'select-all':
+        void selectAll()
+        break
+      case 'find':
+        void openSearch()
+        break
+      case 'p':
+      case 'h1':
+      case 'h2':
+      case 'h3':
+      case 'h4':
+      case 'h5':
+      case 'h6':
+      case 'quote':
+      case 'ul':
+      case 'ol':
+      case 'task':
+      case 'code':
+      case 'math':
+      case 'callout':
+      case 'hr':
+      case 'table':
+        void runBlockCommand(cmd as BlockCommand)
+        break
+      case 'footnote':
+        void insertFootnote()
+        break
+      case 'toc':
+        void insertToc()
+        break
+      case 'check-update':
+        void checkUpdates(true)
+        break
+      case 'copy-plain':
+        void copyPlainText()
+        break
+      case 'copy-html':
+        void copyHtml()
+        break
+      case 'copy-markdown':
+        void copyMarkdown()
+        break
+      case 'bold':
+      case 'italic':
+      case 'inline-code':
+      case 'strike':
+      case 'link':
+      case 'highlight':
+      case 'clear-format':
+        void runInline(cmd as InlineCommand)
+        break
+      case 'insert-image':
+        pickImage()
+        break
+      case 'print':
+        void printDocument()
+        break
+      case 'export-docx':
+        void doExport('docx')
+        break
+      case 'pick-notes-root':
+        void pickNotesRoot()
+        break
+      case 'about':
+        void showAbout()
+        break
+      case 'shortcuts':
+        showShortcuts(baseCommands)
+        break
+      case 'look-up':
+        void lookUpSelection()
+        break
+      case 'focus':
+        toggleFocusMode()
+        break
+      case 'typewriter':
+        toggleTypewriterMode()
+        break
+      case 'zen':
+        toggleZenMode()
+        break
+      case 'read-only':
+        void setReadOnly(!readOnly)
+        break
+      case 'fullscreen':
+        void toggleFullscreen()
+        break
+      case 'split':
+        void toggleSplitPreview()
+        break
+      case 'zoom-in':
+        void applyZoom(viewZoom + 0.1)
+        break
+      case 'zoom-out':
+        void applyZoom(viewZoom - 0.1)
+        break
+      case 'zoom-reset':
+        void applyZoom(1)
+        break
+      case 'export':
+        void openExport()
+        break
+      case 'quick-export':
+        void doExport(configState.prefs.exportFormat)
+        break
+      case 'source':
+        void toggleSourceMode()
+        break
+      case 'outline':
+        void toggleOutline()
+        break
+      case 'library':
+        setSidebarTab('files')
+        library.focusActive()
+        break
+      case 'sidebar':
+        toggleSidebar()
+        break
+      case 'reading-settings':
+        toggleReadingPanel()
+        break
+      case 'mindmap':
+        void openMindmap()
+        break
+      case 'present':
+        void openPresent()
+        break
+      case 'app-settings':
+        void openSettings()
+        break
+      case 'command-palette':
+        openCommandPalette()
+        break
+      case 'history':
+        void openHistory()
+        break
+      case 'sync':
+        void syncCurrent()
+        break
+      case 'sync-root':
+        void syncRoot()
+        break
+      case 'trash':
+        trashPanel.show()
+        break
+      case 'trash-file':
+        void trashCurrentFile()
+        break
+      case 'default':
+        void setDefaultApp()
+        break
+      default:
+        break
+    }
+  }
+  moreMenu.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-cmd]')
+    if (!btn) return
+    setMenu(false)
+    runCmd(btn.dataset.cmd)
+  })
+  // 原生菜单栏（Rust 侧）：点条目或按加速键 → 发事件 → 走同一套分发。
+  void listen<string>('menu-cmd', (event) => {
+    const id = event.payload
+    if (id === 'recent-empty') return
+    if (id.startsWith('recent-')) {
+      const n = Number(id.slice('recent-'.length))
+      if (Number.isFinite(n)) openRecentDocument(n)
+      return
+    }
+    runCmd(id)
+  })
+  document.addEventListener('click', () => setMenu(false))
+  document.addEventListener('click', (e) => {
+    if (!readingPanel.visible || readingDocked) return
+    const target = e.target as Node
+    if (readingPanel.el.contains(target)) return
+    const elTarget = e.target as HTMLElement
+    if (elTarget.closest('#icon-reading') || elTarget.closest('#more-menu')) return
+    closeReadingPanel()
+  })
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return
+    if (!toolsBar.hidden) {
+      toolsBar.hidden = true
+      return
+    }
+    document.querySelector('.lib-ctx-menu')?.remove()
+    setMenu(false)
+    if (slashMenu.open) slashMenu.hide()
+    else if (wikilinkMenu.open) wikilinkMenu.hide()
+    else if (mindmapView.visible || presentView.visible) closeModeViews()
+    else if (commandPalette.visible) commandPalette.close()
+    else if (exportPanel.visible) exportPanel.close()
+    else if (searchPanel.visible) closeSearchPanel()
+    else if (historyPanel.visible) historyPanel.close()
+    else if (trashPanel.visible) trashPanel.close()
+    else if (readingPanel.visible) closeReadingPanel()
+    else if (settingsPanel.visible) settingsPanel.requestClose()
+    else if (zenMode) toggleZenMode(false)
+    else if (outlinePanel.visible) setOutline(false)
+    else if (fullscreen) void toggleFullscreen()
+    else if (editorState.wholeDoc) void exitWholeSelection()
+  })
+}

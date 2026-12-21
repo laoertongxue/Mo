@@ -93,6 +93,21 @@ export class UploadQueue {
     return pending
   }
 
+  /** 重新排队失败项（字节保留）；成功项已移出队列。 */
+  retry(id: string): Promise<string> {
+    const task = this.tasks.find((t) => t.id === id && t.state === 'error')
+    if (!task) return Promise.reject(new Error('这个上传任务不能重试'))
+    task.state = 'queued'
+    task.progress = 0
+    delete task.error
+    this.emit()
+    const pending = new Promise<string>((resolve, reject) => {
+      this.waiters.set(task.id, { resolve, reject })
+    })
+    void this.pump()
+    return pending
+  }
+
   /** 依次把队列里的任务传完。 */
   private async pump(): Promise<void> {
     if (this.running) return
@@ -150,12 +165,13 @@ export class UploadQueue {
       task.progress = 1
       task.publicUrl = publicUrl ?? `${this.cfg.public_base}/${key}`
       this.payloads.delete(task.id)
-      this.emit()
       this.settle(task.id, null, task.publicUrl)
+      // 成功项移出队列：全部成功后上传面板自动收起；失败项留着可重试。
+      this.tasks = this.tasks.filter((t) => t.id !== task.id)
+      this.emit()
     } catch (e) {
       task.state = 'error'
       task.error = String(e)
-      this.payloads.delete(task.id)
       this.emit()
       this.settle(task.id, e instanceof Error ? e : new Error(String(e)))
     }

@@ -76,7 +76,11 @@ pub(crate) fn parse_ranges(s: &str) -> Vec<(u32, u32)> {
             let (a, b) = p.split_once(':')?;
             let start = a.trim().parse::<u32>().ok()?;
             let len = b.trim().parse::<u32>().ok()?;
-            if len == 0 { None } else { Some((start, len)) }
+            if len == 0 {
+                None
+            } else {
+                Some((start, len))
+            }
         })
         .collect()
 }

@@ -15,8 +15,8 @@
               <span class="brand-ver" id="brand-ver"></span>
             </div>
             <div class="shelf-actions">
-              <button id="shelf-new" class="icon-btn" type="button" title="新建文档" data-accel="CmdOrCtrl+N" aria-label="新建文档">
-                <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+              <button id="shelf-new" class="icon-btn" type="button" title="新建未命名文档" aria-label="新建未命名文档">
+                <svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z M14 3v5h4 M9 14h6 M12 11v6"/></svg>
               </button>
               <button id="sidebar-collapse" class="icon-btn" type="button" title="收起书架（简洁模式）" aria-label="收起书架">
                 <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M9 5v14"/></svg>
@@ -45,7 +45,7 @@
         <div id="mainpane">
           <div id="topbar" data-tauri-drag-region>
             <div id="tabs" class="tabs" role="tablist" aria-label="打开的标签"></div>
-            <button id="tab-add" class="tab-add" type="button" title="新建文档" aria-label="新建文档">+</button>
+            <button id="tab-add" class="tab-add" type="button" title="新建未命名文档" data-accel="CmdOrCtrl+N" aria-label="新建未命名文档">+</button>
           </div>
           <div id="docbar">
             <div id="crumb" class="crumb"></div>
@@ -67,7 +67,14 @@
                   <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/></svg>
                 </button>
                 <div id="more-menu" class="menu" hidden role="menu">
+                  <button type="button" data-cmd="navigate" role="menuitem">快速跳转<kbd data-accel="CmdOrCtrl+J">Ctrl+J</kbd></button>
+                  <button type="button" data-cmd="tidy" role="menuitem">整理全文中文排版<kbd data-accel="CmdOrCtrl+Shift+T">Ctrl+Shift+T</kbd></button>
+                  <div class="menu-sep"></div>
+                  <button type="button" data-cmd="phone-preview" role="menuitem">手机预览</button>
+                  <div class="menu-sep"></div>
                   <button type="button" data-cmd="export" role="menuitem">导出…</button>
+                  <button type="button" data-cmd="quick-export" role="menuitem">快速导出</button>
+                  <div class="menu-sep"></div>
                   <button type="button" data-cmd="copy-plain" role="menuitem">复制为纯文本</button>
                   <button type="button" data-cmd="copy-html" role="menuitem">复制为 HTML</button>
                   <button type="button" data-cmd="copy-markdown" role="menuitem">复制为 Markdown<kbd data-accel="CmdOrCtrl+Shift+C">Ctrl+Shift+C</kbd></button>
@@ -85,22 +92,22 @@
               <h1>墨</h1>
               <p>落墨成文，所见即所得。</p>
             </div>
-            <div class="welcome-actions" role="list">
-              <button type="button" data-welcome="new" role="listitem">
+            <div class="welcome-actions">
+              <button type="button" data-welcome="new">
                 <span>新建文档</span><kbd data-accel="CmdOrCtrl+N">⌘N</kbd>
               </button>
-              <button type="button" data-welcome="open" role="listitem">
+              <button type="button" data-welcome="open">
                 <span>打开文件</span><kbd data-accel="CmdOrCtrl+O">⌘O</kbd>
               </button>
-              <button type="button" data-welcome="sample" role="listitem">
+              <button type="button" data-welcome="sample">
                 <span>写出第一段</span>
               </button>
             </div>
             <button type="button" class="welcome-folder" data-welcome="folder">选择笔记库文件夹</button>
             <ul class="welcome-notes">
-              <li>正文是排好的。</li>
+              <li>选中文字就能改格式，粘贴网址可添加链接。</li>
               <li>光标走进加粗、高亮或链接时才看见标记。</li>
-              <li>长文只排屏幕上的段落，打开仍然快。</li>
+              <li>行首输入 / 插入表格或图表。更多菜单可快速跳转和预览手机排版。</li>
             </ul>
             <div id="welcome-recent" class="welcome-recent"></div>
             <p class="welcome-side">墨落纸上，文现眼前。</p>

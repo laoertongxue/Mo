@@ -22,6 +22,8 @@ function loadMermaid(): Promise<Mermaid> {
         startOnLoad: false,
         theme: 'default',
         securityLevel: 'strict',
+        // WebKit 把 foreignObject 量成 1200×1200（无视 width/height 属性），mermaid 拿它当节点尺寸排版，整张图被撑爆
+        htmlLabels: false,
       })
       return m.default
     })

@@ -13,16 +13,15 @@ static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 ///
 /// 只用 pid 的话，同一进程的并发保存（同步线程 + 自动保存 + 版本快照）
 /// 会写到同一个临时名上互踩；`create_new` 保证撞名时换下一个，不会覆盖别人的。
-fn create_tmp(path: &Path, parent: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
-    let base = path.file_name().unwrap_or_default().to_os_string();
+/// 临时名不带原文件名：目标名接近 NAME_MAX（255 字节）时再加后缀会直接 ENAMETOOLONG。
+fn create_tmp(parent: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
     loop {
         let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let mut name = base.clone();
-        name.push(format!(".{}.{}.{}.tmp", std::process::id(), seq, nanos));
+        let name = format!(".me-{}-{}-{}.tmp", std::process::id(), seq, nanos);
         let tmp = parent.join(name);
         match OpenOptions::new().write(true).create_new(true).open(&tmp) {
             Ok(file) => return Ok((tmp, file)),
@@ -50,9 +49,11 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent).map_err(|e| format!("创建目录 {} 失败：{e}", parent.display()))?;
+    std::fs::create_dir_all(parent)
+        .map_err(|e| format!("创建目录 {} 失败：{e}", parent.display()))?;
 
-    let (tmp, mut file) = create_tmp(path, parent).map_err(|e| format!("写入 {} 失败：{e}", path.display()))?;
+    let (tmp, mut file) =
+        create_tmp(parent).map_err(|e| format!("写入 {} 失败：{e}", path.display()))?;
     let write_tmp = (|| {
         // 保留原文件的权限位：临时文件是新建的（默认 0644），rename 之后
         // 原文件的 mode 就没了——`chmod 600` 的笔记保存一次就变成 644。
@@ -102,7 +103,10 @@ fn move_replace(from: &Path, to: &Path) -> std::io::Result<()> {
         fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
     }
     fn wide(path: &Path) -> Vec<u16> {
-        path.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
+        path.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
     }
     let from_w = wide(from);
     let to_w = wide(to);
@@ -133,7 +137,8 @@ mod tests {
 
     /// 每个测试一个独立临时目录（进程号 + 测试名），跑完删掉。
     fn tmp_dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("md_editor_atomic_{name}_{}", std::process::id()));
+        let d =
+            std::env::temp_dir().join(format!("md_editor_atomic_{name}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -153,6 +158,16 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"new", "内容没写对");
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "保存一次把权限位改了（600 → {:o}）", mode);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn 长文件名也能原子写() {
+        let d = tmp_dir("longname");
+        let name = format!("{}.md", "长".repeat(74)); // 225 字节，再加旧版临时后缀会超 255
+        let path = d.join(&name);
+        atomic_write(&path, b"ok").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"ok");
         let _ = std::fs::remove_dir_all(&d);
     }
 
