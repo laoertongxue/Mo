@@ -35,7 +35,7 @@ plist="$app/Contents/Info.plist"
 [[ "$(plutil -extract CFBundleDocumentTypes.0.CFBundleTypeExtensions.0 raw "$plist")" == md ]]
 exe="$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$plist")"
 test -x "$exe"
-lipo -verify_arch "$(uname -m)" "$exe"
+lipo "$exe" -verify_arch "$(uname -m)"
 # 直接运行挂载件，避免 Launch Services 复用机器上的其他 Mo 实例。
 unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
 "$exe" &

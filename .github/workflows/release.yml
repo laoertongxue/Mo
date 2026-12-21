@@ -232,6 +232,16 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: 核对六个安装包并生成 SHA-256
+        shell: bash
+        working-directory: dist
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          for suffix in macOS_aarch64.dmg macOS_x64.dmg x64.msi x64-setup.exe amd64.deb amd64.AppImage; do
+            test -s "Mo_${v}_$suffix"
+          done
+          sha256sum Mo_* > SHA256SUMS.txt
+
       - name: 生成 Release 说明
         shell: bash
         env:
@@ -256,3 +266,4 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: Mo ${{ github.ref_name }}
           body_path: NOTES.md
+          make_latest: true
