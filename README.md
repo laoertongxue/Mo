@@ -10,13 +10,13 @@
 
 ## 下载
 
-| 系统 | v0.4.2 安装包 | 如何选择 |
+| 系统 | v0.4.3 安装包 | 如何选择 |
 | --- | --- | --- |
-| macOS | [Apple 芯片 DMG](https://github.com/laoertongxue/Mo/releases/download/v0.4.2/Mo_0.4.2_macOS_aarch64.dmg) · [Intel DMG](https://github.com/laoertongxue/Mo/releases/download/v0.4.2/Mo_0.4.2_macOS_x64.dmg) | 在「关于本机」查看芯片或处理器 |
-| Windows x64 | [EXE](https://github.com/laoertongxue/Mo/releases/download/v0.4.2/Mo_0.4.2_x64-setup.exe) · [MSI](https://github.com/laoertongxue/Mo/releases/download/v0.4.2/Mo_0.4.2_x64.msi) | EXE 可自选快捷方式、文件关联和右键菜单 |
-| Linux amd64 | [DEB](https://github.com/laoertongxue/Mo/releases/download/v0.4.2/Mo_0.4.2_amd64.deb) · [AppImage](https://github.com/laoertongxue/Mo/releases/download/v0.4.2/Mo_0.4.2_amd64.AppImage) | Debian 和 Ubuntu 可用 DEB，也可选择 AppImage |
+| macOS | [Apple 芯片 DMG](https://github.com/laoertongxue/Mo/releases/download/v0.4.3/Mo_0.4.3_macOS_aarch64.dmg) · [Intel DMG](https://github.com/laoertongxue/Mo/releases/download/v0.4.3/Mo_0.4.3_macOS_x64.dmg) | 在「关于本机」查看芯片或处理器 |
+| Windows x64 | [EXE](https://github.com/laoertongxue/Mo/releases/download/v0.4.3/Mo_0.4.3_x64-setup.exe) · [MSI](https://github.com/laoertongxue/Mo/releases/download/v0.4.3/Mo_0.4.3_x64.msi) | EXE 可自选快捷方式、文件关联和右键菜单 |
+| Linux amd64 | [DEB](https://github.com/laoertongxue/Mo/releases/download/v0.4.3/Mo_0.4.3_amd64.deb) · [AppImage](https://github.com/laoertongxue/Mo/releases/download/v0.4.3/Mo_0.4.3_amd64.AppImage) | Debian 和 Ubuntu 可用 DEB，也可选择 AppImage |
 
-[安装包校验值](https://github.com/laoertongxue/Mo/releases/download/v0.4.2/SHA256SUMS.txt) · [更新说明与签名状态](https://github.com/laoertongxue/Mo/releases/tag/v0.4.2)
+[安装包校验值](https://github.com/laoertongxue/Mo/releases/download/v0.4.3/SHA256SUMS.txt) · [更新说明与签名状态](https://github.com/laoertongxue/Mo/releases/tag/v0.4.3)
 
 从 v0.3.0 或更早版本升级时，请先保存文稿，再手动下载与原安装格式一致的安装包。
 
@@ -32,7 +32,7 @@
 
 ## 版本记录
 
-**v0.4.2** 改进中文组字与撤销，优化长文分页、快速滚动和后台草稿写入。
+**v0.4.3** 改进中文组字与撤销，优化长文分页、快速滚动和后台草稿写入。
 
 以下为历史记录，见 [GitHub Releases](https://github.com/laoertongxue/Mo/releases)。
 

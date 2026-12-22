@@ -90,7 +90,14 @@ jobs:
           sudo apt-get install -y libfuse2t64 || sudo apt-get install -y libfuse2 || true
 
       - name: Rust 单元测试（发版前门禁）
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+        shell: bash
+        run: |
+          # Intel 虚拟机上用实际发布配置串行跑全部测试，避免并发争抢 CPU 影响耗时断言。
+          if [[ "${{ matrix.os }}" == "macos-15-intel" ]]; then
+            cargo test --locked --release --manifest-path src-tauri/Cargo.toml --lib -- --test-threads=1
+          else
+            cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
+          fi
 
       - name: 打包（Linux）
         if: runner.os == 'Linux'

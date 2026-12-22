@@ -1,6 +1,6 @@
 {
   "name": "mo",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Mo — A local-first Markdown editor for macOS, Windows and Linux.",
   "private": true,
   "type": "module",
