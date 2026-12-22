@@ -482,9 +482,9 @@ fn fingerprint(bytes: &[u8]) -> u64 {
 fn extend_hash(mut hash: u64, bytes: &[u8]) -> u64 {
     // 保持逐字节 FNV 顺序，减少加载大文件时的迭代与分支开销。
     const PRIME: u64 = 0x100000001b3;
-    let mut words = bytes.chunks_exact(8);
-    for word in &mut words {
-        let mut n = u64::from_le_bytes(word.try_into().unwrap());
+    let (words, remainder) = bytes.as_chunks::<8>();
+    for &word in words {
+        let mut n = u64::from_le_bytes(word);
         macro_rules! step {
             () => {{
                 hash = (hash ^ (n & 255)).wrapping_mul(PRIME);
@@ -500,7 +500,7 @@ fn extend_hash(mut hash: u64, bytes: &[u8]) -> u64 {
         step!();
         hash = (hash ^ n).wrapping_mul(PRIME);
     }
-    for &b in words.remainder() {
+    for &b in remainder {
         hash = (hash ^ b as u64).wrapping_mul(PRIME);
     }
     hash
