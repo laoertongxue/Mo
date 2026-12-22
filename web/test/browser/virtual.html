@@ -21,6 +21,14 @@ async function main() {
   await document.fonts.ready
   const scroller = document.getElementById('scroller')
   const spacer = document.getElementById('spacer')
+  // 模拟 reduced-motion 的全局极短时长。占位元素必须立即采用新高度。
+  spacer.style.transitionDuration = '0.01ms'
+  spacer.style.height = '266px'
+  void spacer.offsetHeight
+  spacer.style.height = '2354493px'
+  ok('long document height is immediate after short tab', spacer.offsetHeight >= 2354493)
+  spacer.style.removeProperty('height')
+  spacer.style.removeProperty('transition-duration')
   const content = document.getElementById('content')
   // 真实应用里 #scroller 由 flex 布局撑高；测试页给固定 520px 滚动视口。
   scroller.style.height = '520px'
@@ -48,6 +56,9 @@ async function main() {
   }
   const v = new Virtualizer(scroller, spacer, content, fetchBlocks, () => { mountedCallbacks++ })
   v.setBlocks(metas)
+  v.update()
+  v.update()
+  ok('in-flight viewport requests cover the entire range', fetches === 1, fetches)
   await settle(v, 320)
 
   const mountedIdx = () => [...content.querySelectorAll('.blk')].map((el) => Number(el.dataset.index)).sort((a, b) => a - b)
@@ -83,6 +94,19 @@ async function main() {
   ok('viewportBlock near middle after scroll', midBlock > 20 && midBlock < N - 5, `block=${midBlock}`)
   const midNode = v.nodeAt(midBlock)
   ok('nodeAt returns mounted DOM + visible-ish', !!midNode && midNode.classList.contains('blk') && midNode.textContent.startsWith(`第 ${midBlock + 1} 段`), midNode?.textContent.slice(0, 20))
+
+  // 同步派发两次大位移，检查缩小视口外范围后停下可恢复，方向反转仍指向正确段。
+  for (const part of [0.16, 0.74, 0.28]) {
+    scroller.scrollTop = Math.floor((scroller.scrollHeight - scroller.clientHeight) * part)
+    scroller.dispatchEvent(new Event('scroll'))
+  }
+  await settle(v, 180)
+  const landed = v.viewportBlock()
+  ok('fast reversal preserves correct viewport text', v.nodeAt(landed)?.textContent.startsWith('第 ' + (landed + 1) + ' '))
+  const lastBuffered = v.nodeAt(mountedIdx().at(-1))
+  ok('overscan recovers after rapid jumps', lastBuffered.getBoundingClientRect().bottom > scroller.getBoundingClientRect().bottom + 500)
+  scroller.scrollTop = midScroll
+  await settle(v, 180)
 
   // 滚到底：最后一块可见、顶端块不在 DOM
   scroller.scrollTop = scroller.scrollHeight
@@ -213,6 +237,27 @@ async function main() {
   const farExpected = expectedCpl()
   ok('calibration: far from top locks current cpl (no mid-document relayout)', Math.abs(vCalFar.calibratedCharsPerLine() - farInitial) < 0.2 && nearExpected(vCalFar.calibratedCharsPerLine(), farExpected), `cpl=${vCalFar.calibratedCharsPerLine().toFixed(2)} initial=${farInitial.toFixed(2)} expected=${farExpected.toFixed(2)} scroll=${Math.round(scroller.scrollTop)}`)
   vCalFar.setBlocks([])
+
+  // 首段请求未完成就跳到末尾。旧范围返回时不应再挂载、排版或触发图表增强。
+  scroller.scrollTop = 0
+  content.innerHTML = ''
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const loads = [], painted = []
+  const slow = new Virtualizer(scroller, spacer, content, async (from, count) => {
+    loads.push([from,count,scroller.scrollTop,scroller.scrollHeight])
+    if (from === 0) await gate
+    return Array.from({length:count}, (_,i)=>'<p>段落'+(from+i)+'</p>')
+  }, (_, index) => painted.push(index))
+  slow.setBlocks(metas)
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  loads.push([slow.metaCount(),slow.estimatedTotal(),spacer.style.height,scroller.scrollHeight])
+  scroller.scrollTop = scroller.scrollHeight
+  slow.update()
+  release()
+  await settle(slow, 80)
+  ok('skip stale rows after fast jump', !painted.includes(0) && !slow.nodeAt(0) && !!slow.nodeAt(N - 1), JSON.stringify({loads, ids:mountedIdx(), top:scroller.scrollTop,height:scroller.scrollHeight}))
+  slow.setBlocks([])
 }
 main().then(async () => {
   await fetch('http://127.0.0.1:1421/result', { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ kind: 'virtual', results }) })

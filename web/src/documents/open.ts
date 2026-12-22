@@ -1,3 +1,4 @@
+import { decodeOpenMeta, type OpenMeta } from './open-meta'
 import { gotoTab, rememberRecent } from './actions'
 import type { DocMeta, Tab } from '../app/types'
 import { invoke } from '@tauri-apps/api/core'
@@ -8,8 +9,17 @@ import { beginEmptyEdit } from '../editor/typing'
 import { welcomeState, updateWelcome } from '../app/welcome'
 import { offerAutosaveOnce } from '../app/updates'
 
+// 大文件在后台建立索引，按请求顺序创建标签。前一份打开失败不阻塞后续请求。
+let openTail = Promise.resolve()
+
+export function openDoc(path: string, newTab: boolean): Promise<DocMeta> {
+  const task = openTail.then(() => openInOrder(path, newTab))
+  openTail = task.then(() => undefined, () => undefined)
+  return task
+}
+
 /** 打开一个文件到新标签页（或替换当前标签页）。同一规范路径复用已有标签。 */
-export async function openDoc(path: string, newTab: boolean): Promise<DocMeta> {
+async function openInOrder(path: string, newTab: boolean): Promise<DocMeta> {
   const key = await invoke<string>('canonical_path', { path })
   const opened = tabs.find((t) => t.path === key)
   if (opened) {
@@ -22,9 +32,10 @@ export async function openDoc(path: string, newTab: boolean): Promise<DocMeta> {
     }
   }
   const id = newTab ? `t${++docState.tabSeq}` : docState.curId || `t${++docState.tabSeq}`
+  const command = tabs.length ? 'open_document_background' : 'open_document'
   let meta: DocMeta
   try {
-    meta = await invoke<DocMeta>('open_document', { tab: id, path: key })
+    meta = decodeOpenMeta(await invoke<OpenMeta>(command, { tab: id, path: key }))
   } catch (e) {
     const already = /already-open:(\S+)/.exec(String(e))
     if (!already) throw e
@@ -42,8 +53,9 @@ export async function openDoc(path: string, newTab: boolean): Promise<DocMeta> {
     // 页面刷新 / 开发时热重载后 Rust 进程还在。旧会话先关掉，再用新标签重新打开
     // （不关的话 `open_document` 永远返回 already-open，页面停在一个 0 块的假标签上）。
     await invoke('close_document', { tab: already[1] })
-    meta = await invoke<DocMeta>('open_document', { tab: id, path: key })
+    meta = decodeOpenMeta(await invoke<OpenMeta>(command, { tab: id, path: key }))
   }
+  if (!tabs.length) performance.mark('mo-index-ready')
   const t: Tab = {
     id,
     path: meta.path || key,

@@ -254,3 +254,24 @@ test('new note button and receipt identify canonical vault and created file', as
   assert.equal(button.title, button['aria-label'])
   assert.match(c.message, /\/vault\/new.md/)
 })
+
+test('background index keeps open order and releases queue on failure', async () => {
+  const first = Promise.withResolvers()
+  const calls: string[] = []
+  const ctx: any = {
+    openTail: Promise.resolve(),
+    openInOrder(path: string) {
+      calls.push(path)
+      return path === 'A' ? first.promise : Promise.resolve(path)
+    },
+  }
+  runInNewContext(stripTypeScriptTypes(functionSource('documents/open', 'openDoc')), ctx)
+  const a = ctx.openDoc('A', true)
+  const b = ctx.openDoc('B', true)
+  await Promise.resolve()
+  assert.deepEqual(calls, ['A'])
+  first.reject(new Error('cannot read A'))
+  await assert.rejects(a, /cannot read A/)
+  assert.equal(await b, 'B')
+  assert.deepEqual(calls, ['A', 'B'])
+})

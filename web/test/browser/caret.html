@@ -37,7 +37,19 @@ const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimat
   proxy.ta.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter' }))
   ok('beforeinput-only line break still submits', !line() && count === 4)
   proxy.ta.dispatchEvent(new CompositionEvent('compositionstart'))
-  ok('IME candidate Enter never submits a paragraph', !press() && count === 4)
+  ok('IME candidate Enter never submits a paragraph', press() && !line() && count === 4)
+  press()
+  proxy.ta.dispatchEvent(new CompositionEvent('compositionend'))
+  ok('late candidate linebreak suppressed after compositionend', !line() && count === 4)
+  press()
+  ok('next intentional Enter accepted', count === 5)
+  proxy.setValue('甲😀乙', 3)
+  proxy.ta.dispatchEvent(new CompositionEvent('compositionstart'))
+  proxy.setValue('甲😀乙', 0)
+  ok('selection remains after emoji during preedit', proxy.ta.selectionStart === 3)
+  proxy.ta.dispatchEvent(new CompositionEvent('compositionend'))
+  proxy.setValue('甲😀乙', 0)
+  ok('selection can move after cancellation', proxy.ta.selectionStart === 0)
 }
 
 function visibleNodes(root) {

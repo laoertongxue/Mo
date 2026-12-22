@@ -14,6 +14,7 @@ import { overlayState } from './overlay'
 
 let compositionBase = ''
 export function wireProxy() {
+  let paintedCommit = false
   installProxy({
     onInput: (value, sel, reason) => {
       // 代理框仅持有焦点块，跨块拖选不能交给 textarea 的默认插入处理。
@@ -24,6 +25,7 @@ export function wireProxy() {
       }
       if (selection.spanSel) clearSpan()
       setPendingFromCommit(value)
+      if (reason === 'ime-confirm') paintedCommit = true
       const now = performance.now()
       const t0 = editorState.lastKeyDown > 0 && now - editorState.lastKeyDown < 200 ? editorState.lastKeyDown : now
       editorState.lastKeyDown = 0
@@ -36,10 +38,7 @@ export function wireProxy() {
     onEnter: (shift) => handleEnter(shift),
     onSelection: () => {
       // 组字期 textarea 选区含预编辑长度，不能用来推文档 caret。
-      if (proxy.ime.isComposing) {
-        drawCaret()
-        return
-      }
+      if (proxy.ime.isComposing) return
       editorState.caretRaw = normToRaw(editorState.activeRaw, proxy.ta.selectionStart ?? 0)
       // 在途 edit 会 scheduleDrawCaret；这里再画是旧 DOM 上的一帧，徒增双绘跳动。
       if (editInflight > 0) return
@@ -50,13 +49,19 @@ export function wireProxy() {
     },
     onComposing: (composing) => {
       if (composing) {
+        paintedCommit = false
         compositionBase = proxy.ta.value
         toolsBar.hidden = true
       }
       caretEl.classList.toggle('composing', composing)
+      // 预编辑首字由 onPreedit 同步绘制。不要在首字前重排已定位的代理框。
+      if (composing && overlayState.lastCaretGeom && !overlayState.imePendingText) return
       if (!composing) {
         overlayState.imeComposingText = ''
+        // 普通确认已经同步定位过待提交文字。跨段替换和延迟补丁仍需重新定位。
+        const repaint = !paintedCommit || !!overlayState.deferredPatch
         flushDeferredPatch()
+        if (!repaint) return
       }
       drawCaret()
     },

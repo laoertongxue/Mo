@@ -11,13 +11,22 @@
 //!
 //! 性能约定：换算是块内操作（虚拟化后每次只处理一个小块），
 //! 所以用「二分定位行 + 行内扫描」，不做全文扫描。
-//! 编辑时两张行首表按 delta 增量更新，代价 O(受影响点之后的行数)。
+//! 同一行内的连续输入只累计后文偏移，换行或跨行编辑时才合并行首表。
 
+use super::pages::Pages;
 use std::ops::Range;
 
 /// 一段文本的 UTF-16 code unit 长度。
 fn utf16_len(s: &str) -> usize {
-    s.chars().map(char::len_utf16).sum()
+    // 有效 UTF-8 中仅 4 字节码点占两个 UTF-16 单元。长行用字节查找，
+    // 短行直接解码，避免为每次光标局部换算建立扫描器。
+    if s.len() < 96 {
+        return s.chars().map(char::len_utf16).sum();
+    }
+    let bytes = s.as_bytes();
+    s.chars().count()
+        + memchr::memchr3_iter(0xf0, 0xf1, 0xf2, bytes).count()
+        + memchr::memchr2_iter(0xf3, 0xf4, bytes).count()
 }
 
 /// 把 `i` 向下取到最近的字符边界，避免把多字节字符或代理对切开。
@@ -32,14 +41,46 @@ pub(crate) fn floor_char_boundary(s: &str, i: usize) -> usize {
     i
 }
 
+/// 后缀的第一个数组下标。行内编辑不改变换行符归属，两张表共享分界点。
+#[derive(Clone, Copy, Debug, Default)]
+struct LineShift {
+    from: usize,
+    bytes: isize,
+    utf16: isize,
+}
+
+impl LineShift {
+    fn at(self, starts: &[usize], index: usize, delta: isize) -> usize {
+        if index < self.from {
+            starts[index]
+        } else {
+            starts[index].wrapping_add_signed(delta)
+        }
+    }
+
+    fn line(self, starts: &[usize], offset: usize, delta: isize) -> usize {
+        // 删除可使后缀原始值和修改后的逻辑位置不同，不能直接搜索旧表。
+        if delta == 0 || self.from == starts.len() {
+            return starts.partition_point(|&x| x <= offset).max(1);
+        }
+        let (head, tail) = starts.split_at(self.from);
+        if offset < tail[0].wrapping_add_signed(delta) {
+            return head.partition_point(|&x| x <= offset).max(1);
+        }
+        self.from + tail.partition_point(|&x| x.wrapping_add_signed(delta) <= offset)
+    }
+}
+
 /// 文档：持有 UTF-8 文本与两张行首表（字节 / UTF-16）。
 #[derive(Clone, Debug)]
 pub struct Document {
     text: String,
+    pages: Option<Box<Pages>>,
     /// 第 i 行（1-based）的起始字节偏移。`line_starts[0] == 0`。
     line_starts: Vec<usize>,
     /// 第 i 行（1-based）的起始 UTF-16 偏移。
     line_utf16_starts: Vec<usize>,
+    shift: LineShift,
     /// 测试用：上一次 `replace` 有没有触发"整表重建"自愈。
     /// 触发 = 增量维护算错了（release 里没有兜底，会带着错的表继续跑）。
     #[cfg(test)]
@@ -51,28 +92,101 @@ impl Document {
         // comrak 把裸 `\r`（旧 Mac CR-only）也当换行，但行模型只认 `\n`
         // → 不归一就会让 sourcepos 行号错位、块区间越界/重叠甚至 panic。
         // 只改孤立 `\r`；`\r\n` 原样保留（Model B 的 CRLF 字节保持）。
-        let text = normalize_bare_cr(text);
+        Self::from_string(text.to_owned())
+    }
+
+    pub(crate) fn from_string(mut text: String) -> Self {
+        if let std::borrow::Cow::Owned(normalized) = normalize_bare_cr(&text) {
+            text = normalized;
+        }
         let (line_starts, line_utf16_starts) = split_lines(&text, 0, 0);
         Self {
-            text: text.into_owned(),
+            text,
+            pages: None,
             line_starts,
             line_utf16_starts,
+            shift: LineShift::default(),
             #[cfg(test)]
             table_rebuilt: false,
         }
     }
 
+    pub(crate) fn extend_page(&mut self, part: &Self, base: usize, u16_base: usize) {
+        self.line_starts
+            .extend(part.line_starts.iter().skip(1).map(|n| base + n));
+        self.line_utf16_starts
+            .extend(part.line_utf16_starts.iter().skip(1).map(|n| u16_base + n));
+    }
+
+    pub(crate) fn attach(&mut self, pages: Pages) {
+        debug_assert!(self.text.is_empty());
+        self.pages = Some(Box::new(pages));
+    }
+
+    pub(crate) fn into_text(self) -> String {
+        self.pages.map_or(self.text, |p| p.into_full())
+    }
+
+    /// 需要拥有字符串的 IPC 直接生成结果，不在文档内多保留一次展开副本。
+    pub(crate) fn copy_text(&self) -> String {
+        self.pages
+            .as_ref()
+            .map_or_else(|| self.text.clone(), |p| p.copy_text())
+    }
+
     pub fn text(&self) -> &str {
-        &self.text
+        self.pages.as_ref().map_or(&self.text, |pages| pages.full())
+    }
+
+    pub(super) fn slice(&self, start: usize, end: usize) -> &str {
+        let start = start.min(self.len());
+        let end = end.min(self.len()).max(start);
+        let (text, base) = self
+            .pages
+            .as_ref()
+            .map_or((self.text.as_str(), 0), |p| p.range(start..end));
+        &text[floor_char_boundary(text, start - base)..floor_char_boundary(text, end - base)]
+    }
+
+    pub(crate) fn trim_pages(&mut self, keep: Range<usize>) {
+        if let Some(pages) = &mut self.pages {
+            pages.trim(keep);
+        }
+    }
+
+    pub(super) fn paged(&self) -> bool {
+        self.pages.is_some()
+    }
+
+    pub(super) fn replace_inline(&mut self, at: usize, old: &str, s: &str) {
+        let line = self.line_of_byte(at);
+        self.pages
+            .as_mut()
+            .unwrap()
+            .replace_inline(at, old.len(), s);
+        self.shift_lines(
+            line,
+            s.len() as isize - old.len() as isize,
+            utf16_len(s) as isize - utf16_len(old) as isize,
+        );
+    }
+
+    fn shift_lines(&mut self, first_line: usize, bytes: isize, utf16: isize) {
+        if self.shift.from != first_line {
+            self.commit_shift();
+            self.shift.from = first_line;
+        }
+        self.shift.bytes += bytes;
+        self.shift.utf16 += utf16;
     }
 
     /// 字节长度。
     pub fn len(&self) -> usize {
-        self.text.len()
+        self.pages.as_ref().map_or(self.text.len(), |p| p.len())
     }
 
     pub fn is_empty(&self) -> bool {
-        self.text.is_empty()
+        self.len() == 0
     }
 
     /// 行数（与 `text.split('\n').count()` 一致）。
@@ -82,12 +196,13 @@ impl Document {
 
     /// 第 `line` 行（1-based）的起始字节偏移。
     pub fn line_start_byte(&self, line: usize) -> usize {
-        self.line_starts[line - 1]
+        self.shift.at(&self.line_starts, line - 1, self.shift.bytes)
     }
 
     /// 第 `line` 行（1-based）的起始 UTF-16 偏移。
     pub fn line_start_utf16(&self, line: usize) -> usize {
-        self.line_utf16_starts[line - 1]
+        self.shift
+            .at(&self.line_utf16_starts, line - 1, self.shift.utf16)
     }
 
     // ---------- comrak sourcepos 口径：行/列 ⇄ 字节偏移 ----------
@@ -97,7 +212,7 @@ impl Document {
     /// `start.column` 是首字节的 1-based 位置。
     pub fn sourcepos_start_to_byte(&self, line: usize, column: usize) -> usize {
         let ls = self.line_start_byte(line);
-        (ls + column.saturating_sub(1)).min(self.text.len())
+        (ls + column.saturating_sub(1)).min(self.len())
     }
 
     /// comrak `sourcepos.end` → 字节偏移（**exclusive**）。
@@ -106,7 +221,7 @@ impl Document {
     /// 所以 exclusive 终点是 `line_start + column`（不是 `column - 1`）。
     pub fn sourcepos_end_to_byte(&self, line: usize, column: usize) -> usize {
         let ls = self.line_start_byte(line);
-        (ls + column).min(self.text.len())
+        (ls + column).min(self.len())
     }
 
     // ---------- 字节 ⇄ UTF-16 ----------
@@ -115,11 +230,11 @@ impl Document {
     ///
     /// 落在多字节字符内部的偏移会被下调到该字符的起点（不能切开字符）。
     pub fn byte_to_utf16(&self, byte: usize) -> usize {
-        let byte = floor_char_boundary(&self.text, byte);
+        let byte = byte.min(self.len());
         let line = self.line_of_byte(byte);
         let ls = self.line_start_byte(line);
         let lu = self.line_start_utf16(line);
-        lu + utf16_len(&self.text[ls..byte])
+        lu + utf16_len(self.slice(ls, byte))
     }
 
     /// 全局 UTF-16 偏移 → 全局 UTF-8 字节偏移。
@@ -129,7 +244,12 @@ impl Document {
         let line = self.line_of_utf16(utf16);
         let ls = self.line_start_byte(line);
         let lu = self.line_start_utf16(line);
-        let line_text = &self.text[ls..];
+        let end = if line < self.line_count() {
+            self.line_start_byte(line + 1)
+        } else {
+            self.len()
+        };
+        let line_text = self.slice(ls, end);
         let target = utf16.saturating_sub(lu);
 
         let mut acc = 0usize;
@@ -143,30 +263,46 @@ impl Document {
                 return ls + off + ch.len_utf8();
             }
         }
-        self.text.len()
+        self.len()
     }
 
     // ---------- 行定位 ----------
 
     /// 包含该字节偏移的行号（1-based）。
     pub fn line_of_byte(&self, byte: usize) -> usize {
-        self.line_starts.partition_point(|&x| x <= byte).max(1)
+        self.shift.line(&self.line_starts, byte, self.shift.bytes)
     }
 
     /// 包含该 UTF-16 偏移的行号（1-based）。
     pub fn line_of_utf16(&self, utf16: usize) -> usize {
-        self.line_utf16_starts
-            .partition_point(|&x| x <= utf16)
-            .max(1)
+        self.shift
+            .line(&self.line_utf16_starts, utf16, self.shift.utf16)
     }
 
     // ---------- 编辑 ----------
+
+    fn commit_shift(&mut self) {
+        let shift = std::mem::take(&mut self.shift);
+        if shift.bytes != 0 {
+            for offset in &mut self.line_starts[shift.from..] {
+                *offset = offset.wrapping_add_signed(shift.bytes);
+            }
+        }
+        if shift.utf16 != 0 {
+            for offset in &mut self.line_utf16_starts[shift.from..] {
+                *offset = offset.wrapping_add_signed(shift.utf16);
+            }
+        }
+    }
 
     /// 替换 `range`（字节区间）的内容为 `with`，并增量更新两张行首表。
     pub fn replace(&mut self, range: Range<usize>, with: &str) {
         #[cfg(test)]
         {
             self.table_rebuilt = false;
+        }
+        if let Some(pages) = self.pages.take() {
+            self.text = pages.into_full();
         }
         let len = self.text.len();
         let start = range.start.min(len);
@@ -184,9 +320,28 @@ impl Document {
         let removed_len = end - start;
         let delta_byte = with.len() as isize - removed_len as isize;
         let delta_u16 = utf16_len(with) as isize - utf16_len(removed_slice) as isize;
+        // 不能拆开 CRLF。行首表只有在换行不变时才可以整体平移。
+        if !removed_slice.contains(['\r', '\n'])
+            && !with.contains(['\r', '\n'])
+            && !self.text[..start].ends_with('\r')
+        {
+            self.text.replace_range(start..end, with);
+            self.shift_lines(first_line, delta_byte, delta_u16);
+            // 后缀内部相对位置未变，只需要检查平移边界。
+            if first_line < self.line_count() {
+                let next = self.line_start_byte(first_line + 1);
+                debug_assert!(next > self.line_start_byte(first_line));
+                debug_assert_eq!(self.text.as_bytes()[next - 1], b'\n');
+                debug_assert!(
+                    self.line_start_utf16(first_line + 1) > self.line_start_utf16(first_line)
+                );
+            }
+            return;
+        }
         // 删掉的换行会把后面的行并进这一行。那些行的起点不能只做平移，
         // 否则 `A\nB` 删掉换行后会留下一个不属于任何换行的行首。
         let merged = removed_slice.bytes().filter(|&b| b == b'\n').count();
+        self.commit_shift();
         if merged > 0 {
             last_line = (last_line + merged).min(self.line_starts.len());
         }
@@ -329,7 +484,7 @@ fn normalize_bare_cr_after_replace(text: &mut String, start: usize, ins_len: usi
 fn normalize_bare_cr(s: &str) -> std::borrow::Cow<'_, str> {
     let bytes = s.as_bytes();
     let isolated = |i: usize| bytes[i] == b'\r' && bytes.get(i + 1) != Some(&b'\n');
-    if !(0..bytes.len()).any(isolated) {
+    if !s.match_indices('\r').any(|(i, _)| isolated(i)) {
         return std::borrow::Cow::Borrowed(s);
     }
     let mut out = String::with_capacity(s.len());
@@ -580,9 +735,55 @@ mod tests {
         assert_eq!(d.text(), "a\nb\nc\r\n");
     }
 
+    #[test]
+    fn 连续组字后跨行和结构修改坐标始终正确() {
+        let mut d = Document::new("甲😀乙\r\n中间行\n尾巴\n");
+        for (line, text) in [
+            (1, "中文"),
+            (1, "😀"),
+            (1, "abc"),
+            (2, "雨"),
+            (3, "☀️"),
+            (1, "\r\n新段"),
+            (1, "长文"),
+        ] {
+            let at = d.line_start_byte(line);
+            d.insert(at, text);
+            let fresh = Document::new(d.text());
+            for i in 1..=fresh.line_count() {
+                assert_eq!(d.line_start_byte(i), fresh.line_start_byte(i));
+                assert_eq!(d.line_start_utf16(i), fresh.line_start_utf16(i));
+            }
+            for i in 0..=d.len() + 1 {
+                assert_eq!(d.byte_to_utf16(i), fresh.byte_to_utf16(i));
+                assert_eq!(d.utf16_to_byte(i), fresh.utf16_to_byte(i));
+            }
+            d.delete(at..at + text.len());
+            same_lines(&d, "甲😀乙\r\n中间行\n尾巴\n");
+        }
+        d.delete(0.."甲😀".len());
+        assert_eq!(d.line_of_byte("乙\r\n".len()), 2);
+        assert_eq!(d.line_of_utf16(3), 2);
+        d.insert(0, "好");
+        assert_eq!(d.line_start_utf16(2), 4);
+        d.insert("好乙\r".len(), "拆");
+        same_lines(&d, "好乙\n拆\n中间行\n尾巴\n");
+    }
+
+    #[test]
+    fn 长行包含全部四字节范围() {
+        let text = "中文\u{10000}\u{40000}\u{80000}\u{c0000}\u{10ffff}😀\n".repeat(20);
+        assert_eq!(utf16_len(&text), text.encode_utf16().count());
+        let line = "编辑😀abc".repeat(100);
+        let d = Document::new(&(line.clone() + "\r\n末段"));
+        assert_eq!(d.line_start_utf16(2), line.encode_utf16().count() + 2);
+    }
+
     fn same_lines(got: &Document, text: &str) {
         let fresh = Document::new(text);
         assert_eq!(got.text(), text);
+        let mut got = got.clone();
+        got.commit_shift();
         assert_eq!(got.line_starts, fresh.line_starts, "{text:?}");
         assert_eq!(got.line_utf16_starts, fresh.line_utf16_starts, "{text:?}");
     }

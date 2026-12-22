@@ -7,11 +7,16 @@ import { editorState } from '../editor/session'
 import { configState, savePrefs } from '../settings/preferences'
 import { shortcutLabel } from '../shortcuts'
 
+let outlineGeneration = 0
+
 /** 刷新右侧大纲浮层（没有显示就跳过）。 */
 export async function refreshOutline(): Promise<void> {
+  const generation = ++outlineGeneration
   if (!outlinePanel.visible) return
+  const tab = tid()
   try {
-    const items = await invoke<OutlineItem[]>('outline_document', { tab: tid() })
+    const items = await invoke<OutlineItem[]>('outline_document', { tab })
+    if (tab !== tid() || generation !== outlineGeneration || !outlinePanel.visible) return
     outlinePanel.setItems(items)
     outlinePanel.setCurrent(
       editorState.activeBlock >= 0 ? editorState.activeBlock : (editorState.v?.viewportBlock() ?? 0),

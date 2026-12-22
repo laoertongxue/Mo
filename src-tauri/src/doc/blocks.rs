@@ -75,16 +75,7 @@ impl Block {
     /// 块在原文中的字节切片（保持原始换行符）。
     pub fn source<'a>(&self, doc: &'a Document) -> &'a str {
         // 防御性 clamp：sourcepos 来自 comrak，行/列口径与行模型一旦有偏差就不再崩溃。
-        let text = doc.text();
-        let mut s = self.start_byte.min(text.len());
-        while s > 0 && !text.is_char_boundary(s) {
-            s -= 1;
-        }
-        let mut e = self.end_byte.min(text.len()).max(s);
-        while e > s && !text.is_char_boundary(e) {
-            e -= 1;
-        }
-        &text[s..e]
+        doc.slice(self.start_byte, self.end_byte)
     }
 }
 
@@ -218,6 +209,22 @@ impl BlockIndex {
         }
     }
 
+    /// 定义与块索引共用一份解析结果。必须先取定义，再补引用块、合并 HTML 容器。
+    pub(super) fn with_defs(doc: &Document) -> (Self, super::defs::DocDefs) {
+        let text = doc.text();
+        if let Some(blocks) = prose_blocks(text).or_else(|| independent_blocks(text)) {
+            return (Self { blocks }, super::defs::DocDefs::default());
+        }
+        let info = ast_info(text);
+        let defs = super::defs::DocDefs::from_ast(text, &info);
+        (
+            Self {
+                blocks: finish_blocks(text, info).0,
+            },
+            defs,
+        )
+    }
+
     /// 块数量。
     pub fn len(&self) -> usize {
         self.blocks.len()
@@ -318,7 +325,9 @@ pub(crate) fn ast_info(text: &str) -> AstInfo {
     // 脚注定义 + 脚注引用（引用带 comrak 分配的文档级 ix）。
     let mut footnotes: Vec<AstFootnote> = Vec::new();
     let mut refs: Vec<(u32, String)> = Vec::new();
-    collect_ast_footnotes(root, &idx, &mut footnotes, &mut refs);
+    if text.contains("[^") {
+        collect_ast_footnotes(root, &idx, &mut footnotes, &mut refs);
+    }
     refs.sort_by_key(|(ix, _)| *ix);
     let mut footnote_order: Vec<String> = Vec::new();
     for (_, name) in refs {
@@ -381,7 +390,156 @@ fn collect_ast_footnotes<'a>(
 /// 那一行"在行号上完全一样 → 光看行号分不出"这个块是不是被切片切断了"。
 /// comrak 自己知道（`NodeCodeBlock.closed`），别猜。
 pub fn parse_slice_with_state(text: &str) -> (Vec<Block>, bool) {
-    let info = ast_info(text);
+    if let Some(blocks) = prose_blocks(text) {
+        return (blocks, false);
+    }
+    finish_blocks(text, ast_info(text))
+}
+
+/// 大型技术稿常由空行分开的段落、管道表、公式和封闭围栏组成。
+/// 仅接受独立解析后精确覆盖整个区间的单块。不能证明独立时退回全文解析。
+fn independent_blocks(text: &str) -> Option<Vec<Block>> {
+    if text.len() < 64 * 1024
+        || text.contains(['\r', '\0'])
+        || text.contains("]:")
+        || text.contains("[^")
+        || text.starts_with('\u{feff}')
+    {
+        return None;
+    }
+    let mut layouts = std::collections::HashMap::<&str, Block>::new();
+    let mut blocks = Vec::new();
+    let mut line = 1;
+    let mut byte = 0;
+    for part in text.split_inclusive("\n\n") {
+        let src = part.trim_end_matches('\n');
+        if src.is_empty() {
+            byte += part.len();
+            line += part.len();
+            continue;
+        }
+        let mut b = if let Some(b) = layouts.get(src) {
+            *b
+        } else if !src.contains('\n')
+            && (src.as_bytes()[0].is_ascii_alphabetic()
+                || !src.as_bytes()[0].is_ascii()
+                || src.starts_with('!')
+                || src.starts_with('#'))
+        {
+            // 独立的单行正文和 ATX 标题没有跨块依赖，沿用正文解析规则。
+            prose_blocks(src)?.pop()?
+        } else {
+            // 不按空行拆列表、HTML、缩进代码、引用和未闭合的原样块。
+            let first = src.as_bytes()[0];
+            let fence = src.starts_with("```") || src.starts_with("~~~");
+            let formula = src.starts_with("$$\n") && src.ends_with("\n$$");
+            if src.contains('\n') && !matches!(first, b'|') && !fence && !formula {
+                return None;
+            }
+            if !(first.is_ascii_alphabetic()
+                || !first.is_ascii()
+                || matches!(first, b'#' | b'!' | b'|')
+                || fence
+                || formula)
+            {
+                return None;
+            }
+            let info = ast_info(src);
+            let [b] = info.blocks.as_slice() else {
+                return None;
+            };
+            if info.unclosed_fence
+                || b.start_byte != 0
+                || b.end_byte != src.len()
+                || !matches!(
+                    b.kind,
+                    BlockKind::Paragraph
+                        | BlockKind::Heading(_)
+                        | BlockKind::Table
+                        | BlockKind::CodeBlock
+                ) && !(formula && b.kind == BlockKind::Other)
+            {
+                return None;
+            }
+            if src.len() <= 8192 {
+                if layouts.len() >= 256 {
+                    layouts.clear();
+                }
+                layouts.insert(src, *b);
+            }
+            *b
+        };
+        b.start_line += line - 1;
+        b.end_line += line - 1;
+        b.start_byte += byte;
+        b.end_byte += byte;
+        blocks.push(b);
+        line += memchr::memchr_iter(b'\n', part.as_bytes()).count();
+        byte += part.len();
+    }
+    Some(blocks)
+}
+
+// 仅处理无块级歧义的正文。行内语法仍按原文交给渲染器；任何可能引入
+// 容器、定义、表格分隔行、Setext、缩进、围栏等的行首均退回完整解析。
+pub(crate) fn prose_blocks(text: &str) -> Option<Vec<Block>> {
+    if text.starts_with('\u{feff}') || text.contains('\0') {
+        return None;
+    }
+    let mut blocks: Vec<Block> = Vec::new();
+    let mut offset = 0;
+    for (i, raw) in text.split_inclusive('\n').enumerate() {
+        let start = offset;
+        offset += raw.len();
+        let line = raw
+            .strip_suffix("\r\n")
+            .or_else(|| raw.strip_suffix('\n'))
+            .unwrap_or(raw);
+        if line.contains('\r') {
+            return None;
+        }
+        if line.is_empty() {
+            continue;
+        }
+        let first = line.as_bytes()[0];
+        if first == b'#' {
+            let level = line.bytes().take_while(|&ch| ch == b'#').count();
+            if level > 6 || line.as_bytes().get(level) != Some(&b' ') {
+                return None;
+            }
+            blocks.push(Block {
+                kind: BlockKind::Heading(level as u8),
+                start_byte: start,
+                end_byte: start + line.len(),
+                start_line: i + 1,
+                end_line: i + 1,
+            });
+            continue;
+        }
+        if !(first.is_ascii_alphabetic() || !first.is_ascii() || first == b'!') {
+            return None;
+        }
+        let end = start + line.len();
+        if let Some(prev) = blocks
+            .last_mut()
+            .filter(|b| b.kind == BlockKind::Paragraph && b.end_line == i)
+        {
+            prev.end_byte = end;
+            prev.end_line = i + 1;
+        } else {
+            blocks.push(Block {
+                kind: BlockKind::Paragraph,
+                start_byte: start,
+                end_byte: end,
+                start_line: i + 1,
+                end_line: i + 1,
+            });
+        }
+    }
+    Some(blocks)
+}
+
+fn finish_blocks(text: &str, info: AstInfo) -> (Vec<Block>, bool) {
     let mut blocks = info.blocks;
     // **引用式链接定义自己补成块**：comrak 把它**消费掉**（不产生节点）→
     // 光靠 AST 它不属于任何块 → 渲染视图里看不见、也改不了。
@@ -396,6 +554,16 @@ pub fn parse_slice_with_state(text: &str) -> (Vec<Block>, bool) {
     // 候选定义的整个区间 `[start, end)` 都不能跟任何块重叠（多行定义的续行
     // 可能被别的块盖住，只查起点会造出重叠块）。
     let mut defs: Vec<Block> = Vec::new();
+    let mut line = 1;
+    let mut cursor = 0;
+    let mut line_at = |at: usize| {
+        if at < cursor {
+            return idx_line_of_byte(text, at);
+        }
+        line += text[cursor..at].matches('\n').count();
+        cursor = at;
+        line
+    };
     for d in super::defs::scan_def_lines(text) {
         if d.is_footnote || d.start >= d.end {
             continue;
@@ -405,8 +573,8 @@ pub fn parse_slice_with_state(text: &str) -> (Vec<Block>, bool) {
         }
         defs.push(Block {
             kind: BlockKind::RefDef,
-            start_line: idx_line_of_byte(text, d.start),
-            end_line: idx_line_of_byte(text, d.end),
+            start_line: line_at(d.start),
+            end_line: line_at(d.end),
             start_byte: d.start,
             end_byte: d.end,
         });
@@ -575,14 +743,17 @@ pub fn meta_of(doc: &Document, b: &Block) -> BlockMeta {
         BlockKind::Alert => (b.end_line.saturating_sub(b.start_line)) as u32,
         _ => lines,
     };
+    let chars = src.chars().count() as u32;
     let est_chars = match (&table, b.kind) {
         (Some(t), BlockKind::Table | BlockKind::HtmlBlock) => t.max_cell,
+        (None, BlockKind::Paragraph) => paragraph_visible(src, chars),
         _ => estimate_visible_chars(src, b.kind),
     };
     let no_media_scan = matches!(
         b.kind,
         BlockKind::CodeBlock | BlockKind::FrontMatter | BlockKind::RefDef
     );
+    let no_media_scan = no_media_scan || (!src.contains('!') && !src.contains('<'));
     let media = if no_media_scan {
         MediaInfo::default()
     } else {
@@ -602,7 +773,7 @@ pub fn meta_of(doc: &Document, b: &Block) -> BlockMeta {
     let mut meta = BlockMeta {
         kind: kind_code(b.kind),
         lines,
-        chars: src.chars().count() as u32,
+        chars,
         est_chars,
         list_items: 0,
         list_depth: 0,
@@ -655,13 +826,10 @@ pub fn meta_of(doc: &Document, b: &Block) -> BlockMeta {
     if matches!(b.kind, BlockKind::Quote | BlockKind::Alert) {
         meta.para_chars = quote_para_chars(src);
     }
-    if !matches!(
-        b.kind,
-        BlockKind::CodeBlock | BlockKind::FrontMatter | BlockKind::RefDef
-    ) {
+    if !no_media_scan {
         meta.has_media = has_media(src) || media.count > 0;
     }
-    if matches!(b.kind, BlockKind::Paragraph | BlockKind::Other) {
+    if matches!(b.kind, BlockKind::Paragraph | BlockKind::Other) && src.contains('`') {
         meta.code_span_count = count_inline_code_spans(src);
     }
     meta
@@ -785,6 +953,19 @@ fn entity_len(s: &str) -> Option<usize> {
 }
 
 /// 行内 Markdown 的可见字符数：去标记 / URL / 图片，保留可见文字。
+// 对无需解析转义、链接、实体等语法的正文，沿用原估算规则，省去逐字符解码。
+fn paragraph_visible(src: &str, chars: u32) -> u32 {
+    let bytes = src.as_bytes();
+    if bytes.len() < 96
+        || memchr::memchr3(b'[', b'<', b'`', bytes).is_some()
+        || memchr::memchr3(b'\\', b'&', b'_', bytes).is_some()
+        || memchr::memchr2(b'~', b'\r', bytes).is_some()
+    {
+        return estimate_inline_visible(src);
+    }
+    chars - memchr::memchr_iter(b'*', bytes).count() as u32
+}
+
 fn estimate_inline_visible(src: &str) -> u32 {
     let s = src;
     let b = s.as_bytes();
@@ -3214,6 +3395,113 @@ mod tests {
     use super::*;
     use crate::doc::defs::DocDefs;
     use crate::doc::render::render_block;
+
+    #[test]
+    fn 快速正文估算与完整扫描一致() {
+        for token in [
+            "**粗体**",
+            "*",
+            "![图](p)",
+            "\\*",
+            "&amp;",
+            "<br>",
+            "a_b",
+            "~~删除~~",
+            "\r\n",
+            "`x`",
+            "😀",
+        ] {
+            let s = format!("{}{}{}", "中英 ".repeat(50), token, "文".repeat(100));
+            assert_eq!(
+                paragraph_visible(&s, s.chars().count() as u32),
+                estimate_inline_visible(&s)
+            );
+        }
+    }
+
+    #[test]
+    fn 独立技术块与完整解析边界一致() {
+        let mixed = "## 山水与城市\n\n| 站点 | 距离 |\n| --- | --- |\n| 渡口 | 3 km |\n\n![地图](map.svg)\n\n$$\nE = mc^2\n$$\n\n```js\nconst 城市 = [1, 2]\n```\n\n```mermaid\nflowchart LR\nA --> B\n```\n\n中文 **正文**\n\n".repeat(400);
+        let keys = |blocks: Vec<Block>| {
+            blocks
+                .into_iter()
+                .map(|b| (b.kind, b.start_line, b.end_line, b.start_byte, b.end_byte))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            keys(independent_blocks(&mixed).unwrap()),
+            keys(finish_blocks(&mixed, ast_info(&mixed)).0)
+        );
+        for tail in [
+            "- 列表",
+            "<div>\n\n正文",
+            "[x]: /a",
+            "[^b]: footnote",
+            "~~~\n代码\n\n未闭合",
+            "> 引用",
+            "$$\n未闭合",
+        ] {
+            assert!(
+                independent_blocks(&format!("{mixed}{tail}")).is_none(),
+                "{tail}"
+            );
+        }
+    }
+
+    #[test]
+    fn prose_index_matches_full_parser() {
+        let lines = [
+            "",
+            "中文 **加粗** 和 English。",
+            "行尾  ",
+            "line\t字",
+            "## 标题 ###",
+            "# ",
+            "### 题目  ",
+            "😀[a](b)",
+            "é",
+            "　",
+            "中 | 文",
+            "a\\",
+            "正文 [^a]",
+            "a *b*",
+            "![题图](a.png)",
+        ];
+        for a in lines {
+            for b in lines {
+                for end in ["", "\n", "\n\n"] {
+                    let lf = format!("{a}\n{b}{end}");
+                    for text in [lf.replace('\n', "\r\n"), lf] {
+                        let simple = prose_blocks(&text).unwrap();
+                        let full = finish_blocks(&text, ast_info(&text)).0;
+                        let key = |b: &Block| {
+                            (b.kind, b.start_byte, b.end_byte, b.start_line, b.end_line)
+                        };
+                        assert_eq!(
+                            simple.iter().map(key).collect::<Vec<_>>(),
+                            full.iter().map(key).collect::<Vec<_>>(),
+                            "{text:?}"
+                        );
+                    }
+                }
+            }
+        }
+        for s in [
+            "---\na: x\n---",
+            "正文\n---",
+            "a\n| -- |",
+            " [x]: https://example.org",
+            "~~~",
+            "1. item",
+            "a\n\n> b",
+            "a\n\n    hello",
+            "a\0b",
+            "<div>",
+            "[^a]: test",
+        ] {
+            assert!(prose_blocks(s).is_none(), "{s:?}");
+        }
+    }
 
     const SAMPLE: &str = "\
 # 一级标题

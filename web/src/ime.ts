@@ -5,7 +5,7 @@
  * 1. `compositionstart` → 组字中；`compositionend` → 结束。
  * 2. 组字期的 `input` 事件只更新预编辑文本，**不**把渲染结果写回 value。
  *    外部回写会打断输入法，候选窗直接消失（Windows WebView2 最常见的坑）。
- * 3. `keydown` 只用 `compositionstart/end` 跟踪的 `this.composing` 拦 Enter：
+ * 3. `keydown` 只用 `compositionstart/end` 跟踪的 `this.composing` 判断选词：
  *    组字期的 Enter 是"选词"，不是"换行"。不要用裸 `keyCode === 229`，
  *    也不要单独信 `e.isComposing`——macOS 中文 IME 未组字时二者都可能误报，
  *    会把正常换行一并打死。
@@ -40,6 +40,15 @@ export function isEnterKey(e: KeyboardEvent): boolean {
 
 export class ImeGuard {
   private composing = false
+  private preedit = ''
+  private hasMarkedUpdate = false
+  private beforeComposition = ''
+
+  private showPreedit(text: string) {
+    if (text === this.preedit) return
+    this.preedit = text
+    this.opt.onPreedit?.(text, this.composeAt)
+  }
   /** 组字起点（compositionstart 时的 selectionStart）。 */
   private composeAt = 0
   /** 同一轮 compositionend 后浏览器常再冒泡 input，避免重复提交。 */
@@ -50,48 +59,63 @@ export class ImeGuard {
     private opt: ImeOptions,
   ) {
     ta.addEventListener('compositionstart', (e) => {
+      if (this.composing) return
+      this.beforeComposition = ta.value
       this.composing = true
+      this.preedit = ''
+      this.hasMarkedUpdate = false
       this.confirmedValue = null
       this.composeAt = this.ta.selectionStart ?? 0
       this.opt.onComposing?.(true)
       // 部分输入法首键不发 compositionupdate，立刻补一帧。
       const text = (e as CompositionEvent).data ?? ''
-      if (text) this.opt.onPreedit?.(text, this.composeAt)
+      if (text) this.showPreedit(text)
     })
 
     ta.addEventListener('compositionupdate', (e) => {
+      if (!this.composing) return
+      this.hasMarkedUpdate = true
       const text = e.data ?? ''
-      this.opt.onPreedit?.(text, this.composeAt)
+      this.showPreedit(text)
     })
 
     ta.addEventListener('compositionend', () => {
+      if (!this.composing) return
       this.composing = false
       // 先提交：上层把确认字画成 pending，再关组字态——中间不闪空。
       this.confirmedValue = this.ta.value
-      this.opt.onCommit(this.ta.value, this.ta.selectionStart ?? 0, 'ime-confirm')
+      // Esc 取消和延迟上屏的空确认不应启动编辑、清空选区或截断重做历史。
+      const changed = this.confirmedValue !== this.beforeComposition
+      this.beforeComposition = ''
+      if (changed) this.opt.onCommit(this.ta.value, this.ta.selectionStart ?? 0, 'ime-confirm')
       this.opt.onComposing?.(false)
       queueMicrotask(() => {
         this.confirmedValue = null
       })
     })
 
-    ta.addEventListener('input', () => {
-      if (this.composing) return
+    ta.addEventListener('input', (event) => {
+      if (this.composing) {
+        // 部分输入法先给 insertCompositionText，或省略 compositionupdate。
+        // 仅用作显示预编辑串；实际提交仍以 compositionend 的 textarea 为准。
+        const e = event as InputEvent
+        // 有些输入法只把增量字符放入 input.data，完整组字串优先取 compositionupdate。
+        if (!this.hasMarkedUpdate && e.inputType === 'insertCompositionText' && e.data != null) this.showPreedit(e.data)
+        return
+      }
       // 同一轮 input 可能已经包含确认之后的下一键，只忽略内容相同的回声。
       const duplicate = this.confirmedValue === this.ta.value
       this.confirmedValue = null
       if (duplicate) return
-      this.opt.onCommit(this.ta.value, this.ta.selectionStart ?? 0, 'input')
+      // 部分 WebView 在 compositionend 之后才写入选词。单字确认仍须独立撤销。
+      const committed = (event as InputEvent).inputType === 'insertFromComposition'
+      this.opt.onCommit(this.ta.value, this.ta.selectionStart ?? 0, committed ? 'ime-confirm' : 'input')
     })
 
-    ta.addEventListener('keydown', (e) => {
-      // 组字期 Enter = 选词：阻止 textarea 默认插入换行，但不 stopPropagation，
-      // 让系统 IME 仍能确认候选（macOS / WebView2 均如此）。
-      // 只信 compositionstart/end 写入的 this.composing；e.isComposing / keyCode 229
-      // 在 macOS 中文 IME 下未组字也会误报，会把换行打死。
-      if (isEnterKey(e) && this.composing) {
+    // 回车先交给系统 IME 选词，只拦截其派生的文本换行。
+    ta.addEventListener('beforeinput', e => {
+      if (this.composing && (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph')) {
         e.preventDefault()
-        return
       }
     })
   }

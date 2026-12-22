@@ -1,5 +1,5 @@
 import { srcModeOn, takeMergeSeed, mergeOpenTabs, editorState, editTail, enqueueTabEdit } from './session'
-import { noteLatency, showDiag, renderStats, paintStats } from '../app/status'
+import { noteLatency, showDiag, renderStats } from '../app/status'
 import { ui, srcMode } from '../app/dom'
 import { eolOf, blockMeta } from './block-source'
 import { proxy } from './instance'
@@ -155,14 +155,11 @@ export async function commitInput(
   applyEdit(out, false, tab, value)
   // merge 并入/延续链；seed 以本帧开新链：两种情况下该标签的 Rust merge_tail 都可能非空。
   if (mode !== 'off') mergeOpenTabs.add(tab)
+  if (editTimings.length >= 2048) editTimings.splice(0, 1024)
   editTimings.push(tInvoke - now, performance.now() - tInvoke)
   noteLatency(performance.now() - t0)
-  if (tab === docState.curId) {
-    if (showDiag) {
-      renderStats(`按键→上屏 ${median(latWindow).toFixed(1)} ms (n=${latWindow.length})`)
-    } else {
-      paintStats()
-    }
+  if (tab === docState.curId && showDiag) {
+    renderStats(`按键→上屏 ${median(latWindow).toFixed(1)} ms (n=${latWindow.length})`)
   }
   if (tab === docState.curId) {
     const caret = rawToNorm(editorState.activeRaw, editorState.caretRaw)

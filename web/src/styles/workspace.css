@@ -347,6 +347,8 @@ html[data-sidebar='0'] #sidebar-split {
 }
 
 #spacer {
+  /* 虚拟滚动的坐标不能过渡。减弱动效的全局 duration 也会让 WebKit 保留上一帧高度。 */
+  transition-property: none;
   position: relative;
 }
 

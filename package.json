@@ -1,7 +1,7 @@
 {
   "name": "mo",
-  "version": "0.4.0",
-  "description": "墨 / Mo — WYSIWYG Markdown editor with block-level virtualization, built with Tauri 2 + Rust + comrak.",
+  "version": "0.4.1",
+  "description": "Mo — A local-first Markdown editor for macOS, Windows and Linux.",
   "private": true,
   "type": "module",
   "license": "MIT",

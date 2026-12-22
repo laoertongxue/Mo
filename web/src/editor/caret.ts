@@ -238,11 +238,13 @@ export function drawCaret(fromRetry = false) {
   }
 
   // 定位偏差：代理 textarea vs 渲染层 caret（组字期比的是末尾锚点）。
-  const ta = proxy.ta.getBoundingClientRect()
-  const caretBox = caretEl.getBoundingClientRect()
-  timing.caretDev = {
-    dx: Math.abs(ta.left - caretBox.left),
-    dy: Math.abs(ta.top - caretBox.top),
+  if (timing.measureCaret) {
+    const ta = proxy.ta.getBoundingClientRect()
+    const caretBox = caretEl.getBoundingClientRect()
+    timing.caretDev = {
+      dx: Math.abs(ta.left - caretBox.left),
+      dy: Math.abs(ta.top - caretBox.top),
+    }
   }
   paintTableCell()
   syncImeStrip()

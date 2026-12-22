@@ -3,7 +3,7 @@ import * as actions from '/src/editor/actions.ts'
 import { selection, editorState } from '/src/editor/session.ts'
 import { proxy } from '/src/editor/instance.ts'
 import { welcomeState } from '/src/app/welcome.ts'
-import { cur, tid } from '/src/documents/session.ts'
+import { cur, tid, tabs } from '/src/documents/session.ts'
 import { invoke } from '@tauri-apps/api/core'
 import { activateBlock } from '/src/editor/activation.ts'
 import { applyDocumentText } from '/src/documents/history.ts'
@@ -30,7 +30,7 @@ import { openSettings, settingsPanel } from '/src/settings/controller.ts'
 import { renderDiagrams } from '/src/render-diagram.ts'
 import { saveTab } from '/src/documents/save.ts'
 
-export async function runWritingTests(testDocument) {
+export async function runWritingTests(testDocument, pagedDocument) {
   const send = (body) => fetch('/writing-result', { method: 'POST', body })
   const results = []
   const ck = (ok, label, info = '') =>
@@ -59,6 +59,27 @@ export async function runWritingTests(testDocument) {
       await activate()
     }
     await reset()
+    const snapshot = { tab, key: 'roundtrip-native', path: testDocument, title: '中文快照' }
+    await invoke('write_draft', snapshot)
+    const draft = await invoke('read_draft', { key: snapshot.key })
+    ck(draft?.text === seed && draft.path === testDocument, 'native draft snapshot roundtrip')
+    const rejected = await invoke('write_draft', { ...snapshot, path: testDocument + '.stale' }).then(() => false, () => true)
+    ck(rejected && (await invoke('read_draft', { key: snapshot.key }))?.text === seed, 'stale draft path rejected')
+    await invoke('delete_draft', { key: snapshot.key })
+    ck(!(await invoke('read_draft', { key: snapshot.key })), 'native draft retired')
+    proxy.ta.focus()
+    window.dispatchEvent(new Event('blur'))
+    proxy.ta.blur()
+    window.dispatchEvent(new Event('focus'))
+    ck(document.activeElement === proxy.ta, 'reactivation restores same editor')
+    const foreign = document.createElement('input')
+    document.body.append(foreign)
+    window.dispatchEvent(new Event('blur'))
+    foreign.focus()
+    window.dispatchEvent(new Event('focus'))
+    ck(document.activeElement === foreign, 'reactivation respects another field')
+    foreign.remove()
+    proxy.ta.focus()
     selection.spanSel = { aBlock: 0, aRaw: 5, fBlock: 0, fRaw: 0 }
     await drawSpan()
     await wait(80)
@@ -229,6 +250,18 @@ export async function runWritingTests(testDocument) {
     const twice = await read()
     ck(twice.replaceAll('\u200b', '') === '空白\n\n\n\n😀\n\n末行', 'rapid double enter', twice)
     await reset('已有\n\n' + diagrams[0].text + '\n\n结束')
+    await activate(0, 2)
+    const chartSource = await read()
+    proxy.ta.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    for (const data of ['s', 'so', 'sou', 'soug', 'sougou']) {
+      proxy.ta.dispatchEvent(new CompositionEvent('compositionupdate', { data, bubbles: true }))
+      await wait(45)
+    }
+    ck((await read()) === chartSource, 'preedit near diagram leaves source untouched')
+    proxy.ta.dispatchEvent(new CompositionEvent('compositionend', { data: '', bubbles: true }))
+    const chartReady = () => !!editorState.v.nodeAt(1)?.querySelector('.md-mermaid svg')
+    for (let i = 0; i < 100 && !chartReady(); i++) await wait(50)
+    ck(chartReady() && (await read()) === chartSource, 'diagram renders after preedit with source intact')
     await editDiagram(1)
     ck(
       editorState.viewMode === 'split' && srcMode.value.slice(srcMode.selectionStart).startsWith('flowchart'),
@@ -256,6 +289,74 @@ export async function runWritingTests(testDocument) {
     ck((await read()) === '文中字', 'IME undo boundary', await read())
     await doRedo()
     ck((await read()) === '文中A字', 'IME redo boundary', await read())
+    // 有真实预编辑更新和确认回声时，确认文字只能出现一次。
+    await reset('春江。\n\n| 字 | 意 |\n|---|---|\n| 雨 | 水 |')
+    await activate(0, 2)
+    const tabNode = document.querySelector('#tabs .tab.cur')
+    const table = editorState.v.nodeAt(1)?.querySelector('table')
+    ta.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    ta.dispatchEvent(new CompositionEvent('compositionupdate', { bubbles: true, data: 'chao' }))
+    ta.setRangeText('潮', 2, 2, 'end')
+    ta.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '潮' }))
+    ta.dispatchEvent(new InputEvent('input', { bubbles: true, data: '潮' }))
+    await editorState.lastEdit
+    ck((await read()).startsWith('春江潮。\n\n') && ta.selectionStart === 3, 'preedit commit once with caret')
+    ck(!!table && editorState.v.nodeAt(1)?.querySelector('table') === table, 'adjacent table survives IME')
+    ck(!!tabNode && document.querySelector('#tabs .tab.cur') === tabNode, 'dirty tab survives IME')
+    ta.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    ta.dispatchEvent(new CompositionEvent('compositionupdate', { bubbles: true, data: 'yu' }))
+    ta.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '' }))
+    await editorState.lastEdit
+    ck((await read()).startsWith('春江潮。\n\n') && !proxy.ime.isComposing, 'cancel preedit keeps committed text')
+    // 输入法可能先发 insertCompositionText，再更新 marked text。期间锚点不能漂移。
+    const beforeIme = await read()
+    await activate(0, 1)
+    const imeAnchor = ta.getBoundingClientRect()
+    const imeFont = ta.style.font
+    const anchorValue = ta.value
+    ta.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    ta.dispatchEvent(new InputEvent('input', { inputType: 'insertCompositionText', isComposing: true, data: 'xiu', bubbles: true }))
+    ck(document.querySelector('.md-ime-preedit')?.textContent === 'xiu', 'IME input before compositionupdate')
+    for (const data of ['xiu', "xiu'f", "xiu'fu"]) {
+      ta.dispatchEvent(new CompositionEvent('compositionupdate', { bubbles: true, data }))
+      const r = ta.getBoundingClientRect()
+      ck(r.left === imeAnchor.left && r.top === imeAnchor.top, 'WebKit marked text anchor ' + data)
+    }
+    proxy.setValue('不可在候选期间回写', 0)
+    ck(ta.value === anchorValue && ta.selectionStart === 1 && ta.selectionEnd === 1, 'marked text keeps proxy selection and value')
+    ck(ta.style.font === imeFont, 'marked text keeps proxy typography')
+    ck((await read()) === beforeIme, 'uncommitted pinyin not written')
+    ta.setRangeText('修复', 1, 1, 'end')
+    ta.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true, data: '修复' }))
+    ta.dispatchEvent(new CompositionEvent('compositionend', { data: '修复', bubbles: true }))
+    ta.dispatchEvent(new InputEvent('input', { bubbles: true, data: '修复' }))
+    await editorState.lastEdit
+    ck((await read()) === beforeIme.replace('春', '春修复') && ta.selectionStart === 3, 'multi-syllable commit once')
+    await doUndo()
+    ck((await read()) === beforeIme, 'multi-syllable undo one commit')
+    // 跨越未挂载的段落，检查局部 HTML 补丁后的 UTF-16 偏移、光标和撤销链。
+    const longText = ['春😀江', ...Array.from({ length: 750 }, (_, i) => '正文第' + i + '段'), '末段😀完'].join('\n\n')
+    await reset(longText)
+    await activate(0, 3)
+    ta.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    ta.setRangeText('雨后', 3, 3, 'end')
+    ta.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '雨后' }))
+    ta.dispatchEvent(new InputEvent('input', { bubbles: true, data: '雨后' }))
+    await editorState.lastEdit
+    const firstChanged = longText.replace('春😀江', '春😀雨后江')
+    ck((await read()) === firstChanged && ta.selectionStart === 5, 'long IME caret after emoji')
+    await activate(751, 4)
+    type('终')
+    await editorState.lastEdit
+    const bothChanged = firstChanged.replace('末段😀完', '末段😀终完')
+    ck((await read()) === bothChanged, 'long distant edit after IME')
+    await doUndo()
+    ck((await read()) === firstChanged, 'long distant undo')
+    await doUndo()
+    ck((await read()) === longText, 'long IME undo')
+    await doRedo()
+    await doRedo()
+    ck((await read()) === bothChanged, 'long IME and distant redo')
     await reset('中文输入')
     await activate(0, 3)
     selection.spanSel = { aBlock: 0, aRaw: 1, fBlock: 0, fRaw: 3 }
@@ -335,6 +436,30 @@ export async function runWritingTests(testDocument) {
     sourceKey(true)
     await editorState.lastEdit
     ck((await read()) === '文档甲' && srcMode.value === '文档甲', 'source redo')
+    // 输入法延迟提交，组字期间不能写入拼音，后到的确认要独立于下一键撤销。
+    srcMode.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    srcMode.value = '文档甲wei'
+    srcMode.dispatchEvent(new InputEvent('input', { data: 'wei', inputType: 'insertCompositionText', isComposing: true }))
+    await editorState.lastEdit
+    ck((await read()) === '文档甲', 'source preedit stays local')
+    srcMode.value = '文档甲'
+    srcMode.dispatchEvent(new CompositionEvent('compositionend', { data: '微', bubbles: true }))
+    await editorState.lastEdit
+    srcMode.value = '文档甲微'
+    const late = new InputEvent('input', { data: '微', inputType: 'insertFromComposition', isComposing: true })
+    if (!late.inputType) Object.defineProperty(late, 'inputType', { value: 'insertFromComposition' })
+    srcMode.dispatchEvent(late)
+    await editorState.lastEdit
+    ck((await read()) === '文档甲微', 'source late IME confirmation')
+    srcMode.value += 'A'
+    srcMode.dispatchEvent(new InputEvent('input', { data: 'A', inputType: 'insertText' }))
+    await editorState.lastEdit
+    sourceKey(false)
+    await editorState.lastEdit
+    ck((await read()) === '文档甲微' && srcMode.value === '文档甲微', 'source late IME undo ASCII')
+    sourceKey(false)
+    await editorState.lastEdit
+    ck((await read()) === '文档甲' && srcMode.value === '文档甲', 'source late IME undo confirmed word')
     await setViewMode('wysiwyg')
     const lines = '- 甲\n- 乙\n- 丙\n末'
     const indented = '  - 甲\n  - 乙\n  - 丙\n末'
@@ -434,6 +559,70 @@ export async function runWritingTests(testDocument) {
     await closeTab(tab)
     await openDoc(t.path, true)
     ck((await invoke('get_document_text', { tab: tid() })) === seed, 'save close reopen')
+    await invoke('debug_grant_path', { path: pagedDocument })
+    const opened = await openDoc(pagedDocument, true)
+    const bigTab = tid()
+    const pageSource = index => invoke('get_block_source', {tab: bigTab, index})
+    const pageEdit = async (index, offset, data) => {
+      await editorState.v.scrollToBlock(index)
+      const original = await pageSource(index)
+      await activateBlock(index, original, offset)
+      if (editorState.activeBlock !== index || ta.value !== original) throw Error('distant focus ' + JSON.stringify([index, editorState.activeBlock, ta.value.slice(0,20), original, editorState.v.metaCount(), editorState.v.viewportBlock(), !!editorState.v.nodeAt(index)]))
+      ta.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true}))
+      ta.setRangeText(data, offset, offset, 'end')
+      ta.dispatchEvent(new CompositionEvent('compositionend', {data, bubbles:true}))
+      ta.dispatchEvent(new InputEvent('input', {data, bubbles:true}))
+      await editorState.lastEdit
+    }
+    ck(opened.blocks.length === 12002 && opened.byte_len > 8*1024*1024, 'paged index expanded')
+    await pageEdit(0, 3, '雨后')
+    ck((await pageSource(0)) === '春😀雨后江', 'paged first paragraph IME')
+    await pageEdit(12001, 4, '终')
+    ck((await pageSource(12001)) === '末段😀终完', 'paged distant IME', [await pageSource(12001), ta.value.slice(0,20), editorState.activeBlock])
+    await doUndo()
+    ck((await pageSource(12001)) === '末段😀完', 'paged undo')
+    await doRedo()
+    ck((await pageSource(12001)) === '末段😀终完', 'paged redo')
+    if (!(await saveTab(cur(), false))) throw Error('paged save failed')
+    await closeTab(bigTab)
+    await openDoc(pagedDocument, true)
+    ck((await invoke('get_block_source', {tab: tid(), index: 12001})) === '末段😀终完', 'paged reopen')
+    // 多标签跨页切换后逐次核对 Rust 正文，尤其检查取消组字没有清空重做。
+    const longId = tid()
+    const shortId = tabs.find(x => x.path === testDocument)?.id
+    if (!shortId) throw Error('short tab missing')
+    const readBlock = (tab, index) => invoke('get_block_source', { tab, index })
+    for (let turn = 0; turn < 30; turn++) {
+      await gotoTab(shortId)
+      await gotoTab(longId)
+      const index = turn % 2 ? 12001 : 0
+      const before = await readBlock(longId, index)
+      await editorState.v.scrollToBlock(index)
+      await activateBlock(index, before, before.length)
+      if (editorState.activeBlock !== index || ta.value !== before) {
+        throw Error('tab focus mismatch ' + JSON.stringify([turn, index, editorState.activeBlock,
+          editorState.v.viewportBlock(), !!editorState.v.nodeAt(index), ta.value.slice(0, 20)]))
+      }
+      ta.dispatchEvent(new CompositionEvent('compositionstart'))
+      ta.setRangeText('写作', before.length, before.length, 'end')
+      ta.dispatchEvent(new CompositionEvent('compositionend', { data: '写作' }))
+      await editorState.lastEdit
+      if (await readBlock(longId, index) !== before + '写作') {
+        throw Error('tab input mismatch ' + JSON.stringify([turn, index, editorState.activeBlock, ta.value.slice(0,20)]))
+      }
+      await doUndo()
+      if (await readBlock(longId, index) !== before) throw Error('tab undo mismatch ' + turn)
+      ta.dispatchEvent(new CompositionEvent('compositionstart'))
+      ta.dispatchEvent(new CompositionEvent('compositionupdate', { data: 'ni' }))
+      ta.dispatchEvent(new CompositionEvent('compositionend', { data: '' }))
+      await editorState.lastEdit
+      await doRedo()
+      if (await readBlock(longId, index) !== before + '写作') throw Error('cancel lost redo ' + JSON.stringify([turn, before, await readBlock(longId, index),editorState.activeBlock, ta.value.slice(0,20)]))
+      await doUndo()
+    }
+    ck((await readBlock(longId, 0)) === '春😀雨后江' && (await readBlock(longId, 12001)) === '末段😀终完',
+      '30 tab cycles, distant IME, cancel and replay')
+    ck((await invoke('get_document_text', {tab: shortId})) === seed, 'inactive document unchanged')
     const current = await invoke('load_settings')
     const recent = [testDocument, testDocument + '.B']
     await invoke('save_settings', { settings: { ...current, recent, recent_hidden: true } })

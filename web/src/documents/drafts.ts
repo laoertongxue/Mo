@@ -9,7 +9,7 @@ import { editTail, enqueueTabEdit } from '../editor/session'
 import { queueDraft, tabTitle } from './lifecycle'
 import type { Tab } from '../app/types'
 import { applyDocumentText } from './history'
-import { scheduleSpell } from '../editor/spelling'
+import { scheduleSpellSoon } from '../editor/spelling'
 import { clearDocumentAlert, documentAlert, draftProtectedAt, reportFailure, renderStats, updateDirtyUI } from '../app/status'
 
 // --- 自动保存 -----------------------------------------------------------
@@ -82,9 +82,7 @@ async function writeDraft(t: Tab) {
   await queueDraft(key, async () => {
     if (!active()) return
     try {
-      const text = await invoke<string>('get_document_text', { tab: t.id })
-      if (!active()) return
-      await invoke('write_draft', { key, path: t.path, title: tabTitle(t), text })
+      await invoke('write_draft', { tab: t.id, key, path: t.path, title: tabTitle(t) })
     } catch (e) {
       if (!active()) return
       const last = draftProtectedAt.get(t)
@@ -214,7 +212,7 @@ async function runIdle() {
       await runAutosave()
       cadenceLastAutosaveAt = performance.now()
     }
-    scheduleSpell()
+    scheduleSpellSoon()
   } finally {
     idleRunning = false
     armSaveCadence()

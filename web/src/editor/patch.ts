@@ -28,6 +28,7 @@ export function applyEdit(out: EditOut, keepCaret = false, origin = docState.cur
   // commit 路径在 applyEdit 之后按实际 merge 重新登记。避免切回标签时误判“还有链”而孤立首字。
   mergeOpenTabs.delete(origin)
   const t = tabs.find((x) => x.id === origin)
+  const wasDirty = t?.dirty
   if (t) {
     t.dirty = true
     t.rev++
@@ -62,7 +63,7 @@ export function applyEdit(out: EditOut, keepCaret = false, origin = docState.cur
         }
       }
     }
-    renderTabBar()
+    if (!wasDirty) renderTabBar()
     scheduleIdle()
     return
   }
@@ -97,11 +98,14 @@ export function applyEdit(out: EditOut, keepCaret = false, origin = docState.cur
       if (out.defs_changed) void editorState.v.refreshMounted()
     }
   }
+  const changedState = !wasDirty || !docState.dirty
   docState.dirty = true
-  updateTitle()
-  renderTabBar()
+  if (changedState) {
+    updateTitle()
+    renderTabBar()
+  }
   statusState.docCharsCache = -1
-  scheduleDocInfo()
+  if (keepCaret) scheduleDocInfo()
   // 编辑/重挂后图片可能已不是同一个节点：悬空选中/手柄必须清掉，防止拖到错误块。
   queueMicrotask(() => {
     if (selectedImg && !selectedImg.isConnected) clearImageSelection()
@@ -145,14 +149,14 @@ export function applyEdit(out: EditOut, keepCaret = false, origin = docState.cur
   // 这时既不能拿旧文本盖回去（抹掉新敲的字），也不能动选区
   // （拨回旧位置 → 下一次按键插到新字前面 → 顺序错乱）。
   // 下一笔队列里的编辑会自己把这块拉齐。
-  if (expectInput === undefined || proxy.ta.value === expectInput) {
+  if (!proxy.ime.isComposing && (expectInput === undefined || proxy.ta.value === expectInput)) {
     proxy.ime.writeBack(editorState.activeNorm)
     // 文末 Enter 用 ZWSP 占住的空段：选中它，下一键直接替换，不留幽灵字符。
     if (editorState.activeNorm === '\u200b') {
       proxy.ta.setSelectionRange(0, 1)
     } else {
       const at = rawToNorm(editorState.activeRaw, editorState.caretRaw)
-      proxy.ta.setSelectionRange(at, at)
+      if (proxy.ta.selectionStart !== at || proxy.ta.selectionEnd !== at) proxy.ta.setSelectionRange(at, at)
     }
   }
   if (!deferDom) {
@@ -164,6 +168,7 @@ export function applyEdit(out: EditOut, keepCaret = false, origin = docState.cur
     }
   }
   applyFocusMark()
+  const navigation = editorState.v.navigationVersion
   // 撤销/整篇重建（典型：全选删除后撤销恢复长文）时 caret 可能落在文末/文首而 scroll 还在别处：
   // activeBlock 未挂载 → 光标不可见、打字改到屏幕外。任何编辑只要 caret 块未挂载，都滚进视口并重刷焦点。
   // （不能只看 out.full：真机 undo 时 out.full 未必为 true，仍会恢复 321 块而 activeBlock 不在窗口。）
@@ -183,6 +188,7 @@ export function applyEdit(out: EditOut, keepCaret = false, origin = docState.cur
         originTab !== docState.curId ||
         editorState.activeBlock !== idx ||
         !editorState.v ||
+        navigation !== editorState.v.navigationVersion ||
         editorState.v.nodeAt(idx)
       )
         return
@@ -201,6 +207,7 @@ export function applyEdit(out: EditOut, keepCaret = false, origin = docState.cur
       if (
         docState.curId !== origin ||
         editorState.activeBlock !== index ||
+        navigation !== editorState.v.navigationVersion ||
         document.activeElement !== proxy.ta ||
         proxy.ime.isComposing ||
         editorState.wholeDoc ||

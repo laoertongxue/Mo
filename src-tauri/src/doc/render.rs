@@ -23,6 +23,22 @@ use super::TextIndex;
 /// 拼在**后面** → 块的行号列号不变 → `data-src`（块内 UTF-16）**一个偏移都不用改**。
 pub fn render_block(doc: &Document, block: &Block, defs: &DocDefs) -> String {
     let src = block.source(doc);
+    // 仅单行纯中日韩正文；任何 ASCII、控制字符、实体或标记继续走完整解析。
+    if block.kind == BlockKind::Paragraph
+        && block.start_line == block.end_line
+        && !src.is_empty()
+        && src
+            .chars()
+            .all(|c| matches!(c, '一'..='龥' | '。' | '，' | '！' | '？' | '、'))
+        && src.starts_with(char::is_alphabetic)
+    {
+        return format!("<p data-src=\"0:{}\">{src}</p>\n", src.chars().count());
+    }
+    render_parsed(doc, block, defs)
+}
+
+fn render_parsed(doc: &Document, block: &Block, defs: &DocDefs) -> String {
+    let src = block.source(doc);
     // 引用式链接定义行：**原样渲染**。交给 comrak 的话，它会把定义行消费掉
     // （不产生节点）→ 渲染出来是空的 → 用户在渲染视图里既看不到也改不了。
     if block.kind == BlockKind::RefDef {
@@ -722,6 +738,25 @@ mod tests {
     /// 逐个用例比较：各块渲染出来的脚注引用数之和 == 整篇解析出来的脚注引用数。
     /// 踩过的坑：相邻两行写两个脚注定义时，定义扫描器把第二个当成了第一个的续行
     /// → 第二个脚注没定义 → 它的引用退化成字面文本（与整篇解析不一致）。
+    #[test]
+    fn 中文直出与完整渲染一致() {
+        for text in [
+            "春江潮水。",
+            "输入法，连续写作！",
+            "你好？",
+            "中文😀",
+            "中文 **加粗**",
+            "中文&lt;",
+            "中文<script>",
+        ] {
+            let doc = Document::new(text);
+            let index = crate::doc::blocks::BlockIndex::build(&doc);
+            let b = &index.blocks[0];
+            let defs = DocDefs::default();
+            assert_eq!(render_block(&doc, b, &defs), render_parsed(&doc, b, &defs));
+        }
+    }
+
     #[test]
     #[allow(non_snake_case)]
     fn 单块渲染与整篇解析一致_脚注的各种摆法() {

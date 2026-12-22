@@ -136,12 +136,15 @@ export async function runSelfTest(): Promise<string> {
     `value=${JSON.stringify(vAfterWrite.slice(0, 12))}`,
   )
 
-  // --- T2 组字期间 Enter 被拦截（靠 this.composing，须先 compositionstart）---
+  // --- T2 组字期间 Enter 交给系统，禁止附加换行（靠 this.composing，须先 compositionstart）---
   ta.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
   const kd2 = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
   Object.defineProperty(kd2, 'isComposing', { value: true })
   ta.dispatchEvent(kd2)
-  assert('T2 组字期间 Enter 被拦截', kd2.defaultPrevented)
+  const preventBreak = (inputType: string) => !ta.dispatchEvent(
+    new InputEvent('beforeinput', { inputType, cancelable: true, bubbles: true }),
+  )
+  assert('T2 组字期间 Enter 交给系统，禁止附加换行', !kd2.defaultPrevented && preventBreak('insertLineBreak'))
   ta.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '' }))
   await Promise.resolve()
 
@@ -166,7 +169,7 @@ export async function runSelfTest(): Promise<string> {
   Object.defineProperty(kd4c, 'keyCode', { value: 229 })
   Object.defineProperty(kd4c, 'isComposing', { value: false })
   ta.dispatchEvent(kd4c)
-  assert('T4c 组字态 Enter 被拦截（this.composing）', kd4c.defaultPrevented)
+  assert('T4c 组字态 229 不提交段落', !kd4c.defaultPrevented && preventBreak('insertParagraph'))
   ta.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '' }))
   await Promise.resolve()
 

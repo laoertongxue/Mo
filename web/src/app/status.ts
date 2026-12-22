@@ -166,16 +166,20 @@ export function updateDirtyUI(): void {
   if (ui.statusSaved) {
     const tab = cur()
     const protectedAt = tab && draftProtectedAt.get(tab)
-    ui.statusSaved.textContent = docState.dirty
+    const label = docState.dirty
       ? protectedAt ? `未保存 · 草稿 ${fmtTime(protectedAt)}` : '未保存 · 点击保存'
       : statusState.lastSavedAt > 0
         ? `已保存 · ${fmtTime(statusState.lastSavedAt)}`
         : '已保存'
+    if (ui.statusSaved.textContent !== label) ui.statusSaved.textContent = label
     ui.statusSaved.classList.toggle('is-dirty', docState.dirty)
     ui.statusSaved.title = docState.dirty ? (cur()?.path ? '点击保存到当前文件' : '点击另存为') : ''
   }
-  if (ui.statusChars) ui.statusChars.textContent = lastCharText
-  if (ui.statusLine) ui.statusLine.textContent = `第 ${lineOfCaret()} 行`
+  if (ui.statusChars && ui.statusChars.textContent !== lastCharText) ui.statusChars.textContent = lastCharText
+  if (ui.statusLine) {
+    const line = `第 ${lineOfCaret()} 行`
+    if (ui.statusLine.textContent !== line) ui.statusLine.textContent = line
+  }
   outlinePanel.setCurrent(
     editorState.activeBlock >= 0 ? editorState.activeBlock : (editorState.v?.viewportBlock() ?? 0),
   )

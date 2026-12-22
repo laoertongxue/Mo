@@ -59,7 +59,7 @@ function degrade(old: Element, src: string, err: unknown): void {
 }
 
 /** 把 root 里的 mermaid 代码块渲染成 SVG。失败降级成带错误提示的原始文本。 */
-export async function renderDiagrams(root: HTMLElement): Promise<void> {
+export async function renderDiagrams(root: HTMLElement, current: () => boolean = () => true): Promise<void> {
   const codes = root.querySelectorAll<HTMLElement>(
     'pre code.language-mermaid, code.language-mermaid',
   )
@@ -67,6 +67,7 @@ export async function renderDiagrams(root: HTMLElement): Promise<void> {
   const mermaid = await loadMermaid()
 
   for (const code of codes) {
+    if (!current()) return
     if (code.hasAttribute(DONE)) continue
     const src = (code.textContent ?? '').trim()
     if (!src) continue
@@ -74,6 +75,7 @@ export async function renderDiagrams(root: HTMLElement): Promise<void> {
     const id = `md-mermaid-${++seq}`
     try {
       const { svg, bindFunctions } = await mermaid.render(id, src)
+      if (!current() || !root.contains(old)) continue
       const box = document.createElement('div')
       box.className = 'md-mermaid'
       box.setAttribute(DONE, '1')
@@ -85,7 +87,7 @@ export async function renderDiagrams(root: HTMLElement): Promise<void> {
     } catch (err) {
       // mermaid 只在**成功**路径清理临时元素（`#d<id>`），出错时会把它留在 body 里
       document.getElementById(`d${id}`)?.remove()
-      degrade(old, src, err)
+      if (current() && root.contains(old)) degrade(old, src, err)
     }
   }
 }

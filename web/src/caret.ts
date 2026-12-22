@@ -259,6 +259,13 @@ export function sourceToDom(
     const r = srcRange(el)
     if (r && targetOff >= r.s && targetOff <= r.e) {
       const elSlice = src.slice(r.s, r.e)
+      // 单一纯文本节点可直接按 UTF-16 定位，避免每次打字重新生成整段投影表。
+      const only = el.firstChild
+      const at = targetOff - r.s
+      if (only instanceof Text && !only.nextSibling && only.data === elSlice &&
+          !/[\uD800-\uDBFF]/.test(elSlice.charAt(at - 1))) {
+        return { node: only, off: at }
+      }
       const dom = visibleText(el)
       // 对齐表是**元素局部**的，偏移要先减去元素起点。
       const local = targetOff - r.s

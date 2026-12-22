@@ -465,10 +465,17 @@ pub struct Editor {
 
 impl Editor {
     pub fn new(text: &str) -> Self {
-        let doc = Document::new(text);
-        let index = BlockIndex::build(&doc);
-        let defs = DocDefs::scan(doc.text());
+        Self::from_string(text.to_owned())
+    }
+
+    pub(crate) fn from_string(text: String) -> Self {
+        let doc = Document::from_string(text);
+        let (index, defs) = BlockIndex::with_defs(&doc);
         let crlf = doc.text().contains("\r\n");
+        Self::from_parts(doc, index, defs, crlf)
+    }
+
+    pub(crate) fn from_parts(doc: Document, index: BlockIndex, defs: DocDefs, crlf: bool) -> Self {
         Self {
             doc,
             index,
@@ -527,8 +534,12 @@ impl Editor {
     /// 第一笔 `c` 单独成帧（不并入切走前 `ab`），紧接着的 `d`/`e` 以 `Merge` 并入 `c` → `cde` 一帧。
     pub fn edit_with_mode(&mut self, start: u32, end: u32, text: &str, mode: MergeMode) -> EditOut {
         let sb = self.doc.utf16_to_byte(start as usize);
-        let eb = self.doc.utf16_to_byte(end as usize).max(sb);
-        let removed = self.doc.text()[sb..eb].to_string();
+        let eb = if start == end {
+            sb
+        } else {
+            self.doc.utf16_to_byte(end as usize).max(sb)
+        };
+        let removed = self.doc.slice(sb, eb).to_string();
         let inserted = self.normalize_eol(text);
         // 文本没变（空编辑 / 同文替换）：不压撤销帧、不动 redo、不重扫定义，
         // 只把当前光标所在块的现存状态回给前端（F9：空 edit 曾多压一层撤销帧）。
@@ -848,23 +859,60 @@ impl Editor {
         let end = start + removed.len();
         // 受影响的旧块要在改之前算出来（改完偏移就变了）。
         let (bs, bend) = self.blocks_around(start, end);
+        // 分页仅用于无全局定义的普通正文。单行内修改只要保留块首字母，
+        // 就不可能产生新的块边界；删除、选区替换和撤销也不需要拼接全文。
+        if self.doc.paged()
+            && bs == bend
+            && !inserted.contains(['\n', '\r', '\0'])
+            && self.index.blocks.get(bs).is_some_and(|b| {
+                b.kind == BlockKind::Paragraph
+                    && b.start_line == b.end_line
+                    && start >= b.start_byte
+                    && end <= b.end_byte
+                    && (if start > b.start_byte {
+                        b.source(&self.doc)
+                    } else if inserted.is_empty() {
+                        self.doc.slice(end, b.end_byte)
+                    } else {
+                        inserted
+                    })
+                    .starts_with(char::is_alphabetic)
+            })
+        {
+            self.doc.replace_inline(start, removed, inserted);
+            self.shift_paragraph(bs, inserted.len() as isize - removed.len() as isize);
+            return self.out(
+                bs,
+                1,
+                1,
+                start + inserted.len(),
+                utf16_len(inserted) as i32 - utf16_len(removed) as i32,
+                false,
+            );
+        }
         // 改之前那一片的事实——改完就找不回来了。
         let before = self.before_edit(start, end, removed, inserted);
         // HTML 容器跨块合并依赖全文找闭标签：编辑区落在 HTML 块 / 容器记号上时
         // 增量窗口看不到远处的闭块 → 回退整篇重建（避免与全量结果分叉）。
-        let has_container = self.index.blocks.iter().any(|b| {
-            b.kind == BlockKind::HtmlBlock
-                && super::blocks::container_open(b.source(&self.doc)).is_some()
-        });
         let old_region = edited_region(self.doc.text(), start, removed.len());
-        let old_marker = html_container_marker(&self.doc.text()[old_region.0..old_region.1]);
+        // 容器标记至少包含 < 或 >，也可能由插入的一个字符拼成。
+        // 换行已触发整篇重建；普通正文输入无需逐块扫描 HTML。
+        let old_line = &self.doc.text()[old_region.0..old_region.1];
+        let has_container = !before.struct_changed
+            && (old_line.contains(['<', '>']) || inserted.contains(['<', '>']))
+            && self.index.blocks.iter().any(|b| {
+                b.kind == BlockKind::HtmlBlock
+                    && super::blocks::container_open(b.source(&self.doc)).is_some()
+            });
+        let old_marker = has_container && html_container_marker(old_line);
         self.doc.replace(start..end, inserted);
-        let new_region = edited_region(self.doc.text(), start, inserted.len());
-        let container_html_merge = has_container
-            && (old_marker
+        let container_html_merge = has_container && {
+            let region = edited_region(self.doc.text(), start, inserted.len());
+            old_marker
                 || html_container_marker(removed)
                 || html_container_marker(inserted)
-                || html_container_marker(&self.doc.text()[new_region.0..new_region.1]));
+                || html_container_marker(&self.doc.text()[region.0..region.1])
+        };
         let delta = inserted.len() as isize - removed.len() as isize;
         let defs_changed = self.refresh_defs(start, end, delta, inserted.len(), &before);
         let new_end = start + inserted.len();
@@ -887,12 +935,37 @@ impl Editor {
         let tail_verbatim_changed =
             !before.struct_changed && self.tail_verbatim_changed(start, inserted.len(), &before);
         let rebuild_all = before.struct_changed || tail_verbatim_changed || container_html_merge;
+        // 单行段落中部或末尾的普通文字不会改变两侧空行或块首语法。
+        // 仍走定义检查、正式渲染、历史和 UTF-16 更新，不需要重解析两侧的表格和图表。
+        let within_prose = !rebuild_all
+            && !defs_changed
+            && bs == bend
+            && delta >= 0
+            && removed.is_empty()
+            && inserted.chars().all(char::is_alphanumeric)
+            && self.index.blocks.get(bs).is_some_and(|b| {
+                b.kind == BlockKind::Paragraph
+                    && b.start_line == b.end_line
+                    && start > b.start_byte
+                    && start <= b.end_byte
+                    && old_region == (b.start_byte, b.end_byte)
+                    && old_region.0 == self.doc.line_start_byte(b.start_line)
+                    && self.doc.text()[b.start_byte..].starts_with(char::is_alphabetic)
+                    && (b.start_byte == 0 || self.doc.text()[..b.start_byte].ends_with("\n\n"))
+                    && {
+                        let rest = &self.doc.text()[b.end_byte + inserted.len()..];
+                        rest.is_empty() || rest == "\n" || rest.starts_with("\n\n")
+                    }
+            });
         let (win_from, win_old_len, win_new_len) = if rebuild_all {
             let old_len = self.index.len();
             self.index = BlockIndex::build(&self.doc);
             (0, old_len, self.index.len())
+        } else if within_prose {
+            self.shift_paragraph(bs, inserted.len() as isize);
+            (bs, 1, 1)
         } else {
-            self.reindex(bs, bend, delta, start, new_end)
+            self.reindex(bs, bend, delta, start, new_end, defs_changed)
         };
         // 文档的 UTF-16 长度变化：窗口之后的块，其全局偏移都要跟着平移。
         let u16_delta = utf16_len(inserted) as i32 - utf16_len(removed) as i32;
@@ -904,6 +977,14 @@ impl Editor {
             u16_delta,
             defs_changed,
         )
+    }
+
+    fn shift_paragraph(&mut self, bs: usize, bytes: isize) {
+        self.index.blocks[bs].end_byte = self.index.blocks[bs].end_byte.wrapping_add_signed(bytes);
+        for b in &mut self.index.blocks[bs + 1..] {
+            b.start_byte = b.start_byte.wrapping_add_signed(bytes);
+            b.end_byte = b.end_byte.wrapping_add_signed(bytes);
+        }
     }
 
     /// 变更区间 `[gstart, gend)` 触及的旧块范围。
@@ -936,6 +1017,7 @@ impl Editor {
         delta: isize,
         edit_start: usize,
         edit_new_end: usize,
+        defs_changed: bool,
     ) -> (usize, usize, usize) {
         let n = self.index.len();
         if n == 0 {
@@ -1219,8 +1301,35 @@ impl Editor {
             b.start_line = (b.start_line as isize + delta_lines) as usize;
             b.end_line = (b.end_line as isize + delta_lines) as usize;
         }
+        // 保留原有解析窗口来判断结构。若只有当前段落内容改变，不必重新
+        // 渲染两侧的表格、图片等，也无需将其 HTML 和高度信息传给 WebView。
+        let old = &self.index.blocks[ctx_from..=win_to];
+        let single = !defs_changed
+            && bs == bend
+            && (ctx_from..=win_to).contains(&bs)
+            && old.len() == out.len()
+            && self.index.blocks[bs].kind == BlockKind::Paragraph
+            && self.index.blocks[bs].start_byte <= edit_start
+            && edit_new_end <= out[bs - ctx_from].end_byte
+            && old.iter().zip(&out).enumerate().all(|(i, (a, b))| {
+                let block = ctx_from + i;
+                a.kind == b.kind
+                    && a.start_line == b.start_line
+                    && a.end_line == b.end_line
+                    && b.start_byte
+                        == a.start_byte
+                            .saturating_add_signed(if block > bs { delta } else { 0 })
+                    && b.end_byte
+                        == a.end_byte
+                            .saturating_add_signed(if block >= bs { delta } else { 0 })
+            });
+        let win_old_len = old.len();
         self.index.blocks.splice(ctx_from..=win_to, out);
-        (ctx_from, win_to - ctx_from + 1, win_new_len)
+        if single {
+            (bs, 1, 1)
+        } else {
+            (ctx_from, win_old_len, win_new_len)
+        }
     }
 
     /// 文本没变的编辑：不改任何状态，只回当前光标所在块（或空文档）的现状。
@@ -1539,19 +1648,29 @@ impl Editor {
 
     /// 旧编辑区所在的块源码里有没有 `[^`（脚注引用可能被行内结构改动影响）。
     fn region_block_has_fn_ref(&self, region: (usize, usize)) -> bool {
-        self.index.blocks.iter().any(|b| {
-            b.start_byte < region.1 && b.end_byte > region.0 && b.source(&self.doc).contains("[^")
-        })
+        self.region_blocks(region)
+            .any(|b| b.source(&self.doc).contains("[^"))
+    }
+
+    fn region_blocks(&self, region: (usize, usize)) -> impl Iterator<Item = &Block> {
+        let start = self
+            .index
+            .blocks
+            .partition_point(|b| b.end_byte <= region.0);
+        self.index.blocks[start..]
+            .iter()
+            .take_while(move |b| b.start_byte < region.1)
     }
 
     /// 编辑区所在的行（旧文本）是不是紧挨着某个 HTML 块（前后一行内）。
     fn region_near_html_block(&self, region: (usize, usize)) -> bool {
-        let text = self.doc.text();
-        let sl = text[..region.0.min(text.len())].matches('\n').count() + 1;
-        let el = text[..region.1.min(text.len())].matches('\n').count() + 1;
-        self.index.blocks.iter().any(|b| {
-            b.kind == BlockKind::HtmlBlock && b.start_line <= el + 1 && b.end_line + 1 >= sl
-        })
+        let sl = self.doc.line_of_byte(region.0);
+        let el = self.doc.line_of_byte(region.1);
+        let first = self.index.blocks.partition_point(|b| b.end_line + 1 < sl);
+        self.index.blocks[first..]
+            .iter()
+            .take_while(|b| b.start_line <= el + 1)
+            .any(|b| b.kind == BlockKind::HtmlBlock)
     }
 
     /// 编辑区所在的行（旧文本）有没有落在某个 HTML 块里。
@@ -1559,10 +1678,7 @@ impl Editor {
     /// 并入 Table 块的 `<!-- mo-cols: … -->` 注释也算：改坏它的 `-->`
     /// 会让它变成一路吞到文末的未闭合注释 → 后面的定义要重扫。
     fn region_in_html_block(&self, region: (usize, usize)) -> bool {
-        self.index.blocks.iter().any(|b| {
-            if !(b.start_byte < region.1 && b.end_byte > region.0) {
-                return false;
-            }
+        self.region_blocks(region).any(|b| {
             if b.kind == BlockKind::HtmlBlock {
                 return true;
             }
@@ -3306,6 +3422,26 @@ mod tests {
         e.edit(1, 1, "x\r\r\ny");
         e.undo().unwrap();
         assert_eq!(e.doc.text(), "A\r\nB\r\n");
+    }
+
+    #[test]
+    fn 中文输入只回传修改段落且不丢后文偏移() {
+        let mut e = Editor::new("# 开头\n\n前文\n\n春江😀潮水\n\n后文\n\n| a |\n|---|\n| b |\n");
+        let original = e.doc.text().to_string();
+        let at = e.doc.byte_to_utf16(original.find("潮水").unwrap()) as u32;
+        let edit = e.edit(at, at, "中文");
+        assert_eq!(
+            (edit.win_from, edit.win_old_len, edit.win_new_len),
+            (2, 1, 1)
+        );
+        assert_eq!(edit.u16_delta, 2);
+        assert_eq!(edit.html.len(), 1);
+        assert_eq!(edit.caret_source, "春江😀中文潮水");
+        matches_rebuild(&e);
+        e.undo().unwrap();
+        assert_eq!(e.doc.text(), original);
+        e.redo().unwrap();
+        matches_rebuild(&e);
     }
 
     fn many_paragraphs(n: usize) -> String {

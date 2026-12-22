@@ -23,7 +23,9 @@ use doc::edit::{EditOut, MergeMode};
 
 /// 系统显示名：中文环境「墨」，其他环境「Mo」。
 fn app_display_name() -> &'static str {
-    if prefers_chinese_locale() {
+    // 菜单更新、窗口标题共用系统语言，避免每次打开文档都创建 defaults 子进程。
+    static CHINESE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *CHINESE.get_or_init(prefers_chinese_locale) {
         "墨"
     } else {
         "Mo"
@@ -158,7 +160,7 @@ fn take_pending_paths(state: tauri::State<AppState>) -> Vec<String> {
 fn open_document(
     tab: String,
     path: String,
-    state: tauri::State<AppState>,
+    state: tauri::State<'_, AppState>,
 ) -> Result<DocMeta, String> {
     let path = require_grant(&state, &path)?;
     {
@@ -167,10 +169,30 @@ fn open_document(
             return Err(format!("already-open:{id}"));
         }
     }
-    let session = DocSession::open(&path)?;
-    let meta = session.meta();
-    lock(&state.docs).insert(tab, session);
+    // 读取与解析期间不持有文档锁。提交前检查并发打开的路径。
+    let (session, meta) = DocSession::open_indexed(&path)?;
+    let mut docs = lock(&state.docs);
+    if let Some((id, _)) = docs
+        .iter()
+        .find(|(id, s)| s.path == session.path && *id != &tab)
+    {
+        return Err(format!("already-open:{id}"));
+    }
+    docs.insert(tab, session);
     Ok(meta)
+}
+
+/// 首篇直接打开。已有可编辑的标签时，后续文档在工作线程建立索引，
+/// 避免阻塞当前窗口的输入事件。两条入口共用授权、去重和提交逻辑。
+#[tauri::command]
+async fn open_document_background(
+    tab: String,
+    path: String,
+    app: tauri::AppHandle,
+) -> Result<DocMeta, String> {
+    tauri::async_runtime::spawn_blocking(move || open_document(tab, path, app.state()))
+        .await
+        .map_err(|e| format!("加载文档失败：{e}"))?
 }
 
 /// 规范化路径。不授权，只给前端用来认出已经打开的同一份文件。
@@ -301,7 +323,7 @@ async fn sync_document(
     state: tauri::State<'_, AppState>,
 ) -> Result<app::s3_sync::SyncResult, String> {
     let (path, text) = with_doc(&state, &tab, |s| {
-        Ok::<(String, String), String>((s.path.clone(), s.editor.doc.text().to_string()))
+        Ok::<(String, String), String>((s.path.clone(), s.editor.doc.copy_text()))
     })??;
     if path.is_empty() {
         return Err("先保存这个文档，再同步".to_string());
@@ -457,6 +479,37 @@ fn get_blocks_html(
     with_doc(&state, &tab, |s| s.blocks_html(from, count))
 }
 
+/// 视口内相邻块一次返回，避免为每张表格、每段双链再走一次 IPC。
+#[tauri::command]
+fn get_viewport(
+    tab: String,
+    from: usize,
+    count: usize,
+    state: tauri::State<AppState>,
+) -> Result<Vec<(String, Option<String>)>, String> {
+    with_doc(&state, &tab, |s| {
+        let blocks = &s.editor.index.blocks;
+        let last = from.saturating_add(count.min(128)).min(blocks.len());
+        if from < last {
+            s.editor
+                .doc
+                .trim_pages(blocks[from].start_byte..blocks[last - 1].end_byte);
+        }
+        s.blocks_html(from, count.min(128))
+            .into_iter()
+            .enumerate()
+            .map(|(i, html)| {
+                let src = s
+                    .editor
+                    .block_source(from + i)
+                    .filter(|t| t.len() <= 8192)
+                    .map(str::to_owned);
+                (html, src)
+            })
+            .collect()
+    })
+}
+
 /// 编辑：把**全局 UTF-16** 区间 `[start, end)` 替换成 `text`。
 ///
 /// 偏移是全局的而不是块内的，这样"删掉块间空白把两块合并"也能表达。
@@ -522,7 +575,7 @@ fn doc_meta(tab: String, state: tauri::State<AppState>) -> Result<DocMeta, Strin
 /// 当前文档的全部源码（源码编辑模式用）。
 #[tauri::command]
 fn get_document_text(tab: String, state: tauri::State<AppState>) -> Result<String, String> {
-    with_doc(&state, &tab, |s| s.editor.doc.text().to_string())
+    with_doc(&state, &tab, |s| s.editor.doc.copy_text())
 }
 
 /// 脚注定义所在的**块索引**（前端点脚注引用 `<sup>` 时要跳过去）。
@@ -1211,7 +1264,7 @@ async fn export_docx_file(
             .parent()
             .unwrap_or_else(|| Path::new(""))
             .to_path_buf();
-        (s.editor.doc.text().to_string(), dir)
+        (s.editor.doc.copy_text(), dir)
     })?;
     let bytes = app::docx::export_docx(&text, &dir);
     let Some(file) = app
@@ -1333,8 +1386,35 @@ async fn export_png_pages(
 }
 
 #[tauri::command]
-fn write_draft(key: String, path: String, title: String, text: String) -> Result<(), String> {
-    app::drafts::write_draft(&key, &path, &title, &text)
+async fn write_draft(
+    tab: String,
+    key: String,
+    path: String,
+    title: String,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    // 不经 WebView 往返全文。只在取一致快照期间持有文档锁，原子写盘不阻塞其他编辑。
+    tauri::async_runtime::spawn_blocking(move || {
+        snapshot_draft(&app.state(), &tab, &key, &path, &title)
+    })
+    .await
+    .map_err(|e| format!("草稿写入失败：{e}"))?
+}
+
+fn snapshot_draft(
+    state: &AppState,
+    tab: &str,
+    key: &str,
+    path: &str,
+    title: &str,
+) -> Result<(), String> {
+    let text = with_doc(state, tab, |s| {
+        if s.path != path {
+            return Err("草稿对应的文档已变更".to_string());
+        }
+        Ok(s.editor.doc.copy_text())
+    })??;
+    app::drafts::write_draft(key, path, title, &text)
 }
 
 #[tauri::command]
@@ -1386,9 +1466,9 @@ fn search_notes(
 }
 
 /// 当前稿子所在文件夹里的 Markdown（含截断/跳过报告）。没打开文件时用笔记库目录。
-#[tauri::command]
+#[tauri::command(async)]
 fn list_folder_notes(
-    state: tauri::State<AppState>,
+    state: tauri::State<'_, AppState>,
     folder: String,
 ) -> Result<app::notes::NoteScan, String> {
     if folder.trim().is_empty() {
@@ -2022,9 +2102,11 @@ pub fn run() {
             pick_open_path,
             claim_recent,
             open_document,
+            open_document_background,
             new_document,
             close_document,
             get_blocks_html,
+            get_viewport,
             edit,
             undo,
             redo,
@@ -2205,7 +2287,7 @@ mod tests {
         poison(&st.granted);
 
         assert_eq!(
-            with_doc(&st, "t", |s| s.editor.doc.text().to_string()).unwrap(),
+            with_doc(&st, "t", |s| s.editor.doc.copy_text()).unwrap(),
             ""
         );
         let pending = std::mem::take(&mut *lock(&st.pending));
@@ -2592,13 +2674,18 @@ mod tests {
     #[test]
     fn 草稿命令层_写入读取列出删除走临时数据根() {
         let d = app::settings::use_test_data_dir("draft_cmd");
-        write_draft(
-            "untitled-cmd1".into(),
-            String::new(),
-            "命令层草稿".into(),
-            "正文命令层".into(),
-        )
-        .unwrap();
+        let mut session = DocSession::empty();
+        session.editor.edit(0, 0, "正文命令层");
+        let state = AppState {
+            pending: Mutex::new(Vec::new()),
+            docs: Mutex::new(HashMap::from([("t1".to_string(), session)])),
+            granted: Mutex::new(HashSet::new()),
+            close_ready: AtomicBool::new(false),
+            read_only: AtomicBool::new(false),
+        };
+        snapshot_draft(&state, "t1", "untitled-cmd1", "", "命令层草稿").unwrap();
+        assert!(snapshot_draft(&state, "t1", "untitled-cmd1", "old.md", "旧路径").is_err());
+        assert!(snapshot_draft(&state, "closed", "untitled-cmd1", "", "旧标签").is_err());
         let list = list_untitled_drafts().unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].key, "untitled-cmd1");

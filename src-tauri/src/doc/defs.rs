@@ -889,6 +889,9 @@ fn following_nonblank(lines: &[&str], li: usize) -> String {
 /// 5. front matter 里的行不算定义。
 pub fn scan_def_lines(text: &str) -> Vec<DefLine<'_>> {
     let mut out = Vec::new();
+    if !text.contains('[') || !text.contains(':') {
+        return out;
+    }
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let mut line_off: Vec<usize> = Vec::with_capacity(lines.len());
     let mut acc = 0usize;
@@ -1368,8 +1371,17 @@ impl DocDefs {
     /// 编号规则跟 comrak 对齐：按**引用第一次出现**的顺序，只算有定义的标签
     /// （没有定义的引用会退化成字面文本，不参与编号）。
     pub fn scan(text: &str) -> DocDefs {
+        if !text.contains('[') || !text.contains(':') {
+            return Self::default();
+        }
+        Self::from_ast(text, &super::blocks::ast_info(text))
+    }
+
+    pub(super) fn from_ast(text: &str, info: &super::blocks::AstInfo) -> Self {
         let mut defs = DocDefs::default();
-        let info = super::blocks::ast_info(text);
+        if !text.contains('[') || !text.contains(':') {
+            return defs;
+        }
         // 脚注定义：comrak AST 的真相（FM / HTML / 代码里的 `[^f]:` 不算；
         // 容器里的脚注定义也算）。
         for f in &info.footnotes {
@@ -1471,14 +1483,13 @@ impl DocDefs {
     /// - 脚注定义块自己：补一个**自引用**，否则 comrak 会把"没被引用的定义"丢掉
     ///   （自引用由 `self_ref` 单独拼，因为它不属于"这块引用到的标签"）。
     pub fn suffix(&self, doc: &Document, block_start: usize, used: &UsedDefs) -> String {
-        let text = doc.text();
         let mut out = String::new();
         for label in &used.refs {
             let Some(&i) = self.ref_index.get(label) else {
                 continue;
             };
             let d = &self.refs[i];
-            out.push_str(&text[d.start..d.end]);
+            out.push_str(doc.slice(d.start, d.end));
             out.push('\n');
         }
         for label in &used.footnotes {

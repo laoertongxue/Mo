@@ -35,7 +35,9 @@ const beginEmpty = functionSource('editor/typing', 'beginEmptyEdit')
 assert.ok(/requestAnimationFrame\(\(\) => \{\s*if \(editorState\.wholeDoc && !proxy\.ime\.isComposing\) proxy\.ta\.focus/.test(beginEmpty), 'beginEmptyEdit needs rAF focus retry')
 // 源码窗 IME 守卫：组字中不提交，compositionend 提交最终值
 const srcInput = between(main, "srcMode.addEventListener('compositionstart'", 'srcMode.addEventListener(\'keydown\'')
-assert.ok(/srcComposing/.test(srcInput) && /srcComposing \|\| e\.isComposing/.test(srcInput) && /compositionend/.test(srcInput), 'source textarea needs IME composition guard')
+assert.ok(/srcComposing/.test(srcInput) && /srcComposing \|\| \(e\.isComposing && !confirmed\)/.test(srcInput) && /compositionend/.test(srcInput)
+  && /const confirmed = e\.inputType === 'insertFromComposition'/.test(srcInput)
+  && /if \(confirmed\) queueSourceCommit\(srcMode\.value, 'ime-confirm'\)/.test(srcInput), 'source textarea needs IME composition guard')
 // 跨块选区残留：span 输入/粘贴/undo/命令时必须清理或整段替换
 const onInput = between(main, 'onInput: (value, sel, reason) => {', 'onKey: (e) => onKey(e)')
 assert.ok(/if \(selection\.spanSel\) clearSpan\(\)/.test(onInput))

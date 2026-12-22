@@ -759,6 +759,9 @@ export class Virtualizer {
   private onMount?: OnMount
   /** 文档代次：换文档（setBlocks）就 +1。在途请求回来发现代次变了就作废。 */
   private gen = 0
+  private navigation = 0
+  /** 显式跳转优先于上一笔编辑尚未执行的光标跟随。 */
+  get navigationVersion() { return this.navigation }
 
   private meta: BlockMeta[] = []
   private heights: number[] = []
@@ -773,6 +776,8 @@ export class Virtualizer {
   /** 某一块之后的像素偏移还没写进 `offsets` 的平移。 */
   private off: U16Adjust = { from: 0, bias: 0 }
   private raf = 0
+  private overscan = OVERSCAN_PX
+  private restoreOverscan = 0
   private waiters: (() => void)[] = []
   private charsPerLine = 48
   /** 当前排版指标（真实 CSS 计算值，见 calibrate）。 */
@@ -803,13 +808,48 @@ export class Virtualizer {
     content: HTMLElement,
     fetchBlocks: FetchBlocks,
     onMount?: OnMount,
+    prefetch?: (from: number, count: number) => void,
   ) {
     this.scroller = scroller
     this.spacer = spacer
     this.content = content
     this.fetchBlocks = fetchBlocks
     this.onMount = onMount
-    scroller.addEventListener('scroll', () => this.schedule(), { passive: true })
+    let previousTop = scroller.scrollTop
+    let previousTime = -Infinity
+    let previousGeneration = this.gen
+    scroller.addEventListener('scroll', () => {
+      const top = scroller.scrollTop
+      const first = this.indexAt(top)
+      const now = performance.now()
+      const delta = top - previousTop
+      const jump = Math.abs(delta) >= scroller.clientHeight
+      const continuous = previousGeneration === this.gen && now - previousTime < 120
+      const fast = jump || (continuous && Math.abs(delta) >= scroller.clientHeight * 0.6)
+      // 快速翻页时只准备可见区和少量余量。停下后恢复完整缓冲区。
+      if (fast) {
+        this.overscan = 320
+        clearTimeout(this.restoreOverscan)
+        this.restoreOverscan = window.setTimeout(() => {
+          this.overscan = OVERSCAN_PX
+          this.update()
+        }, 100)
+      }
+      if (this.meta.length && !this.nodes.has(first) && !this.inflight.has(first)) this.update()
+      else this.schedule()
+      // 跨屏跳转立即收窄缓冲区。小位移仅在连续滚动时预测。
+      if (prefetch && (continuous || jump) &&
+          Math.abs(delta) >= 48 && this.meta.length) {
+        const predicted = Math.max(0, top + delta)
+        const from = Math.max(0, this.indexAt(predicted) - 3)
+        // 实测高度更新会移动页边界，向后多覆盖短块，整批仍受 64 块上限约束。
+        const end = Math.min(this.meta.length, this.indexAt(predicted + scroller.clientHeight + this.overscan) + 14)
+        if (end > from && end - from <= 64) prefetch(from, end - from)
+      }
+      previousTop = top
+      previousTime = now
+      previousGeneration = this.gen
+    }, { passive: true })
     window.addEventListener('resize', () => {
       this.calibrate()
       this.schedule()
@@ -850,6 +890,8 @@ export class Virtualizer {
   }
 
   setBlocks(meta: BlockMeta[]) {
+    clearTimeout(this.restoreOverscan)
+    this.overscan = OVERSCAN_PX
     // 换文档：已挂载的节点是**上一篇**的内容 → 全部摘掉重来
     // （`update()` 不会重取已挂载的块，不清就会留着旧文档的 HTML）。
     for (const [, el] of [...this.nodes]) {
@@ -992,7 +1034,7 @@ export class Virtualizer {
     const st = this.scroller.scrollTop
     const vh = this.scroller.clientHeight
     const from = this.indexAt(st)
-    const to = this.indexAt(st + vh + OVERSCAN_PX)
+    const to = this.indexAt(st + vh + this.overscan)
 
     for (const [i, el] of [...this.nodes]) {
       if (i < from || i > to) {
@@ -1027,23 +1069,30 @@ export class Virtualizer {
 
   private async loadSegment(from: number, count: number) {
     const gen = this.gen
-    this.inflight.add(from)
+    for (let i = from; i < from + count; i++) this.inflight.add(i)
     let htmls: string[] = []
     try {
       htmls = await this.fetchBlocks(from, count)
     } finally {
-      if (gen === this.gen) this.inflight.delete(from)
+      if (gen === this.gen) {
+        for (let i = from; i < from + count; i++) this.inflight.delete(i)
+      }
     }
     // 期间换了文档 → 这批结果作废。再排一次，避免旧请求占着块号时把新文档的首屏跳过了。
     if (gen !== this.gen) {
       this.update()
+      this.checkSettled()
       return
     }
 
     const added: { i: number; el: HTMLElement }[] = []
+    // 请求回来时滚动位置可能已经跳过整个区间，避免挂载后立刻卸掉重元素。
+    const top = this.scroller.scrollTop
+    const first = this.indexAt(top)
+    const last = this.indexAt(top + this.scroller.clientHeight + this.overscan)
     for (let k = 0; k < htmls.length; k++) {
       const i = from + k
-      if (this.nodes.has(i)) continue
+      if (i < first || i > last || this.nodes.has(i)) continue
       const el = document.createElement('div')
       el.className = 'blk'
       el.dataset.index = String(i)
@@ -1085,7 +1134,8 @@ export class Virtualizer {
       if (this.meta[i]?.front_matter && el.querySelector('.md-fm')) {
         this.fmOpen = !el.classList.contains('fm-collapsed')
       }
-      this.applyMeasured([{ i, h: el.offsetHeight }])
+      const h = el.offsetHeight
+      if (!this.measured[i] || h !== this.heights[i]) this.applyMeasured([{ i, h }])
       return
     }
     const measured = [...this.nodes].map(([i, el]) => ({ i, h: el.offsetHeight }))
@@ -1330,6 +1380,7 @@ export class Virtualizer {
    * 只 await 一帧的话 update() 还没跑，块仍然没挂载（实测踩过）。
    */
   async scrollTo(y: number): Promise<void> {
+    this.navigation++
     this.scroller.scrollTop = y
     this.update()
     await this.whenSettled()
@@ -1344,7 +1395,21 @@ export class Virtualizer {
    */
   async scrollToBlock(i: number): Promise<void> {
     if (i < 0 || i >= this.meta.length) return
+    const version = this.navigation + 1
+    const gen = this.gen
     await this.scrollTo(this.yAt(i))
+    if (version !== this.navigation || gen !== this.gen) return
+    // WebKit 切换短/长文稿后偶尔仍按上一份的高度布局（inline 已更新）。
+    // 只在目标未挂载、滚动范围确实不足时重建占位高度，正常跳转无需强制布局。
+    if (!this.nodes.has(i) && this.yAt(i) > this.scroller.scrollHeight) {
+      this.spacer.style.height = 'auto'
+      void this.spacer.offsetHeight
+      this.spacer.style.height = Math.ceil(this.yAt(this.meta.length)) + 'px'
+      this.scroller.scrollTop = this.yAt(i)
+      this.update()
+      await this.whenSettled()
+      if (version !== this.navigation || gen !== this.gen) return
+    }
     const el = this.nodes.get(i)
     if (!el) return
     // 对齐目标是**内容的可见区顶部**，不是滚动容器的顶边：
@@ -1449,6 +1514,9 @@ export class Virtualizer {
     // 先摘再建会让「同 html 跳过」永远打不中，表/引用每键整窗闪一次。
     const keepDom = inserted.length === removed
     if (!keepDom) {
+      // 在途 HTML 仍按修改前的坐标排列，不可写入已经平移的块。
+      this.gen++
+      this.inflight.clear()
       for (const [i, el] of [...this.nodes]) {
         if (i >= at && i < at + removed) {
           this.release(el)
@@ -1469,7 +1537,8 @@ export class Virtualizer {
       this.nodes = moved
     }
     clipU16(this.meta, this.u16, at + removed)
-    this.meta.splice(at, removed, ...inserted)
+    if (keepDom && removed === 1) this.meta[at] = inserted[0]
+    else this.meta.splice(at, removed, ...inserted)
     noteU16Splice(this.u16, inserted.length - removed)
     if (keepDom) {
       // 高度先沿用实测；patch 后 offsetHeight 再校正。避免每键用估算抖动滚动条。
@@ -1490,7 +1559,8 @@ export class Virtualizer {
       this.measured.splice(at, removed, ...inserted.map(() => false))
       this.recomputeFrom(at)
     }
-    this.update()
+    // 同一已挂载段落的输入无需在 HTML 落地前再次读取布局。
+    if (!keepDom || removed !== 1 || !this.nodes.has(at)) this.update()
   }
 
   /**
@@ -1515,10 +1585,12 @@ export class Virtualizer {
   patchBlocks(from: number, htmls: string[]): void {
     if (htmls.length === 0) return
     const patched: { i: number; el: HTMLElement }[] = []
+    let positionChanged = false
     for (let k = 0; k < htmls.length; k++) {
       const i = from + k
       let el = this.nodes.get(i)
       if (!el) {
+        positionChanged = true
         el = document.createElement('div')
         el.className = 'blk'
         el.dataset.index = String(i)
@@ -1543,10 +1615,12 @@ export class Virtualizer {
         this.heights[i] = h
         this.measured[i] = true
         this.addHeightDelta(i, dh)
+        if (dh !== 0) positionChanged = true
       }
     }
-    for (const [j, e] of this.nodes) {
-      e.style.top = `${this.yAt(j)}px`
+    if (positionChanged) {
+      for (const [j, e] of this.nodes) e.style.top = `${this.yAt(j)}px`
+      this.schedule()
     }
     // 编辑后块里的图片/公式/图表要重新处理（不然只剩裸标记）
     for (const { i, el } of patched) this.onMount?.(el, i)

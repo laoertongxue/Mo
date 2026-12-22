@@ -1,3 +1,5 @@
+import { repeatedTemplate } from '../documents/open-meta'
+import type { BlockMeta } from '../virtual'
 import { requireActions } from './connect'
 import { baseCommands, commandPalette } from './palette'
 import { elementsOf, scroller, spacer, content } from './dom'
@@ -29,7 +31,7 @@ import { wireDocAnchors, wireBlockGrip, wireLinkHints, fillLiveToc } from '../ed
 import { paintFindMarks } from '../editor/find-marks'
 import { scheduleSpellSoon } from '../editor/spelling'
 import { relayoutSoon, syncSrcButtons, syncTopbarHeight } from './layout'
-import { tid, docState } from '../documents/session'
+import { tid, docState, cur } from '../documents/session'
 import { editTimings, beginEmptyEdit } from '../editor/typing'
 import { autosaveSecs, autosaveTimer } from '../documents/drafts'
 import { openDoc, newDoc } from '../documents/open'
@@ -38,7 +40,6 @@ import { reportFailure, renderStats, statusState, updateDocInfo, updateDocStats,
 import { wireInput } from '../editor/input'
 import { paintShortcutChrome } from './shortcuts'
 import { library, sidebarSearchEl, backlinksPanel, outlinePanel } from '../library/sidebar'
-import { refreshLibrary } from '../library/notes'
 import { openManyPaths } from '../documents/files'
 import {
   readingPanel,
@@ -66,6 +67,7 @@ import { toggleSourceMode, toggleSplitPreview } from '../editor/source'
 
 export async function main() {
   requireActions()
+  performance.mark('mo-start')
   wireProxy()
   // macOS WKWebView：代理 opacity:0 压 CJK 方块光标；WebView2 不加，避免候选窗错位。
   {
@@ -126,7 +128,27 @@ export async function main() {
     }
   }
 
+  performance.mark('mo-path-ready')
   const t0 = performance.now()
+  const mounts = new WeakMap<HTMLElement, symbol>()
+  // Mermaid 本身串行渲染。在入队前和轮到该块时检查一次，快速滚过的图表不占用后续输入。
+  let diagramTail = Promise.resolve()
+  let lastScroll = -Infinity
+  scroller.addEventListener('scroll', () => { lastScroll = performance.now() }, { passive: true })
+  let lastInput = -Infinity
+  const markInput = () => { lastInput = performance.now() }
+  for (const event of ['compositionstart', 'compositionupdate', 'compositionend', 'input']) {
+    proxy.ta.addEventListener(event, markInput)
+  }
+  const waitForScroll = async (current: () => boolean, diagram = false) => {
+    while (current()) {
+      // 图表测量会占用主线程，回到文首继续组字时先保留源码，停笔后再排版。
+      const now = performance.now()
+      const delay = Math.max(lastScroll + 100 - now, diagram ? lastInput + 180 - now : 0)
+      if (delay <= 0) break
+      await new Promise(resolve => setTimeout(resolve, delay))
+    }
+  }
   editorState.v = new Virtualizer(
     scroller,
     spacer,
@@ -146,14 +168,52 @@ export async function main() {
       }
       // 前端渲染的重元素（KaTeX / mermaid / 本地图片）：块挂上之后才处理。
       void (async () => {
+        const mark = Symbol()
+        mounts.set(el, mark)
+        const current = () => {
+          i = Number(el.dataset.index)
+          return mounts.get(el) === mark && editorState.v.nodeAt(i) === el
+        }
+        // 先挂载整屏正文，再处理附加控件。避免滚动时逐块交替读写布局。
+        if (performance.now() - lastScroll < 70 && i !== editorState.activeBlock) {
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+          if (!current()) return
+        }
+        // 快速滚过的公式、图表与图片不触发排版和图片 IPC。
+        if (performance.now() - lastScroll < 70 && el.querySelector('img,code.language-mermaid,[data-math-style]')) {
+          await waitForScroll(current)
+          if (!current()) return
+        }
+        // 预取或滚回正文时，非活动块的媒体增强不与连续输入争用主线程。
+        if (i !== editorState.activeBlock && performance.now() - lastInput < 120 &&
+            el.querySelector('img, [data-math-style], code.language-mermaid')) {
+          await waitForScroll(current, true)
+          if (!current()) return
+        }
         const h0 = el.offsetHeight
-        await renderMath(el)
-        await renderDiagrams(el)
+        if (el.querySelector('[data-math-style], .language-katex, .language-math, code.math') || el.textContent?.includes('$')) {
+          await renderMath(el)
+        }
+        if (!current()) return
+        if (el.querySelector('code.language-mermaid')) {
+          diagramTail = diagramTail.then(async () => {
+            if (!current()) return
+            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+            await waitForScroll(current, true)
+            if (current()) await renderDiagrams(el, current)
+          }).catch(error => console.warn('图表渲染失败', error))
+          await diagramTail
+          if (!current()) return
+        }
         for (const diagram of el.querySelectorAll<HTMLElement>('.md-mermaid, .md-mermaid-error')) {
           diagram.title = '点击在分栏中编辑图表源码'
         }
-        await resolveLocalImages(el, i)
-        const src = i === editorState.activeBlock && editorState.activeRaw ? editorState.activeRaw : await sourceOf(i)
+        if (el.querySelector('img')) await resolveLocalImages(el, i)
+        if (!current()) return
+        const tab = cur()
+        const cached = tab && viewportTab === tab.id && viewportRev === tab.rev ? viewportSource.get(i) : undefined
+        const src = i === editorState.activeBlock && editorState.activeRaw ? editorState.activeRaw : cached ?? await sourceOf(i)
+        if (!current()) return
         enhanceWikilinks(el, src ?? undefined)
         wireFrontMatter(el, i)
         // `==高亮==` 是正式渲染语法，与「标记在光标离开后是否收起」无关；旧门控让 foldMarks=false
@@ -179,6 +239,9 @@ export async function main() {
         if (heavy || el.offsetHeight !== h0) editorState.v.remeasure(i)
         if (configState.prefs.spellcheck) scheduleSpellSoon(420)
       })()
+    },
+    (from, count) => {
+      if (!proxy.ime.isComposing && performance.now() - lastInput > 50) prefetchViewport(from, count)
     },
   )
   // 分栏/书架/大纲切换会改 #scroller 宽度：宽度变了必须重标 charsPerLine 并重估整篇。
@@ -225,6 +288,7 @@ export async function main() {
     renderStats(`没打开：${String(e)}`)
     meta = await newDoc()
   }
+  performance.mark('mo-document-ready')
   const tMeta = performance.now()
   await editorState.v.whenSettled()
   const tFirst = performance.now()
@@ -238,7 +302,6 @@ export async function main() {
   shelfBody.appendChild(library.el)
   shelfBody.appendChild(sidebarSearchEl)
   shelfBody.appendChild(backlinksPanel.el)
-  void refreshLibrary()
   // 冷启动多文件（Finder 多选/命令行多个）：首篇已打开，其余逐个开新标签。
   if (pending.length > 1) void openManyPaths(pending.slice(1))
   document.body.appendChild(settingsPanel.el)
@@ -418,9 +481,68 @@ export async function main() {
   }
 }
 
+// 缓存限定在一个标签页的同一版本内，单块最多 8 KiB。
+let viewportTab = ''
+let viewportRev = -1
+const viewportSource = new Map<number, string>()
+type ViewRow = [string, string | null]
+const templates = new Map<BlockMeta, ViewRow>()
+
+// 预取只保留一屏，不创建 DOM。切换文档或编辑后，旧版本不得命中。
+let predicted: { tab: NonNullable<ReturnType<typeof cur>>; rev: number; from: number; rows: ViewRow[] } | undefined
+let loadingPrediction = false
+function prefetchViewport(from: number, count: number) {
+  const tab = cur()
+  if (!tab || loadingPrediction || tab.blocks.length < 100 || tab.blocks.length < from + count) return
+  const rev = tab.rev
+  if (predicted?.tab === tab && predicted.rev === rev && predicted.from === from && predicted.rows.length >= count) return
+  if (!rev && viewportTab === tab.id && tab.blocks.slice(from, from + count).every(b => {
+    const key = repeatedTemplate(b)
+    return key && templates.has(key)
+  })) return
+  loadingPrediction = true
+  void invoke<ViewRow[]>('get_viewport', { tab: tab.id, from, count }).then(rows => {
+    if (cur() !== tab || tab.rev !== rev || rows.length !== count) return
+    if (rows.reduce((n, [html, src]) => n + html.length + (src?.length ?? 0), 0) <= 131072) {
+      predicted = { tab, rev, from, rows }
+    }
+  }).catch(() => {
+    // 推测性读取失败由实际进入视口时的常规请求重试。
+  }).finally(() => { loadingPrediction = false })
+}
+
 /** 取块 HTML；期间切了标签就作废（否则旧标签的结果会盖到新标签上）。 */
 async function fetchBlocks(from: number, count: number): Promise<string[]> {
   const id = docState.curId
+  const tab = cur()
+  const rev = tab?.rev
+  if (tab && count <= 128) {
+    // 直接使用未编辑文稿的原始 HTML 和源码，DOM 节点仍由每次挂载独立创建。
+    if (viewportTab !== id || rev !== 0) templates.clear()
+    if (predicted && (predicted.tab !== tab || predicted.rev !== rev)) predicted = undefined
+    const keys = rev === 0 ? tab.blocks.slice(from, from + count).map(repeatedTemplate) : []
+    const hits = keys.map(key => key && templates.get(key))
+    const cached = hits.length === count && hits.every((row): row is ViewRow => !!row)
+    const offset = predicted ? from - predicted.from : -1
+    const ahead = predicted?.tab === tab && predicted.rev === rev && offset >= 0 && offset + count <= predicted.rows.length
+      ? predicted.rows.slice(offset, offset + count) : undefined
+    const rows = cached ? hits : ahead ?? await invoke<ViewRow[]>('get_viewport', { tab: id, from, count })
+    if (tab !== cur()) return []
+    if (tab.rev === rev) {
+      if (viewportTab !== tab.id || viewportRev !== rev || viewportSource.size + rows.length > 128) viewportSource.clear()
+      viewportTab = tab.id
+      viewportRev = rev
+      rows.forEach((row, k) => {
+        const [html, src] = row
+        if (src !== null) viewportSource.set(from + k, src)
+        const key = keys[k]
+        if (!cached && key && src !== null && html.length + src.length <= 16384 && templates.size < 96) {
+          templates.set(key, row)
+        }
+      })
+    }
+    return rows.map(([html]) => html)
+  }
   const htmls = await invoke<string[]>('get_blocks_html', { tab: id, from, count })
   if (id !== docState.curId) return []
   return htmls

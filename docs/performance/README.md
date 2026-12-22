@@ -2,6 +2,12 @@
 
 [项目首页](../../README.md) · [原始记录](v0.4.0-macos.jsonl) · [测试脚本](../../scripts/benchmark-writing.mjs)
 
+## v0.4.1 · 复测方法
+
+本版增加了大文稿分页压缩、滚动预取和后台草稿快照。可运行 `node scripts/benchmark-writing.mjs --edited-distinct` 验证编辑后高差异稿的滚动与正文回读，或用 `--endurance` 测试连续中文输入。请让原生窗口保持可见。测试使用合成组字事件，无法代替真实输入法验收。
+
+以下数据来自 v0.4.0，仅供历史对照。
+
 ## v0.4.0 · macOS 写作窗口
 
 ![三种文稿的启动耗时与滚动时挂载的段落数](long-form.svg)

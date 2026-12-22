@@ -7,13 +7,23 @@
 //! M2 起这里多了一件事：文档要能被编辑，所以持有的是 `Editor`
 //! （源码 + 块索引 + 撤销栈），不是只读的 `Document`。
 
+use crate::doc::{
+    blocks::{meta_of, prose_blocks, BlockIndex},
+    defs::DocDefs,
+    model::Document,
+    pages::{PageEncoder, Pages},
+};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
 use serde::Serialize;
 
 use super::atomic::atomic_write;
-use crate::doc::blocks::BlockMeta;
+use crate::doc::blocks::{BlockKind, BlockMeta};
 use crate::doc::edit::Editor;
+use crate::doc::render::render_block;
 
 /// 块类型编码搬到 `doc::blocks::kind` 了，这里转出一下保持调用点不变。
 pub use crate::doc::blocks::kind;
@@ -24,7 +34,78 @@ pub struct DocMeta {
     pub path: String,
     pub byte_len: u64,
     pub block_count: u32,
-    pub blocks: Vec<BlockMeta>,
+    pub blocks: Vec<OpenBlock>,
+}
+
+/// 在收集时压缩普通段落，避免每段常驻多个空 Vec。序列化的字段名和原有协议一致。
+#[derive(Serialize, Debug)]
+#[serde(untagged)]
+pub enum OpenBlock {
+    Paragraph {
+        kind: u8,
+        lines: u32,
+        chars: u32,
+        est_chars: u32,
+        u16_start: u32,
+        start_line: u32,
+    },
+    Detailed(Box<BlockMeta>),
+    /// 大文稿首次传输使用等步长区间。数量、行数、字符数、估算字数、
+    /// 首项 UTF-16 和行号、两个步长。只合并布局，不复用正文或 DOM。
+    Run([u32; 8]),
+    /// 首开专用，复用先前同种同文块的布局，附当前 UTF-16 起点和行号。
+    Repeat([u32; 3]),
+}
+
+fn push_layout(blocks: &mut Vec<OpenBlock>, meta: BlockMeta) {
+    match OpenBlock::from(meta) {
+        OpenBlock::Paragraph {
+            lines,
+            chars,
+            est_chars,
+            u16_start,
+            start_line,
+            ..
+        } => {
+            if let Some(OpenBlock::Run([count, n, raw, visible, u, l, du, dl])) = blocks.last_mut()
+            {
+                if (*n, *raw, *visible) == (lines, chars, est_chars) {
+                    if *count == 1 {
+                        *du = u16_start - *u;
+                        *dl = start_line - *l;
+                    }
+                    if u16_start - *u == count.saturating_mul(*du)
+                        && start_line - *l == count.saturating_mul(*dl)
+                    {
+                        *count += 1;
+                        return;
+                    }
+                }
+            }
+            blocks.push(OpenBlock::Run([
+                1, lines, chars, est_chars, u16_start, start_line, 0, 0,
+            ]));
+        }
+        other => blocks.push(other),
+    }
+}
+
+impl From<BlockMeta> for OpenBlock {
+    fn from(b: BlockMeta) -> Self {
+        if b.kind == kind::PARAGRAPH && !b.has_media && b.heavy_kind == 0 && b.code_span_count == 0
+        {
+            Self::Paragraph {
+                kind: b.kind,
+                lines: b.lines,
+                chars: b.chars,
+                est_chars: b.est_chars,
+                u16_start: b.u16_start,
+                start_line: b.start_line,
+            }
+        } else {
+            Self::Detailed(Box::new(b))
+        }
+    }
 }
 
 /// 保存结果：路径 + 是否刮掉了 Enter 占位 ZWSP（前端据此重同步块表）。
@@ -46,18 +127,158 @@ pub struct DocSession {
     pub editor: Editor,
     /// `None`：这份文档还没和磁盘上的文件对齐过（新建、还没另存为）。
     stamp: Option<DiskStamp>,
+    // 每个标签独立。以完整源码和块类型验证命中，避免改稿后复用旧 HTML。
+    rendered: RefCell<HashMap<String, (BlockKind, String)>>,
 }
 
 impl DocSession {
+    /// 先验证页内全部行都是普通正文或 ATX 标题，才允许跨页使用独立索引。
+    /// 任一页具有复杂语法或没有安全切分点，回退到整篇解析。
+    pub fn open_indexed(path: &str) -> Result<(Self, DocMeta), String> {
+        let path = canonical_key(path)?;
+        let file = std::fs::File::open(&path).map_err(|e| format!("读取 {path} 失败：{e}"))?;
+        if file.metadata().is_ok_and(|m| m.len() >= 8 * 1024 * 1024) {
+            if let Some(pair) = Self::read_pages(&path, BufReader::with_capacity(65536, file))? {
+                return Ok(pair);
+            }
+        }
+        let session = Self::open(&path)?;
+        let meta = session.layout(true);
+        Ok((session, meta))
+    }
+
+    fn read_pages(path: &str, mut reader: impl BufRead) -> Result<Option<(Self, DocMeta)>, String> {
+        // 扫描、文件指纹、压缩各自按原顺序处理，队列各暂存一页。
+        // 直接传递 String 的所有权，避免指纹计算阻塞压缩或复制正文。
+        std::thread::scope(|scope| {
+            let (tx, rx) = std::sync::mpsc::sync_channel::<String>(1);
+            let (ready, pending) = std::sync::mpsc::sync_channel(1);
+            let fingerprint = scope.spawn(move || {
+                let mut hash = FNV_START;
+                for part in rx {
+                    hash = extend_hash(hash, part.as_bytes());
+                    ready.send(part).map_err(|_| "正文压缩中断")?;
+                }
+                Ok::<_, &str>(hash)
+            });
+            let worker = scope.spawn(move || {
+                let mut pages = Pages::default();
+                let mut encoder = PageEncoder::default();
+                for part in pending {
+                    pages.push(part, &mut encoder);
+                }
+                pages
+            });
+
+            // 单页行表就绪即可读取下一页。元数据分析与读取并行，仍按文件顺序合并。
+            let (layout_tx, layout_rx) = std::sync::mpsc::sync_channel::<(
+                Document,
+                Vec<crate::doc::blocks::Block>,
+                usize,
+                usize,
+                usize,
+            )>(1);
+            let layout = scope.spawn(move || {
+                let mut index = BlockIndex::default();
+                let mut blocks = Vec::new();
+                for (part, local, lines, bytes, u16s) in layout_rx {
+                    for mut b in local {
+                        let mut m = meta_of(&part, &b);
+                        m.start_line += lines as u32;
+                        m.u16_start += u16s as u32;
+                        push_layout(&mut blocks, m);
+                        b.start_byte += bytes;
+                        b.end_byte += bytes;
+                        b.start_line += lines;
+                        b.end_line += lines;
+                        index.blocks.push(b);
+                    }
+                    tx.send(part.into_text()).map_err(|_| "正文分页中断")?;
+                }
+                Ok::<_, &str>((index, blocks))
+            });
+            let mut doc = Document::new("");
+            let mut bytes = 0usize;
+            let mut u16s = 0usize;
+            let mut crlf = false;
+            loop {
+                let mut chunk = Vec::with_capacity(65536 + 1024);
+                loop {
+                    let at = chunk.len();
+                    let n = reader
+                        .by_ref()
+                        .take(262145)
+                        .read_until(b'\n', &mut chunk)
+                        .map_err(|e| format!("读取 {path} 失败：{e}"))?;
+                    if n == 0 {
+                        break;
+                    }
+                    if chunk.len() > 262144 {
+                        return Ok(None);
+                    }
+                    if chunk.len() >= 65536 && matches!(&chunk[at..], b"\n" | b"\r\n") {
+                        break;
+                    }
+                }
+                if chunk.is_empty() {
+                    break;
+                }
+                let chunk =
+                    String::from_utf8(chunk).map_err(|_| format!("{path} 不是合法的 UTF-8"))?;
+                let Some(local) = prose_blocks(&chunk) else {
+                    return Ok(None);
+                };
+                crlf |= chunk.contains("\r\n");
+                let part = Document::from_string(chunk);
+                let lines = doc.line_count() - 1;
+                doc.extend_page(&part, bytes, u16s);
+                let len = part.len();
+                let units = part.byte_to_utf16(len);
+                layout_tx
+                    .send((part, local, lines, bytes, u16s))
+                    .map_err(|_| "段落布局中断")?;
+                bytes += len;
+                u16s += units;
+            }
+            if bytes == 0 {
+                return Ok(None);
+            }
+            drop(layout_tx);
+            let (index, blocks) = layout.join().map_err(|_| "段落布局失败")??;
+            let hash = fingerprint.join().map_err(|_| "文件指纹计算失败")??;
+            let pages = worker.join().map_err(|_| "正文分页失败")?;
+            doc.attach(pages);
+            let stamp = DiskStamp {
+                len: bytes as u64,
+                fp: hash ^ bytes as u64,
+            };
+            let block_count = index.len() as u32;
+            let session = Self {
+                path: path.to_owned(),
+                editor: Editor::from_parts(doc, index, DocDefs::default(), crlf),
+                stamp: Some(stamp),
+                rendered: RefCell::default(),
+            };
+            let meta = DocMeta {
+                path: path.to_owned(),
+                byte_len: bytes as u64,
+                block_count,
+                blocks,
+            };
+            Ok(Some((session, meta)))
+        })
+    }
+
     pub fn open(path: &str) -> Result<Self, String> {
         let path = canonical_key(path)?;
         let bytes = std::fs::read(&path).map_err(|e| format!("读取 {path} 失败：{e}"))?;
-        let text =
-            String::from_utf8(bytes.clone()).map_err(|_| format!("{path} 不是合法的 UTF-8"))?;
+        let stamp = DiskStamp::from_bytes(&bytes);
+        let text = String::from_utf8(bytes).map_err(|_| format!("{path} 不是合法的 UTF-8"))?;
         Ok(Self {
             path,
-            editor: Editor::new(&text),
-            stamp: Some(DiskStamp::from_bytes(&bytes)),
+            editor: Editor::from_string(text),
+            stamp: Some(stamp),
+            rendered: RefCell::default(),
         })
     }
 
@@ -69,6 +290,7 @@ impl DocSession {
             path: String::new(),
             editor: Editor::new(""),
             stamp: None,
+            rendered: RefCell::default(),
         }
     }
 
@@ -85,17 +307,78 @@ impl DocSession {
 
     /// 块元数据（前端算高度用）。
     pub fn meta(&self) -> DocMeta {
+        self.layout(false)
+    }
+
+    fn layout(&self, compact: bool) -> DocMeta {
+        // doc_meta 仍返回独立对象，只有打开文件的两个入口接受压缩格式。
+        // 只保存本轮最多 256 个索引，引用现有条目，不长期持有正文或复制整份缓存。
+        let mut blocks: Vec<OpenBlock> = Vec::with_capacity(self.editor.index.len());
+        let mut layouts = HashMap::<&str, (BlockKind, usize)>::new();
+        let doc = &self.editor.doc;
+        // 含全局定义的块可能随位置改变脚注编号，禁止跨块复用其渲染结果。
+        let compact =
+            compact && self.editor.defs.refs.is_empty() && self.editor.defs.footnotes.is_empty();
+        for block in &self.editor.index.blocks {
+            let src = block.source(doc);
+            if compact && src.len() <= 8192 {
+                if let Some(&(kind, slot)) = layouts.get(src) {
+                    if kind == block.kind {
+                        blocks.push(OpenBlock::Repeat([
+                            slot as u32,
+                            doc.byte_to_utf16(block.start_byte) as u32,
+                            block.start_line as u32,
+                        ]));
+                        continue;
+                    }
+                }
+                if layouts.len() >= 256 {
+                    layouts.clear();
+                }
+                layouts.insert(src, (block.kind, blocks.len()));
+            }
+            blocks.push(meta_of(doc, block).into());
+        }
         DocMeta {
             path: self.path.clone(),
             byte_len: self.editor.doc.len() as u64,
             block_count: self.editor.index.len() as u32,
-            blocks: self.editor.meta_all(),
+            blocks,
         }
     }
 
     /// 渲染 `[from, from + count)` 区间的块。
     pub fn blocks_html(&self, from: usize, count: usize) -> Vec<String> {
-        self.editor.blocks_html(from, count)
+        let ed = &self.editor;
+        // 引用链接与脚注依赖其他块；导出与整篇测量也不挤占视口缓存。
+        if count > 128 || !ed.defs.refs.is_empty() || !ed.defs.footnotes.is_empty() {
+            return ed.blocks_html(from, count);
+        }
+        let mut cache = self.rendered.borrow_mut();
+        ed.index
+            .blocks
+            .iter()
+            .skip(from)
+            .take(count)
+            .map(|block| {
+                let src = block.source(&ed.doc);
+                if src.len() <= 8192 {
+                    if let Some((kind, html)) = cache.get(src) {
+                        if *kind == block.kind {
+                            return html.clone();
+                        }
+                    }
+                }
+                let html = render_block(&ed.doc, block, &ed.defs);
+                if src.len() + html.len() <= 16384 && src.len() <= 8192 {
+                    if cache.len() >= 96 {
+                        cache.clear();
+                    }
+                    cache.insert(src.to_owned(), (block.kind, html.clone()));
+                }
+                html
+            })
+            .collect()
     }
 
     /// **原样写回磁盘**（Model B：磁盘上的字节就是内存里这段文本）。
@@ -190,13 +473,37 @@ pub(crate) fn strip_verbatim(path: &Path) -> String {
     s.into_owned()
 }
 
+const FNV_START: u64 = 0xcbf29ce484222325u64;
+
 fn fingerprint(bytes: &[u8]) -> u64 {
-    let mut hash = 0xcbf29ce484222325u64;
-    for &b in bytes {
-        hash ^= b as u64;
-        hash = hash.wrapping_mul(0x100000001b3);
+    extend_hash(FNV_START, bytes) ^ (bytes.len() as u64)
+}
+
+fn extend_hash(mut hash: u64, bytes: &[u8]) -> u64 {
+    // 保持逐字节 FNV 顺序，减少加载大文件时的迭代与分支开销。
+    const PRIME: u64 = 0x100000001b3;
+    let mut words = bytes.chunks_exact(8);
+    for word in &mut words {
+        let mut n = u64::from_le_bytes(word.try_into().unwrap());
+        macro_rules! step {
+            () => {{
+                hash = (hash ^ (n & 255)).wrapping_mul(PRIME);
+                n >>= 8;
+            }};
+        }
+        step!();
+        step!();
+        step!();
+        step!();
+        step!();
+        step!();
+        step!();
+        hash = (hash ^ n).wrapping_mul(PRIME);
     }
-    hash ^ (bytes.len() as u64)
+    for &b in words.remainder() {
+        hash = (hash ^ b as u64).wrapping_mul(PRIME);
+    }
+    hash
 }
 
 /// 从命令行参数里挑出真实存在的文件路径。
@@ -215,23 +522,209 @@ mod tests {
     use super::*;
 
     #[test]
+    fn 分页指纹与逐字节计算一致() {
+        let data: Vec<u8> = (0..=255).collect();
+        let expected = data.iter().fold(FNV_START, |h, &b| {
+            (h ^ b as u64).wrapping_mul(0x100000001b3)
+        });
+        for i in 0..=data.len() {
+            assert_eq!(
+                extend_hash(extend_hash(FNV_START, &data[..i]), &data[i..]),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn 分页打开与连续全文的索引渲染和撤销一致() {
+        for nl in ["\n", "\r\n"] {
+            let text = (0..3500)
+                .map(|i| format!("第{i}段 **中文** 😀 和 English。{nl}{nl}"))
+                .collect::<String>()
+                + "# 末章"
+                + nl
+                + "最后😀一段";
+            let (mut s, meta) = DocSession::read_pages("test", text.as_bytes())
+                .unwrap()
+                .unwrap();
+            let mut reference = DocSession::empty();
+            reference.path = "test".into();
+            reference.editor = Editor::new(&text);
+            let mut expanded = Vec::new();
+            assert!(meta.blocks.len() < meta.block_count as usize);
+            for block in meta.blocks {
+                match block {
+                    OpenBlock::Run([count, lines, chars, est_chars, u, l, du, dl]) => {
+                        for i in 0..count {
+                            expanded.push(OpenBlock::Paragraph {
+                                kind: kind::PARAGRAPH,
+                                lines,
+                                chars,
+                                est_chars,
+                                u16_start: u + i * du,
+                                start_line: l + i * dl,
+                            });
+                        }
+                    }
+                    other => expanded.push(other),
+                }
+            }
+            let meta = DocMeta {
+                blocks: expanded,
+                ..meta
+            };
+            assert_eq!(
+                serde_json::to_value(&meta).unwrap(),
+                serde_json::to_value(reference.meta()).unwrap()
+            );
+            assert_eq!(s.stamp.as_ref().unwrap().fp, fingerprint(text.as_bytes()));
+            for index in [0, 1701, 3499, 3501] {
+                assert_eq!(s.blocks_html(index, 2), reference.blocks_html(index, 2));
+                let at = reference.editor.meta_all()[index].u16_start + 1;
+                let a = s.editor.edit(at, at, "雨后");
+                let b = reference.editor.edit(at, at, "雨后");
+                assert_eq!(
+                    serde_json::to_value(a).unwrap(),
+                    serde_json::to_value(b).unwrap()
+                );
+            }
+            assert_eq!(s.editor.doc.copy_text(), reference.editor.doc.text());
+            for _ in 0..4 {
+                s.editor.undo().unwrap();
+            }
+            assert_eq!(s.editor.doc.copy_text(), text);
+            for _ in 0..4 {
+                s.editor.redo().unwrap();
+            }
+            assert_eq!(s.editor.doc.text(), reference.editor.doc.text());
+        }
+    }
+
+    #[test]
+    fn 分页遇到特殊结构或超长单行回退且拒绝坏编码() {
+        let prefix = "甲乙丙\n\n".repeat(10000);
+        for tail in [
+            "~~~rust\nlet x=1;\n~~~",
+            "[x]: /link",
+            "|a|\n|-|",
+            "a\rb",
+            "  - 嵌套",
+        ] {
+            let text = format!("{prefix}{tail}");
+            assert!(DocSession::read_pages("test", text.as_bytes())
+                .unwrap()
+                .is_none());
+        }
+        assert!(
+            DocSession::read_pages("test", "中文".repeat(50000).as_bytes())
+                .unwrap()
+                .is_none()
+        );
+        assert!(DocSession::read_pages("test", &b"bad\xff"[..]).is_err());
+    }
+
+    #[test]
+    fn 分页编辑后保存重开并拒绝覆盖外部版本() {
+        let path = std::env::temp_dir().join(format!("mo_pages_{}.md", std::process::id()));
+        let text = "春江潮水。\n\n".repeat(13000);
+        std::fs::write(&path, &text).unwrap();
+        let (mut s, _) = DocSession::read_pages(path.to_str().unwrap(), text.as_bytes())
+            .unwrap()
+            .unwrap();
+        s.editor.edit(1, 1, "测试");
+        s.save().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            text.replacen('春', "春测试", 1)
+        );
+        s.editor.edit(1, 1, "中文");
+        std::fs::write(&path, "另一端").unwrap();
+        assert!(s.save().is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "另一端");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn 滚动缓存不串稿或复用过期的定义() {
+        let mut doc = DocSession::empty();
+        doc.editor = Editor::new("[指向][ref]\n\n正文\n\n正文");
+        assert_eq!(doc.blocks_html(0, 3), doc.editor.blocks_html(0, 3));
+        assert_eq!(doc.rendered.borrow().len(), 2);
+        let end = doc.editor.doc.text().encode_utf16().count() as u32;
+        doc.editor.edit(end, end, "\n\n[ref]: https://example.org");
+        let rows = doc.blocks_html(0, 3);
+        assert!(rows[0].contains("https://example.org"));
+        assert_eq!(rows, doc.editor.blocks_html(0, 3));
+        doc.editor.undo().unwrap();
+        doc.editor.edit(0, 0, "改");
+        assert_eq!(doc.blocks_html(0, 3), doc.editor.blocks_html(0, 3));
+        let text = "正文\n\n".repeat(128);
+        doc.editor = Editor::new(&text);
+        assert_eq!(doc.blocks_html(0, 128), doc.editor.blocks_html(0, 128));
+        assert!(doc.blocks_html(usize::MAX, 1).is_empty());
+    }
+
+    #[test]
+    fn 重复块只复用布局且保留原始坐标() {
+        let mut session = DocSession::empty();
+        session.editor = Editor::new(
+            "## 城市😀\n\n|甲|乙|\n|---|---|\n|一|二|\n\n## 城市😀\n\n|甲|乙|\n|---|---|\n|一|二|",
+        );
+        let compact = session.layout(true);
+        let full = session.editor.meta_all();
+        for (i, item) in full.iter().enumerate().take(4).skip(2) {
+            let OpenBlock::Repeat([slot, pos, line]) = compact.blocks[i] else {
+                panic!("layout not reused")
+            };
+            assert_eq!(slot as usize, i - 2);
+            assert_eq!((pos, line), (item.u16_start, item.start_line));
+        }
+        assert!(session
+            .meta()
+            .blocks
+            .iter()
+            .all(|b| !matches!(b, OpenBlock::Repeat(_))));
+    }
+
+    #[test]
+    fn 首屏段落精简传输保留坐标与特殊块信息() {
+        let session = DocSession {
+            path: String::new(),
+            stamp: None,
+            rendered: RefCell::default(),
+            editor: Editor::new("甲😀\n\n图 ![图](a.png)\n\n含 `code`\n\n# 标题\n"),
+        };
+        let meta = session.meta();
+        let compact = serde_json::to_value(&meta).unwrap();
+        let full = serde_json::to_value(session.editor.meta_all()).unwrap();
+        assert!(std::mem::size_of::<OpenBlock>() < std::mem::size_of::<BlockMeta>() / 2);
+        assert_eq!(
+            compact["blocks"][0],
+            serde_json::json!({
+                "kind": 0, "lines":1,"chars":2,"est_chars":2,"u16_start":0,"start_line":1
+            })
+        );
+        for i in 1..4 {
+            assert_eq!(compact["blocks"][i], full[i]);
+        }
+    }
+
+    #[test]
     fn 打开后能按需渲染指定区间的块() {
         let p = std::env::temp_dir().join("md_editor_files_test.md");
         std::fs::write(&p, "# 标题\n\n正文 **粗体**\n\n- 项一\n- 项二\n").unwrap();
         let s = DocSession::open(p.to_str().unwrap()).unwrap();
         let meta = s.meta();
+        let blocks = serde_json::to_value(&meta.blocks).unwrap();
         assert_eq!(meta.block_count, 3);
-        assert_eq!(meta.blocks[0].kind, kind::H1);
-        assert_eq!(meta.blocks[1].kind, kind::PARAGRAPH);
-        assert_eq!(meta.blocks[2].kind, kind::LIST);
-        assert_eq!(meta.blocks[1].lines, 1);
-        assert!(meta.blocks[1].chars > 0);
+        assert_eq!(blocks[0]["kind"], kind::H1);
+        assert_eq!(blocks[1]["kind"], kind::PARAGRAPH);
+        assert_eq!(blocks[2]["kind"], kind::LIST);
+        assert_eq!(blocks[1]["lines"], 1);
+        assert!(blocks[1]["chars"].as_u64().unwrap() > 0);
         // 块的全局 UTF-16 起点：第 2 块在 "# 标题\n\n" 之后
-        assert_eq!(meta.blocks[0].u16_start, 0);
-        assert_eq!(
-            meta.blocks[1].u16_start,
-            "# 标题\n\n".chars().count() as u32
-        );
+        assert_eq!(blocks[0]["u16_start"], 0);
+        assert_eq!(blocks[1]["u16_start"], "# 标题\n\n".chars().count() as u32);
 
         // 按需渲染：只取第 2 块
         let htmls = s.blocks_html(1, 1);
@@ -260,10 +753,11 @@ mod tests {
         std::fs::write(&p, "alpha\rbeta\r\r# 标题\r\r[c]: http://x\r").unwrap();
         let mut s = DocSession::open(p.to_str().unwrap()).unwrap();
         let meta = s.meta();
+        let blocks = serde_json::to_value(&meta.blocks).unwrap();
         assert_eq!(meta.block_count, 3, "块数不对：{:?}", meta.blocks);
-        assert_eq!(meta.blocks[0].kind, kind::PARAGRAPH);
-        assert_eq!(meta.blocks[1].kind, kind::H1);
-        assert_eq!(meta.blocks[2].kind, kind::REFDEF);
+        assert_eq!(blocks[0]["kind"], kind::PARAGRAPH);
+        assert_eq!(blocks[1]["kind"], kind::H1);
+        assert_eq!(blocks[2]["kind"], kind::REFDEF);
         let htmls = s.blocks_html(0, meta.block_count as usize);
         assert_eq!(htmls.len(), 3);
         assert!(htmls.iter().all(|h| !h.contains("data-sourcepos")));

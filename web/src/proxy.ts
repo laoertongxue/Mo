@@ -69,6 +69,10 @@ export class Proxy {
     let handledEnter = false
     ta.addEventListener('keydown', (e) => {
       handledEnter = false
+      if (this.ime.isComposing) {
+        handledEnter = isEnterKey(e)
+        return
+      }
       if (isEnterKey(e)) enterShift = e.shiftKey
       if (h.onKey?.(e)) {
         handledEnter = isEnterKey(e)
@@ -100,12 +104,15 @@ export class Proxy {
 
   /** 换块：直接换内容（不在组字期才安全，调用方自己判断）。 */
   setValue(value: string, sel: number) {
-    this.ta.value = value
-    this.ta.setSelectionRange(sel, sel)
+    if (!this.ime.writeBack(value)) return
+    if (this.ta.selectionStart !== sel || this.ta.selectionEnd !== sel) this.ta.setSelectionRange(sel, sel)
   }
 
   /** 把光标矩形换算成 overlay 内的坐标，贴上去（代理 textarea = 候选窗锚点）。 */
   place(rect: DOMRect, host: DOMRect) {
+    // WKWebView 在 marked text 存在时移动代理框，可能把未选的拼音提前提交。
+    // 即使输入法首键触发布局变化，也维持组字前最后一次实际落点。
+    if (this.ime.isComposing && this.ta.style.left && document.documentElement.classList.contains('md-webkit')) return
     const x = rect.left - host.left
     const y = rect.top - host.top
     this.ta.style.left = `${x}px`

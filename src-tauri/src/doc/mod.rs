@@ -3,6 +3,7 @@ pub mod defs;
 pub mod edit;
 pub mod highlight;
 pub mod model;
+pub(crate) mod pages;
 pub mod render;
 
 /// 增量定义表 vs 整篇重扫的差分 fuzz（只在测试里编译）。

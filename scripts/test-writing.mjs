@@ -6,9 +6,15 @@ import { join } from 'node:path'
 import { createServer } from 'vite'
 
 if (process.platform !== 'darwin') throw Error('本测试使用 macOS 的 Tauri WebKit 窗口')
+// 可选的原生输入法验收。仅在隔离的测试文档内观察可信事件。
+const manualIme = process.argv.includes('--manual-ime')
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'mo-writing-')))
 const doc = join(home, 'native.md')
-writeFileSync(doc, '# 临时文档\n\n原生编辑回归。')
+const big = join(home, 'paged.md')
+const middle = '天光刚亮，沿河的石阶还湿着。'.repeat(18)
+const pagedSource = '春😀江\n\n' + Array.from({length:12000}, (_,i) => '第'+i+'段 '+middle+'\n\n').join('') + '末段😀完'
+if (!manualIme) writeFileSync(big, pagedSource)
+writeFileSync(doc, manualIme ? '春江潮水。' : '# 临时文档\n\n原生编辑回归。')
 let server, child, timeout
 try {
   // 单独的应用标识防止单实例插件把临时文档转发到用户正在写作的窗口。
@@ -18,7 +24,7 @@ try {
     env: { ...process.env, TAURI_CONFIG: JSON.stringify(config) },
   })
   const { promise: result, resolve, reject } = Promise.withResolvers()
-  timeout = setTimeout(() => reject(Error('原生编辑回归超时')), 90000)
+  timeout = setTimeout(() => reject(Error('原生编辑回归超时')), manualIme ? (process.argv.includes('--repeat-ime') ? 1800000 : 300000) : 90000)
   server = await createServer({
     server: { host: 'localhost', port: 1420, strictPort: true, hmr: false },
     plugins: [
@@ -26,8 +32,10 @@ try {
         name: 'native-writing',
         enforce: 'pre',
         transform(code, id) {
+          if (manualIme && id.endsWith('/web/src/main.ts'))
+            return code + `\nimport('/test/native-ime.js').then(m => m.checkIme(${JSON.stringify(doc)}, ${process.argv.includes('--repeat-ime') ? 3 : 1}))`
           if (id.endsWith('/web/src/main.ts'))
-            return code + `\nimport('/test/native-writing.js').then(m => m.runWritingTests(${JSON.stringify(doc)}))`
+            return code + `\nimport('/test/native-writing.js').then(m => m.runWritingTests(${JSON.stringify(doc)}, ${JSON.stringify(big)}))`
         },
         configureServer(vite) {
           vite.middlewares.use('/writing-result', (req, res) => {
@@ -57,16 +65,19 @@ try {
     }),
   ])
   console.log(log)
-  if (
+  if (manualIme) {
+    if (log !== 'PASS native IME commit, undo, redo, cancel') throw Error('输入法验收未通过')
+  } else if (
     !log.includes('PASS save close reopen') ||
     log.includes('FAIL') ||
-    readFileSync(doc, 'utf8') !== expected()
+    readFileSync(doc, 'utf8') !== expected() ||
+    readFileSync(big, 'utf8') !== pagedSource.replace('春😀江','春😀雨后江').replace('末段😀完','末段😀终完')
   ) {
     throw Error('编辑器回归未通过')
   }
 } finally {
   clearTimeout(timeout)
-  if (child?.pid && child.exitCode === null) {
+  if (child?.pid && child.exitCode === null && child.signalCode === null) {
     const exit = new Promise((resolve) => child.once('exit', resolve))
     child.kill()
     await exit

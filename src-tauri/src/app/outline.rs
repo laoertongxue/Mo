@@ -32,6 +32,38 @@ pub struct OutlineItem {
 
 /// 扫出文档里所有标题，按文档顺序返回。
 pub fn outline_doc(editor: &Editor) -> Vec<OutlineItem> {
+    // 大纲只依赖标题。普通 ATX 标题可独立解析，避免为开着的大纲再构建全文 AST。
+    // Setext 和可能依赖全文定义的标题仍按整篇上下文取值。
+    let mut items = Vec::new();
+    for (i, b) in editor.index.blocks.iter().enumerate() {
+        let BlockKind::Heading(level) = b.kind else {
+            continue;
+        };
+        let src = b.source(&editor.doc);
+        if !src.starts_with('#') || src.contains('[') || src.contains('\n') {
+            return outline_full(editor);
+        }
+        let arena = Arena::new();
+        let root = parse_document(&arena, src, &crate::doc::options());
+        let Some(heading) = root.first_child() else {
+            return outline_full(editor);
+        };
+        if !matches!(&heading.data.borrow().value, NodeValue::Heading(h) if h.level == level) {
+            return outline_full(editor);
+        }
+        let mut text = String::new();
+        collect_visible_text(heading, src, &TextIndex::new(src), &mut text);
+        items.push(OutlineItem {
+            block: i as u32,
+            level,
+            text: collapse_ws(&text),
+            u16_start: editor.doc.byte_to_utf16(b.start_byte) as u32,
+        });
+    }
+    items
+}
+
+fn outline_full(editor: &Editor) -> Vec<OutlineItem> {
     // 整篇解析一次：引用式链接 / 脚注引用的编号要文档级上下文才正确。
     let arena = Arena::new();
     let source = editor.doc.text();
@@ -57,9 +89,9 @@ pub fn outline_doc(editor: &Editor) -> Vec<OutlineItem> {
             continue;
         }
         let text = headings
-            .iter()
-            .find(|(line, _)| *line == b.start_line)
-            .map(|(_, t)| t.clone())
+            .binary_search_by_key(&b.start_line, |(line, _)| *line)
+            .ok()
+            .map(|at| std::mem::take(&mut headings[at].1))
             .unwrap_or_default();
         out.push(OutlineItem {
             block: i as u32,
@@ -294,6 +326,25 @@ fn collapse_ws(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 只解析标题与全文大纲一致() {
+        for src in [
+            "正文\n\n# 标题 **强调**\n\n另段\n\n## 二级 😀\n",
+            "  # 缩进 &amp; `代码` ###\r\n\r\n普通中文",
+            "# [[链接|别名]]\n\n## [引用][x]\n\n[x]: /example\n",
+            "# 脚注[^1]\n\n[^1]: 注释\n",
+            "标题\n---\n\n正文",
+            "只有正文",
+        ] {
+            let editor = Editor::new(src);
+            assert_eq!(
+                serde_json::to_value(outline_doc(&editor)).unwrap(),
+                serde_json::to_value(outline_full(&editor)).unwrap(),
+                "{src:?}"
+            );
+        }
+    }
 
     #[test]
     fn 标题按级别列出() {

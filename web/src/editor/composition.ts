@@ -74,8 +74,11 @@ export function syncProxyFont(blk: HTMLElement, src: string, off: number): void 
   if (!host) host = fallbackCaretElement(blk, off) ?? deepestSrcEl(blk, off) ?? blk
   const cs = getComputedStyle(host)
   const font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize}/${cs.lineHeight} ${cs.fontFamily}`
-  proxy.ta.style.font = font
-  proxy.ta.style.letterSpacing = cs.letterSpacing
+  // 搜狗在 WKWebView 持有 marked text 时，保持原生输入框的排版和锚点不变。
+  if (!proxy.ime.isComposing || !document.documentElement.classList.contains('md-webkit')) {
+    proxy.ta.style.font = font
+    proxy.ta.style.letterSpacing = cs.letterSpacing
+  }
   preeditEl.style.font = font
   preeditEl.style.letterSpacing = cs.letterSpacing
 }

@@ -83,10 +83,7 @@ export async function gotoTab(id: string): Promise<void> {
   updateDocStats()
   library.setActive(docState.docPath)
   updateCrumb()
-  void refreshLibrary()
-  void refreshOutline()
   applyFocusMark()
-  if (configState.prefs.showSidebar && configState.prefs.sidebarTab === 'backlinks') void refreshBacklinks()
   if (srcModeOn) {
     const raw = await invoke<string>('get_document_text', { tab: id })
     if (stale()) return
@@ -124,6 +121,15 @@ export async function gotoTab(id: string): Promise<void> {
     if (stale()) return
   }
   if (switched && !target.blocks.length && !srcModeOn && !editorState.wholeDoc) beginEmptyEdit()
+  // 首屏和输入框先就位。让浏览器有机会绘制，再启动可能昂贵的目录扫描。
+  // 冷启动时 applyPrefs 已负责首次大纲，避免重复渲染。
+  const refreshDock = welcomeState.shellReady
+  requestAnimationFrame(() => {
+    if (stale()) return
+    void refreshLibrary()
+    if (refreshDock) void refreshOutline()
+    if (configState.prefs.showSidebar && configState.prefs.sidebarTab === 'backlinks') void refreshBacklinks()
+  })
   // 切回一个全选态的标签：重新画全选带并藏掉光标。
   applyFocusMark()
   drawCaret()

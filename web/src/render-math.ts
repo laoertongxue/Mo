@@ -13,10 +13,13 @@
  * 定界符 `$` / `$$` 已经被 comrak 剥掉了；下面仍做一次防御性剥离
  * （raw HTML 里的 `$…$` 是带着定界符进来的）。
  */
-import katex from 'katex'
+// 保留导出需要的样式，仅在有数学内容时加载排版引擎。
+let katex: typeof import('katex').default
 import 'katex/dist/katex.min.css'
 
 /** 已增强过的节点（幂等靠它，避免重复套娃）。 */
+// 只缓存公式排版，与每个挂载点自己的 data-src 和选区隔离。
+const formulaHtml = new Map<string, string>()
 const DONE = 'data-md-enhanced'
 
 /** 围栏代码块形式的数学（comrak 的 ```math；用户也可能写 ```katex）。 */
@@ -51,11 +54,20 @@ function build(tex: string, display: boolean, old: Element | null): HTMLElement 
   const src = old?.getAttribute('data-src')
   if (src) el.setAttribute('data-src', src)
   try {
-    el.innerHTML = katex.renderToString(tex, {
-      displayMode: display,
-      throwOnError: false,
-      output: 'html',
-    })
+    const key = (display ? 'D' : 'I') + tex
+    let html = formulaHtml.get(key)
+    if (html === undefined) {
+      html = katex.renderToString(tex, {
+        displayMode: display,
+        throwOnError: false,
+        output: 'html',
+      })
+      if (tex.length < 2048 && html.length < 16384) {
+        if (formulaHtml.size >= 48) formulaHtml.delete(formulaHtml.keys().next().value!)
+        formulaHtml.set(key, html)
+      }
+    }
+    el.innerHTML = html
   } catch {
     // 理论上 throwOnError:false 不会抛；真抛了就退回原始文本，绝不把异常抛给调用方
     el.textContent = tex
@@ -65,6 +77,8 @@ function build(tex: string, display: boolean, old: Element | null): HTMLElement 
 
 /** 把 root 里的数学公式渲染成 KaTeX。幂等：重复调用不会重复渲染。 */
 export async function renderMath(root: HTMLElement): Promise<void> {
+  if (!root.querySelector(FENCED + ', [data-math-style]') && !root.textContent?.includes('$')) return
+  if (!katex) katex = (await import('katex')).default
   // 1) 围栏代码块（```math / ```katex）：连 `<pre>` 一起换掉
   for (const code of root.querySelectorAll<HTMLElement>(FENCED)) {
     if (code.hasAttribute(DONE)) continue

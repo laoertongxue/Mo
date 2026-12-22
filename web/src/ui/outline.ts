@@ -30,6 +30,7 @@ export function createOutlinePanel(onPick: (block: number) => void, onClose: () 
   el.appendChild(list)
   const rows: { block: number; el: HTMLElement }[] = []
 
+  let current: HTMLElement | undefined
   return {
     el,
     toggle(): void {
@@ -43,20 +44,28 @@ export function createOutlinePanel(onPick: (block: number) => void, onClose: () 
     },
     /** 高亮当前块之前最近的一级标题。 */
     setCurrent(block: number): void {
-      let cur = -1
-      for (let i = 0; i < rows.length; i++) {
-        if (rows[i].block <= block) cur = i
-        else break
+      // 标题已按块序排列。连续输入通常仍在同一章节，不逐行写 class 和 ARIA。
+      let lo = 0
+      let hi = rows.length
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1
+        if (rows[mid].block <= block) lo = mid + 1
+        else hi = mid
       }
-      rows.forEach((r, i) => {
-        const on = i === cur
-        r.el.classList.toggle('cur', on)
-        if (on) r.el.setAttribute('aria-current', 'location')
-        else r.el.removeAttribute('aria-current')
-      })
+      const next = rows[lo - 1]?.el
+      if (next === current) return
+      current?.classList.remove('cur')
+      current?.removeAttribute('aria-current')
+      next?.classList.add('cur')
+      next?.setAttribute('aria-current', 'location')
+      current = next
     },
     /** 填大纲：每项 {level, text, block}。 */
     setItems(items: { level: number; text: string; block: number }[]): void {
+      if (items.length && items.length === rows.length && items.every((item, i) =>
+        rows[i].block === item.block && rows[i].el.title === item.text &&
+        rows[i].el.dataset.level === String(item.level))) return
+      current = undefined
       list.textContent = ''
       rows.length = 0
       count.textContent = items.length ? `${items.length} 项` : ''
