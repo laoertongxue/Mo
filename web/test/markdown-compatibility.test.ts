@@ -4,7 +4,7 @@ import {
   isHtmlTable, tableMerge, tableSetColWidth, tableColWidths, tableInsertColAt,
   tableRowCount, withImageWidth, imageWidths,
 } from '../src/markup-edit.ts'
-import { editImage } from '../src/editor/image-tools.ts'
+import { editImage, imageKey } from '../src/editor/image-tools.ts'
 
 test('向右、向下和反向框选都按阅读顺序保留各格内容，重复文字也保留', () => {
   const src = '| 甲 | 乙 | 丙 |\n| :---: | --- | --- |\n| **原文** | 原文 | 旁列 |\n| | [附件](a.pdf "下载") | 末格 |'
@@ -57,4 +57,16 @@ test('图片转 HTML 后转义竖线不破坏表格，同路径前一张、标�
   assert.equal(next, src.replace('![乙\\|丙](a.png "A\\|B")', '<img src="a.png" alt="乙&#124;丙" title="A&#124;B" width="240">'))
   assert.deepEqual(imageWidths(next), [{ url: 'a.png', width: 240 }])
   assert.ok(tableMerge(next, 1, 0, 1, 1).includes('<a href="a.png">附件</a>'))
+})
+
+test('中文相对图片和 URL 转义指向同一图片，缩放只改命中的那一次', () => {
+  const encoded = './%E5%9B%BE%201.png'
+  assert.equal(imageKey(encoded), './图 1.png')
+  assert.equal(imageKey('%25E5.png'), '%E5.png')
+  for (const url of ['%2e%2e/a', 'a%2Fb', '%xx', 'a%5cb', 'https://example.org/a%20b']) {
+    assert.equal(imageKey(url), url)
+  }
+  const raw = '![甲](<./图 1.png>) ![乙](' + encoded + ' "标题")'
+  assert.equal(editImage(raw, encoded, 1, x => withImageWidth(x, '', 240)),
+    '![甲](<./图 1.png>) <img src="' + encoded + '" alt="乙" title="标题" width="240">')
 })

@@ -717,7 +717,8 @@ const DOCX_IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg"];
 /// 都做 canonicalize，确认真实路径仍在文档目录内（符号链接逃逸会被拦下），
 /// 最后要求请求路径与真实文件都在图片扩展名白名单内。
 fn resolve_image(doc_dir: &Path, url: &str) -> Option<PathBuf> {
-    let url = url.trim();
+    let decoded = super::media::local_image_url(url.trim());
+    let url = decoded.as_ref();
     if url.is_empty() || url.contains("..") || url.contains('\0') {
         return None;
     }
@@ -1030,6 +1031,10 @@ mod tests {
             "相对路径图片应嵌入"
         );
         assert!(zip_contains(&embedded, b"PNG-INSIDE-A"));
+
+        std::fs::write(doc_dir.join("图 1.png"), b"PNG-LOCAL-ENCODED").unwrap();
+        let encoded = export_docx("![图](%E5%9B%BE%201.png)", &doc_dir);
+        assert!(zip_contains(&encoded, b"PNG-LOCAL-ENCODED"));
 
         // 绝对路径（外部 .txt/.png）、`..` 穿越、网络/data URL，全部拒绝。
         let mut cases = vec![

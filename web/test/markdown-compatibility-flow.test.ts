@@ -1,3 +1,4 @@
+import { imageKey } from '../src/editor/image-tools.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { stripTypeScriptTypes } from 'node:module'
@@ -48,7 +49,7 @@ function editor(raw: string) {
     clearSpan: noop, placeProxySel: noop, syncSourceView: () => { c.split = editorState.activeRaw },
     window: new EventTarget(), document: { createElement: () => new Element(), getElementById: () => null },
     HTMLElement: Element, HTMLTableCellElement: Element, tableCellGridPos: () => ({ col: 0, colspan: 1 }),
-    columnWidthChange, imageWidthChange, rewritePrompts, isHtmlTable, calls, prompts,
+    columnWidthChange, imageWidthChange, rewritePrompts, isHtmlTable, imageKey, calls, prompts,
     answer: () => true,
     askInApp: async (message: string) => {
       assert.ok(message.includes('撤销'))

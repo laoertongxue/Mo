@@ -2359,6 +2359,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "objc2-web-kit",
+ "percent-encoding",
  "quick-xml 0.41.0",
  "regex",
  "reqwest 0.12.28",

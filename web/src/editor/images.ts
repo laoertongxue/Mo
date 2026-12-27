@@ -7,7 +7,7 @@ import { tid } from '../documents/session'
 import { invoke } from '@tauri-apps/api/core'
 import type { SavedImage } from '../app/types'
 import { configState } from '../settings/preferences'
-import { editImage, changeImagePath } from './image-tools'
+import { editImage, changeImagePath, imageKey } from './image-tools'
 import { readOnly } from './modes'
 import { renderStats, reportFailure } from '../app/status'
 
@@ -54,7 +54,8 @@ export function selectImage(img: HTMLImageElement): void {
 
 export function imageOccurrence(img: HTMLImageElement, url: string): number {
   const images = img.closest('.blk')?.querySelectorAll('img') ?? []
-  return [...images].filter((el) => (el.dataset.rel || el.getAttribute('src')) === url).indexOf(img)
+  const key = imageKey(url)
+  return [...images].filter(el => imageKey(el.dataset.rel || el.getAttribute('src') || '') === key).indexOf(img)
 }
 
 export async function copyImagePath(url: string): Promise<void> {
@@ -113,11 +114,11 @@ export function applyImageWidths(el: HTMLElement, src: string): void {
   const paths = images.map((img) => img.dataset.rel || img.getAttribute('src') || '')
   const seen = new Map<string, number>()
   images.forEach((img, i) => {
-    const rel = paths[i]!
+    const rel = imageKey(paths[i]!)
     if (!rel) return
     const occurrence = seen.get(rel) ?? 0
     seen.set(rel, occurrence + 1)
-    editImage(src, rel, occurrence, (token) => {
+    editImage(src, paths[i]!, occurrence, (token) => {
       const width = imageWidths(token)[0]?.width
       if (width) img.style.width = `${width}px`
       const suffix = img.nextSibling

@@ -83,11 +83,35 @@ pub fn read_image_in_doc(doc_path: &str, src: &str) -> Result<Vec<u8>, String> {
     std::fs::read(&path).map_err(|e| format!("读取图片失败：{e}"))
 }
 
+/// Markdown 渲染器把中文、空格等转为 URL 转义。只解一层 UTF-8，
+/// 不把转义的分隔符或盘符变成路径结构，解码后仍需通过原有目录校验。
+pub(super) fn local_image_url(src: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    if !src.contains('%') {
+        return Cow::Borrowed(src);
+    }
+    let Ok(decoded) = percent_encoding::percent_decode_str(src).decode_utf8() else {
+        return Cow::Borrowed(src);
+    };
+    if decoded
+        .matches(['/', '\\', ':', '\0'])
+        .ne(src.matches(['/', '\\', ':', '\0']))
+        || decoded
+            .split(['/', '\\'])
+            .zip(src.split(['/', '\\']))
+            .any(|(part, original)| part != original && matches!(part, "." | ".."))
+    {
+        return Cow::Borrowed(src);
+    }
+    decoded
+}
+
 fn image_path_in_doc(doc_path: &str, src: &str) -> Result<PathBuf, String> {
     if doc_path.trim().is_empty() {
         return Err("文档还没保存，先存盘再显示本地图片".to_string());
     }
-    let src = src.trim();
+    let decoded = local_image_url(src.trim());
+    let src = decoded.as_ref();
     if src.is_empty() || src.contains('\0') {
         return Err("图片路径无效".to_string());
     }
@@ -307,6 +331,31 @@ mod tests {
         assert_eq!(std::fs::read(d.join(&b.rel_path)).unwrap(), b"BBB");
 
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn local_images_accept_encoded_names_without_changing_path_structure() {
+        let dir = tmp_dir("encoded");
+        let doc = dir.join("稿.md");
+        std::fs::write(dir.join("图 1.png"), b"PNG").unwrap();
+        for src in ["图 1.png", "%E5%9B%BE%201.png", "./%E5%9B%BE%201.png"] {
+            assert_eq!(
+                read_image_in_doc(doc.to_str().unwrap(), src).unwrap(),
+                b"PNG"
+            );
+        }
+        assert_eq!(local_image_url("a%2520b.png"), "a%20b.png");
+        for src in [
+            "%2e%2e/other.png",
+            "%2fetc",
+            "x%5cy",
+            "c%3Afoo",
+            "%00",
+            "%FF",
+        ] {
+            assert_eq!(local_image_url(src), src);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

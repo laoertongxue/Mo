@@ -45,8 +45,23 @@ export function mapImages(src: string, edit: (token: string, info: ImageInfo) =>
   })
 }
 
+// 渲染后的 src 和源文稿可能分别是编码及未编码的同一路径。
+// 只用于匹配，避免改写原始链接或误选同段的另一张图。
+export function imageKey(url: string): string {
+  if (!url.includes('%') || /^(?:[a-z][a-z0-9+.-]+:|\/\/)/i.test(url)) return url
+  try {
+    const decoded = decodeURIComponent(url.replace(/%(?![0-9a-f]{2})/gi, '%25'))
+    const parts = url.split(/[\\/]/)
+    if (/%(?:2f|5c|3a|00)/i.test(url) || decoded.split(/[\\/]/).some((part, i) => parts[i] !== part && (part === '.' || part === '..'))) return url
+    return decoded
+  } catch {
+    return url
+  }
+}
+
 export function editImage(src: string, url: string, occurrence: number, edit: (image: string) => string): string {
-  return mapImages(src, (token, info) => info.url === url && occurrence-- === 0 ? edit(token) : token)
+  const key = imageKey(url)
+  return mapImages(src, (token, info) => imageKey(info.url) === key && occurrence-- === 0 ? edit(token) : token)
 }
 
 export function changeImagePath(token: string, path: string): string {
