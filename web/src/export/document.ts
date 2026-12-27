@@ -142,7 +142,9 @@ export async function preparePrintStage(): Promise<{ stage: HTMLElement; cleanup
   const head = document.createElement('header')
   head.className = 'pdf-head'
   head.textContent = title
-  stage.prepend(head)
+  // 首段已经显示同名一级标题时，不再把文件名重复排在标题上方。
+  const firstHeading = stage.querySelector(':scope > .blk:first-child > h1')
+  if (firstHeading?.textContent?.trim() !== title) stage.prepend(head)
   const items = await invoke<OutlineItem[]>('outline_document', { tab: tid() }).catch(() => [] as OutlineItem[])
   check()
   const scrollTop = scroller.scrollTop
@@ -169,6 +171,26 @@ export async function preparePrintStage(): Promise<{ stage: HTMLElement; cleanup
     throw e
   }
   return { stage, cleanup }
+}
+
+// WebKit 的原生打印可能在两个 flow-root 之间忽略 break-after。
+// 只把标题和短首段作为一组，长段和媒体仍允许各自分页。
+export function groupPrintHeadings(stage: HTMLElement) {
+  const pairs: [HTMLElement, HTMLElement][] = []
+  for (const block of stage.querySelectorAll<HTMLElement>(':scope > .blk')) {
+    if (!block.firstElementChild?.matches('h1,h2,h3,h4,h5,h6')) continue
+    const next = block.nextElementSibling
+    if (!(next instanceof HTMLElement) || !next.matches('.blk') ||
+        next.childElementCount !== 1 || !next.firstElementChild?.matches('p') ||
+        next.querySelector('img,svg,video,canvas') || block.offsetHeight + next.offsetHeight > 240) continue
+    pairs.push([block, next])
+  }
+  for (const [heading, lead] of pairs) {
+    const group = document.createElement('div')
+    group.className = 'print-heading-group'
+    heading.before(group)
+    group.append(heading, lead)
+  }
 }
 
 export async function printDocument(): Promise<boolean> {
@@ -199,6 +221,7 @@ export async function printDocument(): Promise<boolean> {
       printTitle = (t.path || '未命名').split(/[\\/]/).pop()?.replace(/\.(md|markdown|mdown|mkd)$/i, '') || '未命名'
       document.title = printTitle
       document.documentElement.dataset.nativePrint = '1'
+      groupPrintHeadings(prep.stage)
       await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())))
       check()
       if (!prep.stage.getClientRects().length || prep.stage.offsetHeight < 1) {

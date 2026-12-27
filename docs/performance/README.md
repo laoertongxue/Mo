@@ -2,7 +2,7 @@
 
 [项目首页](../../README.md) · [原始记录](v0.4.0-macos.jsonl) · [测试脚本](../../scripts/benchmark-writing.mjs)
 
-## 0.5.0 Beta 1
+## 0.5.0 Beta 2
 
 正文预挂载和 Mermaid 渲染分开调度。以下数据来自早期构建，可用于了解测量方法，不能代表 Beta 安装包的资源占用。
 

@@ -10,6 +10,17 @@ if (!media) {
   // 模拟不了就判失败，而不是用恒真结果冒充三条真实断言
   ok('reduced-motion emulated', false, 'skip: this Chrome run does not emulate reduce')
 } else {
+  const scroller = document.createElement('div')
+  scroller.id = 'scroller'
+  scroller.className = 'welcome-hidden'
+  scroller.innerHTML = '<div id="overlay"><textarea class="md-proxy"></textarea></div>'
+  document.body.append(scroller)
+  const proxy = scroller.querySelector('textarea')
+  ok('welcome hides editor', getComputedStyle(proxy).visibility === 'hidden')
+  scroller.classList.remove('welcome-hidden')
+  proxy.focus()
+  ok('new document accepts focus synchronously', document.activeElement === proxy)
+  scroller.remove()
   const caret = getComputedStyle(document.querySelector('.md-caret'))
   const chev = getComputedStyle(document.querySelector('.tree-chev'))
   ok('prefers-reduced-motion is active', media)

@@ -4,7 +4,7 @@
 
 ## 版本与发布
 
-当前开发版本为 **0.5.0-beta.1**。应用版本同时记录在 package.json、package-lock.json、src-tauri/Cargo.toml、src-tauri/Cargo.lock 和 src-tauri/tauri.conf.json。推送版本标签前请确保五处一致。
+当前开发版本为 **0.5.0-beta.2**。应用版本同时记录在 package.json、package-lock.json、src-tauri/Cargo.toml、src-tauri/Cargo.lock 和 src-tauri/tauri.conf.json。推送版本标签前请确保五处一致。
 
 发布标签采用 v 加完整版本号。带连字符的预发布标签生成 GitHub Pre-release，保留稳定版的 Latest 指向。操作前将说明写入 `docs/releases/<标签>.md`。工作流校验六个安装包并生成 SHA256SUMS.txt，签名状态随构建结果写入发布页。仅推送 main 会触发 CI。
 

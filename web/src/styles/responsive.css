@@ -73,6 +73,8 @@ html[data-platform='macos'] .settings-page-head {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+  /* 首页隐藏正文时只改变可见性。即使 0.01ms 的过渡也会让 WebKit 拒绝首键焦点。 */
+  #scroller, #overlay, .md-proxy { transition-property: none !important; }
   .md-caret { animation: none !important; opacity: 1 !important; }
   .tree-chev { transition: none !important; }
 }

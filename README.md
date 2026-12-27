@@ -4,7 +4,7 @@
 
 墨是一款为中文写作设计的开源 Markdown 编辑器，支持 macOS、Windows 和 Linux。直接在排好版的正文里写作，光标移入加粗、链接等内容时再查看标记。保存后仍是本地的 `.md` 文件。
 
-[下载稳定版](https://github.com/laoertongxue/Mo/releases/latest) · [试用 0.5.0 Beta 1](https://github.com/laoertongxue/Mo/releases/tag/v0.5.0-beta.1) · [使用指南](docs/guide.md) · [反馈问题](https://github.com/laoertongxue/Mo/issues)
+[下载稳定版](https://github.com/laoertongxue/Mo/releases/latest) · [试用 0.5.0 Beta 2](https://github.com/laoertongxue/Mo/releases/tag/v0.5.0-beta.2) · [使用指南](docs/guide.md) · [反馈问题](https://github.com/laoertongxue/Mo/issues)
 
 ![墨的写作界面，左侧是书架，右侧是章节大纲](docs/screenshot.png)
 
@@ -28,7 +28,7 @@
 
 ## 下载和安装
 
-[稳定版](https://github.com/laoertongxue/Mo/releases/latest)适合日常使用。[Beta 1 更新说明](docs/releases/v0.5.0-beta.1.md)列出本轮改动与已知限制。测试版可能与稳定版共用设置或覆盖安装，试用前请备份文稿。
+[稳定版](https://github.com/laoertongxue/Mo/releases/latest)适合日常使用。[Beta 2 更新说明](docs/releases/v0.5.0-beta.2.md)列出本轮改动与已知限制。测试版可能与稳定版共用设置或覆盖安装，试用前请备份文稿。
 
 | 系统 | 选择安装包 |
 | --- | --- |
@@ -36,7 +36,7 @@
 | Windows x64 | EXE 可选择快捷方式、文件关联与右键菜单，也提供 MSI |
 | Linux amd64 | Debian 和 Ubuntu 可用 DEB，其他发行版可试用 AppImage |
 
-请以对应发布页的签名说明和 `SHA256SUMS.txt` 为准。未公证的 macOS 应用可能被系统阻止，未签名的 Windows 安装包可能出现安全提示。升级前请先保存文稿，选择与原安装方式一致的格式。
+请以对应发布页的签名说明和 `SHA256SUMS.txt` 为准。本次 macOS 测试包未公证，浏览器下载后系统可能阻止首次打开，未签名的 Windows 安装包可能出现安全提示。升级前请先保存文稿，选择与原安装方式一致的格式。
 
 ## 本地数据与长文
 
@@ -46,7 +46,9 @@
 
 ## 版本记录
 
-**v0.5.0-beta.1**　改进中文输入、文稿保护、Markdown 往返编辑和四种导出格式。[查看详情](docs/releases/v0.5.0-beta.1.md)
+**[v0.5.0-beta.2](docs/releases/v0.5.0-beta.2.md)**　修复从欢迎页新建后偶尔无法立即输入的问题。PDF 和 HTML 不再重复显示同名标题，打印时勾选状态更清楚，macOS 的短首段尽量随标题一起分页。
+
+**[v0.5.0-beta.1](docs/releases/v0.5.0-beta.1.md)**　改进中文输入、文稿保护、Markdown 往返编辑和四种导出格式。
 
 以下为历史记录，见 [GitHub Releases](https://github.com/laoertongxue/Mo/releases)。
 

@@ -1,6 +1,15 @@
 # 墨 · 使用指南
 
-[返回首页](../README.md) · [Beta 1 变化与限制](releases/v0.5.0-beta.1.md) · [下载与校验](https://github.com/laoertongxue/Mo/releases)
+[返回首页](../README.md) · [Beta 2 变化与限制](releases/v0.5.0-beta.2.md) · [下载与校验](https://github.com/laoertongxue/Mo/releases)
+
+## Beta 2 的四处变化
+
+- 开启系统「减弱动态效果」后，从欢迎页选择「新建文档」即可直接输入。
+- 文件名与首个一级标题相同时，PDF 和 HTML 只显示一次标题。不同名时保留文件名页眉。
+- 打印任务清单时，已完成项使用深色勾号，即使不打印背景也能辨认。
+- macOS 打印和存储为 PDF 时，短首段会尽量与小标题留在同一页。长段和媒体仍可独立分页。
+
+macOS 测试包尚未公证，系统可能阻止首次打开。安装前请阅读[发布页](https://github.com/laoertongxue/Mo/releases/tag/v0.5.0-beta.2)的签名说明并备份文稿。
 
 ## 第一次使用
 

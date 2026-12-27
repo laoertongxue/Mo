@@ -11,7 +11,7 @@ import { saveTab } from '/src/documents/save.ts'
 import { doUndo, doRedo } from '/src/editor/history.ts'
 import { runInline } from '/src/editor/formatting.ts'
 import { selectAll } from '/src/editor/select-all.ts'
-import { preparePrintStage } from '/src/export/document.ts'
+import { groupPrintHeadings, preparePrintStage } from '/src/export/document.ts'
 import { cases } from './markdown-fixtures.mjs'
 import { configState } from '/src/settings/preferences.ts'
 import { applyAutosave } from '/src/documents/drafts.ts'
@@ -70,6 +70,22 @@ async function edit() {
     await applyDocumentText(t, text)
     await e.v.whenSettled()
     await activate(0, 0)
+  }
+  const fileTitle = t.path.split('/').pop().replace(/\.md$/i, '')
+  for (const title of [fileTitle, '另一标题']) {
+    await reset('# ' + title + '\n\n正文')
+    const prep = await preparePrintStage()
+    try {
+      ck('heading remains ' + title, prep.stage.querySelector('h1')?.textContent === title)
+      groupPrintHeadings(prep.stage)
+      const group = prep.stage.querySelector('.print-heading-group')
+      ck('short lead stays with heading ' + title,
+        group?.querySelector('h1')?.textContent === title && group.querySelector('p')?.textContent === '正文')
+      const header = prep.stage.querySelector('.pdf-head')
+      ck('file header ' + title, title === fileTitle ? !header : header?.textContent === fileTitle)
+    } finally {
+      prep.cleanup()
+    }
   }
   for (const [name, src] of Object.entries(cases)) {
     const orig = src + '\n\n尾段哨兵。'

@@ -169,3 +169,22 @@ html[data-native-print='1'] #scroller > :not(#spacer),
 html[data-native-print='1'] #content > :not(#print-root) {
   display: none !important;
 }
+
+/* 打印机常默认忽略背景色。让勾号自身有墨色，不依赖绿色底色。 */
+@media print {
+  #print-root li > input[type='checkbox']:checked {
+    background: transparent !important;
+    border-color: #202520 !important;
+  }
+  #print-root li > input[type='checkbox']:checked::after {
+    border-color: #202520 !important;
+  }
+}
+
+html[data-native-print='1'] #print-root .print-heading-group {
+  display: inline-block;
+  vertical-align: top;
+  width: 100%;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}

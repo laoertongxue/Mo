@@ -60,7 +60,13 @@ export async function showAbout(): Promise<void> {
   a.type = 'button'
   a.textContent = '查看版本说明与下载'
   a.onclick = () => void openUrl('https://github.com/laoertongxue/Mo/releases')
-  body.append(p, a)
+  body.append(p)
+  if (ver === '0.5.0-beta.2') {
+    const note = document.createElement('p')
+    note.textContent = 'Beta 2 修复新建文档后的输入焦点，改进同名标题、任务勾选标记与 macOS 打印分页。'
+    body.append(note)
+  }
+  body.append(a)
   showNote('关于墨', body)
 }
 
