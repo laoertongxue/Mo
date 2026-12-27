@@ -140,7 +140,16 @@ jobs:
       # 去掉插件调用后用 makensis 重新编译；失败就红，不再 continue-on-error 静默缺产物。
       - name: 打包（Windows MSI）
         if: runner.os == 'Windows'
-        run: npx tauri build --bundles msi
+        shell: bash
+        run: |
+          # MSI 的产品版本只能使用数字，应用与下载文件名仍保留完整的 Beta 版本号。
+          version=$(node -p 'require("./package.json").version')
+          if [[ "$version" == *-* ]]; then
+            config=$(node -p 'JSON.stringify({bundle:{windows:{wix:{version:require("./package.json").version.split("-")[0]}}}})')
+            npx tauri build --bundles msi --config "$config"
+          else
+            npx tauri build --bundles msi
+          fi
 
       - name: 打包（Windows NSIS 自定义安装器）
         if: runner.os == 'Windows'
@@ -265,7 +274,13 @@ jobs:
           else
             win="Windows 产物**未签名**，会弹 SmartScreen「未知发布者」警告。"
           fi
-          printf '%s\n\n%s\n%s\n' "由 GitHub Actions 自动发布（见 .github/workflows/release.yml）。" "$mac" "$win" > NOTES.md
+          notes="docs/releases/${GITHUB_REF_NAME}.md"
+          if [ -f "$notes" ]; then
+            cp "$notes" NOTES.md
+          else
+            printf '墨 Mo %s\n' "$GITHUB_REF_NAME" > NOTES.md
+          fi
+          printf '\n### 安装包签名\n\n%s\n\n%s\n' "$mac" "$win" >> NOTES.md
 
       - uses: softprops/action-gh-release@v2
         with:
@@ -273,4 +288,5 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: Mo ${{ github.ref_name }}
           body_path: NOTES.md
-          make_latest: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}

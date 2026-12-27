@@ -38,21 +38,26 @@ function showAutosaveAsk(): void {
   const title = document.createElement('strong')
   title.textContent = '自动保存'
   const msg = document.createElement('span')
-  msg.textContent = '现在关着。打开后，停笔一会儿会写入文件。只问这一次。'
+  msg.textContent = '现在关着。打开后，每 10 秒保存已命名的文稿。未命名文稿仍由草稿保护。'
   const on = document.createElement('button')
   on.type = 'button'
   on.textContent = '打开'
-  on.onclick = () => {
-    bar.remove()
+  on.onclick = async () => {
+    if (on.disabled) return
+    on.disabled = keep.disabled = true
+    const settings = configState.settings
     try {
-      localStorage.setItem('md-autosave-asked', '1')
-    } catch {
-      /* */
+      await invoke('save_settings', { settings: { ...settings, autosave_secs: 10 } })
+      if (configState.settings !== settings) return bar.remove()
+      settings.autosave_secs = 10
+      applyAutosave()
+      bar.remove()
+      renderStats('自动保存已打开，间隔 10 秒')
+    } catch (e) {
+      on.disabled = keep.disabled = false
+      msg.textContent = '设置写入失败，自动保存仍关闭。可重新尝试。'
+      reportFailure(`无法开启自动保存：${String(e)}`)
     }
-    configState.settings.autosave_secs = 10
-    applyAutosave()
-    void invoke('save_settings', { settings: configState.settings })
-    renderStats('自动保存已打开，间隔 10 秒')
   }
   const keep = document.createElement('button')
   keep.type = 'button'
@@ -71,6 +76,7 @@ function showAutosaveAsk(): void {
 
 /** 下载更新：状态提示条 + 进度事件 + 取消按钮；完成后由调用方让用户决定显示文件。 */
 async function downloadUpdateWithProgress(url: string): Promise<string> {
+  if (document.getElementById('update-toast')) throw new Error('已有更新正在下载')
   const el = document.createElement('div')
   el.id = 'update-toast'
   el.setAttribute('role', 'status')
@@ -83,37 +89,46 @@ async function downloadUpdateWithProgress(url: string): Promise<string> {
   el.append(msg, cancel)
   document.body.appendChild(el)
   let cancelled = false
-  const unlisten = await listen<[number, number | null]>('update-download-progress', (ev) => {
-    if (cancelled) return
-    const [got, total] = ev.payload || [0, null]
-    if (total && total > 0) {
-      const pct = Math.max(0, Math.min(100, Math.round((got / total) * 100)))
-      msg.textContent = `正在下载更新… ${pct}%（${(got / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} MB）`
-    } else {
-      msg.textContent = `正在下载更新… ${(got / 1048576).toFixed(1)} MB`
-    }
-  })
-  cancel.onclick = () => {
-    if (cancelled) return
-    cancelled = true
-    cancel.disabled = true
-    msg.textContent = '正在取消更新下载…'
-    void invoke('cancel_update_download')
-  }
+  let unlisten: (() => void) | undefined
+  cancel.disabled = true
   try {
+    unlisten = await listen<[number, number | null]>('update-download-progress', (ev) => {
+      if (cancelled) return
+      const [got, total] = ev.payload || [0, null]
+      if (total && total > 0) {
+        const pct = Math.max(0, Math.min(100, Math.round((got / total) * 100)))
+        msg.textContent = `正在下载更新… ${pct}%（${(got / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} MB）`
+      } else {
+        msg.textContent = `正在下载更新… ${(got / 1048576).toFixed(1)} MB`
+      }
+    })
+    cancel.onclick = () => {
+      if (cancelled) return
+      cancelled = true
+      cancel.disabled = true
+      msg.textContent = '正在取消更新下载…'
+      void invoke('cancel_update_download').catch(() => {
+        cancelled = false
+        cancel.disabled = false
+        msg.textContent = '取消失败，下载仍在进行，可重试'
+      })
+    }
+    cancel.disabled = false
     return await invoke<string>('download_update', { url })
   } catch (e) {
     if (cancelled) throw new Error('已取消下载更新')
     throw e
   } finally {
-    unlisten()
     el.remove()
+    unlisten?.()
   }
 }
 
 export async function checkUpdates(manual: boolean): Promise<void> {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 12000)
   try {
-    const res = await fetch('https://api.github.com/repos/laoertongxue/Mo/releases/latest')
+    const res = await fetch('https://api.github.com/repos/laoertongxue/Mo/releases/latest', { signal: controller.signal })
     if (!res.ok) throw new Error(String(res.status))
     const data = (await res.json()) as {
       tag_name?: string
@@ -121,7 +136,8 @@ export async function checkUpdates(manual: boolean): Promise<void> {
     }
     const latest = (data.tag_name || '').replace(/^v/, '')
     const cur = await invoke<string>('app_version')
-    if (!latest || compareSemver(latest, cur) <= 0) {
+    if (!/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/.test(latest)) throw new Error('无法识别发布版本')
+    if (compareSemver(latest, cur) <= 0) {
       if (manual) renderStats('已是最新版本')
       return
     }
@@ -157,7 +173,10 @@ export async function checkUpdates(manual: boolean): Promise<void> {
       },
     })
   } catch (e) {
-    if (manual) reportFailure(`检查更新失败：${String(e).replace(/^Error:\s*/, '')}`)
+    if (manual) reportFailure(controller.signal.aborted ? '检查更新超时，请检查网络后重试' :
+      `检查更新失败：${String(e).replace(/^Error:\s*/, '')}`, { label: '重试', run: () => void checkUpdates(true) })
+  } finally {
+    clearTimeout(timeout)
   }
 }
 

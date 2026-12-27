@@ -4,8 +4,8 @@
  * 编辑态在 onMount 里做同样的事（`enhanceWikilinks` 直接从本模块 import，两端同一实现）；
  * 导出舞台只是克隆 HTML，不经过 onMount，所以要在生成舞台后显式跑一遍。
  */
-import { foldEqIn } from './eq-fold'
-import { tableColWidths } from './markup-edit'
+import { foldEqIn, inlineOccurrences, dataSrcRange } from './eq-fold.ts'
+import { tableColWidths } from './markup-edit.ts'
 
 export type ExportTocItem = { level: number; text: string }
 
@@ -24,33 +24,27 @@ export function enhanceWikilinks(el: HTMLElement, src?: string): void {
     // `$[[x]]$` 被转成双链后丢方括号；编辑器顺序是 renderMath → enhanceWikilinks，导出要一致。
     // 原生行内 HTML（kbd/u/sub/sup/...）里的字面 [[x]] 也不转（用户写 HTML 示例）。
     if (parent.closest('code, pre, a, script, style, svg, .katex, .md-math, .md-math-display, .md-mermaid, [data-math-style]')) continue
-    if (parent.closest('kbd, u, sub, sup, samp, var')) continue
+    if (parent.closest('.toc-live, kbd, u, sub, sup, samp, var')) continue
     if (!/\[\[[^\]]+\]\]/.test(text.nodeValue ?? '')) continue
-    if (src) {
-      // 源码里是 `\[\[不是双链\]\]`（转义示例）：没有未转义的 `[[` 就不该生成可点双链。
-      // 空串与缺失同义（finalizeExportStage 缺 sources 时会传 ''），不能当成"有源码但未转义"。
-      const host = parent.closest('[data-src]')
-      const raw = host?.getAttribute('data-src') ?? ''
-      const k = raw.indexOf(':')
-      const sl = k > 0 ? src.slice(Number(raw.slice(0, k)), Number(raw.slice(k + 1))) : src
-      let hasUnescaped = false
-      for (let p = sl.indexOf('[['); p >= 0; p = sl.indexOf('[[', p + 2)) {
-        let bs = 0
-        while (p - 1 - bs >= 0 && sl[p - 1 - bs] === '\\') bs++
-        if (bs % 2 === 0) {
-          hasUnescaped = true
-          break
-        }
-      }
-      if (!hasUnescaped) continue
-    }
     nodes.push(text)
+  }
+  if (!nodes.length) return
+  const byText = new Map<string, ReturnType<typeof inlineOccurrences>>()
+  if (src) {
+    const done = new Set(Array.from(el.querySelectorAll('.md-wikilink[data-src]'), a => a.getAttribute('data-src')))
+    for (const span of inlineOccurrences(src, 'wiki').reverse()) {
+      if (done.has(`${span.start}:${span.end}`)) continue
+      const list = byText.get(span.inner) ?? []
+      list.push(span)
+      byText.set(span.inner, list)
+    }
   }
   const re = /\[\[([^\]|#\n]+?)(?:\|([^\]]+))?\]\]/g
   for (const text of nodes) {
     const parent = text.parentNode
     // 导出舞台在 append 到文档之前就要处理后处理（离屏 iframe/HTML 字符串），不能用 isConnected 过滤。
     if (!parent) continue
+    const range = dataSrcRange(text.parentElement, el)
     const value = text.nodeValue ?? ''
     const frag = document.createDocumentFragment()
     let last = 0
@@ -60,12 +54,19 @@ export function enhanceWikilinks(el: HTMLElement, src?: string): void {
     while ((m = re.exec(value))) {
       const title = m[1]!.trim()
       if (!title) continue
+      const list = byText.get(m[0].slice(2, -2))
+      while (list?.length && list.at(-1)!.start < range.s) list.pop()
+      const span = list?.at(-1)
+      if (src && (!span || span.end > range.e)) continue
+      list?.pop()
+      if (span?.literal) continue
       hit = true
       if (m.index > last) frag.appendChild(document.createTextNode(value.slice(last, m.index)))
       const a = document.createElement('a')
       a.className = 'md-wikilink'
       a.href = '#'
       a.dataset.wiki = title
+      if (span) a.dataset.src = `${span.start}:${span.end}`
       a.textContent = (m[2] || title).trim()
       a.title = `打开「${title}」`
       frag.appendChild(a)
@@ -86,10 +87,12 @@ export function fillStageToc(stage: HTMLElement, items: ExportTocItem[], sources
   stage.querySelectorAll<HTMLElement>('.blk').forEach((el, k) => {
     const idx = Number(el.dataset.index)
     const src = sources?.[Number.isFinite(idx) ? idx : k]
+    if (el.querySelector('code, pre, .md-math, .md-math-display, .katex, [data-math-style]')) return
     if (src !== undefined) {
       if (src == null || src.trim() !== '[[toc]]') return
     } else {
-      if (el.children.length > 0 || (el.textContent || '').trim() !== '[[toc]]') return
+      if (el.children.length && (el.children.length !== 1 || !el.firstElementChild?.matches('p:only-child') || el.firstElementChild.children.length)) return
+      if ((el.textContent || '').trim() !== '[[toc]]') return
     }
     const nav = document.createElement('nav')
     nav.className = 'toc-live'

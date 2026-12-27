@@ -1,6 +1,7 @@
+import { openModal } from '../ui/modal'
 import { gotoTab, closeTab, saveTab } from './actions'
 import type { Tab } from '../app/types'
-import { tabs } from './session'
+import { tabs, docState } from './session'
 import { editTail } from '../editor/session'
 import { canClose } from '../save-state'
 import { clearDocumentAlert, draftProtectedAt, renderStats } from '../app/status'
@@ -28,8 +29,10 @@ export function askSave(name: string, restored = false, untitled = false): Promi
         : `「${name}」有未保存的修改。`
     const actions = document.createElement('div')
     actions.className = 'modal-actions'
+    box.setAttribute('aria-label', text.textContent)
     const finish = (choice: SaveChoice) => {
       back.remove()
+      dispose()
       resolve(choice)
     }
     for (const [label, choice] of [
@@ -47,42 +50,57 @@ export function askSave(name: string, restored = false, untitled = false): Promi
     box.appendChild(actions)
     back.appendChild(box)
     document.body.appendChild(back)
+    const dispose = openModal(box, () => finish('cancel'), actions.lastElementChild as HTMLButtonElement)
   })
 }
 
-let closePrompt = false
+export let closePrompt = false
 
 /** 关窗口：每个脏标签都走同一条三选一。全部处理完才销毁窗口。 */
 export async function onCloseRequested() {
-  if (closePrompt) return
+  if (closePrompt || closeTab.busy) return
   closePrompt = true
-  const discarded = new Map<Tab, number>()
+  const original = tabs.slice()
+  const discarded = new Map<Tab, { rev: number; path: string }>()
+  const ready = () => tabs.length === original.length && original.every(t => {
+    const choice = discarded.get(t)
+    return tabs.includes(t) && (!choice || choice.path === t.path) &&
+      canClose(t, editTail.has(t.id), choice?.rev)
+  })
+  const pause = () => renderStats('文稿已变化或仍有未保存的编辑，已暂停关闭')
   try {
-    for (const t of [...tabs]) {
+    for (const t of original) {
       if (!tabs.includes(t)) continue
-      await gotoTab(t.id)
       // 先等该标签的编辑队列落地，再看 dirty（极快「打字后立刻关窗」不丢最后一笔）。
       await editTail.get(t.id)
-      if (editTail.has(t.id)) return
+      if (editTail.has(t.id)) return pause()
       if (!t.dirty) continue
+      if (docState.curId !== t.id) await gotoTab(t.id)
+      if (!tabs.includes(t) || docState.curId !== t.id || editTail.has(t.id)) return pause()
+      if (!t.dirty) continue
+      const path = t.path
       const promptRev = t.rev
       const choice = await askSave(tabTitle(t), !!t.restoredPending, !t.path)
-      if (choice === 'cancel') return
+      if (choice === 'cancel') return renderStats('已取消关闭窗口')
+      if (!tabs.includes(t) || docState.curId !== t.id || t.path !== path ||
+          t.rev !== promptRev || editTail.has(t.id)) return pause()
       if (choice === 'save') {
         const ok = await saveTab(t)
         if (!ok) return
       } else if (choice === 'discard') {
-        discarded.set(t, promptRev)
+        discarded.set(t, { rev: promptRev, path })
       }
     }
     // 处理后一个标签时，前一个标签仍可能发生编辑。取消关窗时保留所有草稿。
-    if (tabs.some((t) => !canClose(t, editTail.has(t.id), discarded.get(t)))) {
-      renderStats('仍有未保存的编辑，已暂停关闭')
-      return
-    }
-    await Promise.all([...discarded.keys()].map(t => retireDraft(t)))
-    if (tabs.some(t => !canClose(t, editTail.has(t.id), discarded.get(t)))) return
+    if (!ready()) return pause()
+    // 等所有旧写入结束再统一复核，避免等待另一篇时提前删掉第一篇的草稿。
+    await Promise.all([...discarded.keys()].map(t => draftTails.get(draftKeyFor(t))))
+    if (!ready()) return pause()
+    await Promise.all([...discarded.keys()].map(t => retireDraft(t, draftKeyFor(t), ready)))
+    if (!ready()) return pause()
     await invoke('close_main_window')
+  } catch (e) {
+    renderStats(`关闭窗口失败：${String(e)}`)
   } finally {
     closePrompt = false
   }
@@ -115,9 +133,17 @@ export function clearProtection(t: Tab) {
   if (banner?.dataset.tab === t.id) banner.remove()
 }
 
-export function retireDraft(t: Tab, key = draftKeyFor(t)) {
-  clearProtection(t)
-  return queueDraft(key, () => invoke('delete_draft', { key })).catch(e => {
+export function retireDraft(t: Tab, key = draftKeyFor(t), closing?: () => boolean, preserveExisting = false) {
+  if (!closing) clearProtection(t)
+  return queueDraft(key, async () => {
+    if (closing && !closing()) return
+    if (t.unresolvedDraft === key || preserveExisting) {
+      await invoke('preserve_draft', { key })
+      if (t.unresolvedDraft === key) t.unresolvedDraft = undefined
+      if (closing && !closing()) return
+    }
+    return invoke('delete_draft', { key })
+  }).catch(e => {
     renderStats(`清理草稿失败：${String(e)}`)
   })
 }

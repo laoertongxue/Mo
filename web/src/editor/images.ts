@@ -5,7 +5,9 @@ import { tid } from '../documents/session'
 import { invoke } from '@tauri-apps/api/core'
 import type { SavedImage } from '../app/types'
 import { configState } from '../settings/preferences'
-import { reportFailure } from '../app/status'
+import { editImage, changeImagePath } from './image-tools'
+import { readOnly } from './modes'
+import { renderStats, reportFailure } from '../app/status'
 
 export let selectedImg: HTMLImageElement | null = null
 
@@ -28,26 +30,28 @@ export function selectImage(img: HTMLImageElement): void {
     handle.id = 'img-handle'
     content.appendChild(handle)
     handle.addEventListener('pointerdown', (e) => {
-      if (!selectedImg) return
+      if (!selectedImg || readOnly) return
       e.preventDefault()
       e.stopPropagation()
       const target = selectedImg
+      const originalWidth = target.style.width
       const startX = e.clientX
       const startW = target.getBoundingClientRect().width
       const move = (ev: PointerEvent) => {
-        target.style.width = `${Math.max(32, Math.round(startW + ev.clientX - startX))}px`
+        target.style.width = `${Math.min(1600, Math.max(32, Math.round(startW + ev.clientX - startX)))}px`
       }
       const up = (ev: PointerEvent) => {
         window.removeEventListener('pointermove', move)
         window.removeEventListener('pointerup', up)
-        const w = Math.max(32, Math.round(startW + ev.clientX - startX))
-        target.style.width = ''
+        const w = Math.min(1600, Math.max(32, Math.round(startW + ev.clientX - startX)))
+        target.style.width = originalWidth
         if (Math.abs(w - startW) < 4) return
         const host = target.closest('.blk') as HTMLElement | null
         const index = Number(host?.dataset.index)
-        const url = target.dataset.rel || ''
+        const url = target.dataset.rel || target.getAttribute('src') || ''
         if (!Number.isFinite(index) || !url) return
-        void mutateBlock(index, (src) => withImageWidth(src, url, w))
+        const occurrence = imageOccurrence(target, url)
+        void mutateBlock(index, (src) => editImage(src, url, occurrence, (token) => withImageWidth(token, '', w)))
       }
       window.addEventListener('pointermove', move)
       window.addEventListener('pointerup', up)
@@ -59,17 +63,34 @@ export function selectImage(img: HTMLImageElement): void {
   handle.style.top = `${ir.bottom - cr.top + content.scrollTop - 6}px`
 }
 
-export function replaceImageFile(index: number, url: string): void {
+export function imageOccurrence(img: HTMLImageElement, url: string): number {
+  const images = img.closest('.blk')?.querySelectorAll('img') ?? []
+  return [...images].filter((el) => (el.dataset.rel || el.getAttribute('src')) === url).indexOf(img)
+}
+
+export async function copyImagePath(url: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(url)
+    renderStats('已复制图片路径')
+  } catch {
+    reportFailure('复制图片路径失败', { label: '重试', run: () => void copyImagePath(url) })
+  }
+}
+
+export function replaceImageFile(index: number, url: string, occurrence = 0): void {
+  if (readOnly || !url || occurrence < 0) return
+  const tab = tid()
   const input = document.createElement('input')
   input.type = 'file'
   input.accept = 'image/*'
   input.onchange = () => {
     const file = input.files?.[0]
     if (!file) return
-    const tab = tid()
+    if (readOnly || tab !== tid()) return
     void (async () => {
       try {
         const buf = new Uint8Array(await file.arrayBuffer())
+        if (readOnly || tab !== tid()) return
         const ext = (file.name.split('.').pop() || 'png').toLowerCase()
         const saved = await invoke<SavedImage>('save_image', {
           tab,
@@ -77,11 +98,12 @@ export function replaceImageFile(index: number, url: string): void {
           ext,
           folder: configState.settings.image_folder || '',
         })
-        await mutateBlock(index, (src) => (url ? src.split(url).join(saved.rel_path) : src), undefined, tab)
+        if (readOnly || tab !== tid()) return
+        await mutateBlock(index, (src) => editImage(src, url, occurrence, (token) => changeImagePath(token, saved.rel_path)), undefined, tab)
       } catch (e) {
         reportFailure(`图片替换失败：${String(e).replace(/^Error:\s*/, '')}`, {
           label: '重新选择',
-          run: () => replaceImageFile(index, url),
+          run: () => { if (tab === tid()) replaceImageFile(index, url, occurrence) },
         })
       }
     })()
@@ -97,19 +119,23 @@ export function markImageFail(img: HTMLImageElement): void {
 }
 
 export function applyImageWidths(el: HTMLElement, src: string): void {
-  const widths = imageWidths(src)
-  if (!widths.length) return
-  el.querySelectorAll<HTMLImageElement>('img').forEach((img) => {
-    const rel = img.dataset.rel || img.getAttribute('src') || ''
-    const hit = widths.find((w) => rel === w.url || rel.endsWith(`/${w.url}`) || w.url.endsWith(rel))
-    if (hit) img.style.width = `${hit.width}px`
+  if (!imageWidths(src).length) return
+  const images = [...el.querySelectorAll<HTMLImageElement>('img')]
+  const paths = images.map((img) => img.dataset.rel || img.getAttribute('src') || '')
+  const seen = new Map<string, number>()
+  images.forEach((img, i) => {
+    const rel = paths[i]!
+    if (!rel) return
+    const occurrence = seen.get(rel) ?? 0
+    seen.set(rel, occurrence + 1)
+    editImage(src, rel, occurrence, (token) => {
+      const width = imageWidths(token)[0]?.width
+      if (width) img.style.width = `${width}px`
+      const suffix = img.nextSibling
+      if (width && token.startsWith('!') && suffix instanceof Text) {
+        suffix.data = suffix.data.replace(/^\{width=\d+\}/, '')
+      }
+      return token
+    })
   })
-  const texts: Text[] = []
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-  let node: Node | null
-  while ((node = walker.nextNode())) texts.push(node as Text)
-  for (const t of texts) {
-    if (!t.data.includes('{width=') || t.parentElement?.closest('code, pre')) continue
-    t.data = t.data.replace(/\{width=\d+\}/g, '')
-  }
 }

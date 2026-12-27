@@ -173,7 +173,7 @@ async function updateNote(note: NoteCard, patch: { tags?: string[]; starred?: bo
     await refreshLibrary()
     library.setActive(docState.docPath || card.path)
     updateCrumb()
-    if (settingsPanel.visible) settingsPanel.refreshDocTags()
+    if (settingsPanel.visible) settingsPanel.get().refreshDocTags()
   } catch (e) {
     // 未选笔记库/稿在库外时 set_note_meta 必失败：明确告诉用户原因与下一步，不静默。
     reportFailure(`星标/标签保存失败：${String(e).replace(/^Error:\s*/, '')}`, {
@@ -190,6 +190,10 @@ export function showLibraryContextMenu(x: number, y: number, path: string): void
   const menu = document.createElement('div')
   menu.className = 'menu lib-ctx-menu'
   menu.setAttribute('role', 'menu')
+  const dismiss = () => {
+    menu.remove()
+    document.removeEventListener('mousedown', close, true)
+  }
   const add = (label: string, run: () => void, danger = false) => {
     const b = document.createElement('button')
     b.type = 'button'
@@ -197,26 +201,24 @@ export function showLibraryContextMenu(x: number, y: number, path: string): void
     b.textContent = label
     if (danger) b.className = 'danger'
     b.onclick = () => {
-      menu.remove()
+      dismiss()
       run()
     }
     menu.appendChild(b)
   }
   add('打开', () => openShelfDoc(path))
   add(note.starred ? '取消星标' : '加星标', () => void updateNote(note, { starred: !note.starred }))
-  add('编辑标签…', () => {
-    void openDoc(path, true).then(() => void openSettings('general'))
-  })
-  add(
-    '移入回收站',
-    () => {
-      void (async () => {
-        await openDoc(path, true)
-        await trashCurrentFile()
-      })()
-    },
-    true,
-  )
+  const withNote = async (action: () => Promise<void>) => {
+    try {
+      const opened = await openDoc(path, true)
+      if (!opened.path || cur()?.path !== opened.path) return renderStats('当前文稿已切换，请重新选择笔记')
+      await action()
+    } catch (e) {
+      reportFailure(`无法操作这篇笔记：${String(e)}`)
+    }
+  }
+  add('编辑标签…', () => void withNote(() => openSettings('tags')))
+  add('移入回收站', () => void withNote(trashCurrentFile), true)
   document.body.appendChild(menu)
   const pad = 8
   const rect = menu.getBoundingClientRect()
@@ -227,7 +229,7 @@ export function showLibraryContextMenu(x: number, y: number, path: string): void
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
-      menu.remove()
+      dismiss()
       library.focusActive()
       return
     }
@@ -244,8 +246,7 @@ export function showLibraryContextMenu(x: number, y: number, path: string): void
   btns[0]?.focus({ preventScroll: true })
   const close = (ev: Event) => {
     if (ev.target instanceof Node && menu.contains(ev.target)) return
-    menu.remove()
-    document.removeEventListener('mousedown', close, true)
+    dismiss()
   }
-  setTimeout(() => document.addEventListener('mousedown', close, true), 0)
+  document.addEventListener('mousedown', close, true)
 }

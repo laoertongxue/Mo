@@ -8,8 +8,10 @@ assert.equal(a, draftKeyForPath('/notes/a.md'))
 assert.ok(a.startsWith('p'))
 assert.notEqual(a, draftKeyFor({ id: 't1', path: '/notes/b.md' }))
 
-// 新的未命名草稿按 tab id
-assert.equal(draftKeyFor({ id: 't1', path: '' }), 'untitled-t1')
+// 同一标签的键稳定，但重启复用 t1 不能覆盖上次的未命名稿。
+const blank = { id: 't1', path: '' }
+assert.equal(draftKeyFor(blank), draftKeyFor(blank))
+assert.notEqual(draftKeyFor(blank), draftKeyFor({ ...blank }))
 assert.notEqual(draftKeyFor({ id: 't1', path: '' }), draftKeyFor({ id: 't2', path: '' }))
 
 // 从 untitled-t2 恢复的草稿即使落在新的 t1 tab 上，也继续写回 untitled-t2

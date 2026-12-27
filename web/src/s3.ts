@@ -129,28 +129,24 @@ export class UploadQueue {
     const payload = this.payloads.get(task.id)
     try {
       if (!payload) throw new Error('上传内容丢了')
-      assertHttps(this.cfg.endpoint, '预签名服务')
+      const { endpoint, bucket, region, publicBase } = validateConfig(this.cfg)
       task.state = 'signing'
       task.progress = 0.1
       this.emit()
       const key = `${Date.now()}-${task.name}`
-      const res = await this.fetchImpl(this.cfg.endpoint, {
+      const res = await this.fetchImpl(endpoint, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          bucket: this.cfg.bucket,
-          region: this.cfg.region,
+          bucket,
+          region,
           key,
           content_type: payload.contentType,
           size: task.bytes,
         }),
       })
       if (!res.ok) throw new Error(`预签名失败：HTTP ${res.status}`)
-      const reply = (await res.json()) as PresignReply
-      const uploadUrl = reply.upload_url ?? reply.uploadUrl
-      const publicUrl = reply.public_url ?? reply.publicUrl
-      if (!uploadUrl) throw new Error('预签名服务没返回 upload_url')
-      assertHttps(uploadUrl, '上传地址')
+      const { uploadUrl, publicUrl } = await readPresign(res, publicBase, key)
 
       task.state = 'uploading'
       task.progress = 0.5
@@ -163,7 +159,7 @@ export class UploadQueue {
       if (!put.ok) throw new Error(`上传失败：HTTP ${put.status}`)
       task.state = 'done'
       task.progress = 1
-      task.publicUrl = publicUrl ?? `${this.cfg.public_base}/${key}`
+      task.publicUrl = publicUrl
       this.payloads.delete(task.id)
       this.settle(task.id, null, task.publicUrl)
       // 成功项移出队列：全部成功后上传面板自动收起；失败项留着可重试。
@@ -200,11 +196,7 @@ function assertHttps(url: string, label: string): void {
   if (parsed.protocol !== 'https:') throw new Error(`${label} 必须是 https`)
 }
 
-/**
- * 设置页的“测试连接”：只验证配置能否拿到预签名地址，不把文件 PUT 上去，
- * 所以不会在 bucket 里留测试垃圾。CORS / 网络错误会明确报出来。
- */
-export async function testS3Config(cfg: S3Config): Promise<string> {
+function validateConfig(cfg: S3Config) {
   const endpoint = cfg.endpoint.trim()
   const bucket = cfg.bucket.trim()
   const region = cfg.region.trim()
@@ -215,6 +207,38 @@ export async function testS3Config(cfg: S3Config): Promise<string> {
   assertHttps(endpoint, '预签名服务')
   if (publicBase) assertHttps(publicBase, '公开访问 URL 前缀')
 
+  return { endpoint, bucket, region, publicBase }
+}
+
+// 探测与实际上传共用校验，写入对象之前必须能生成可用的公开链接。
+async function readPresign(res: { json(): Promise<unknown> }, publicBase: string, key: string) {
+  let reply: PresignReply
+  try {
+    reply = (await res.json()) as PresignReply
+  } catch {
+    throw new Error('预签名服务没有返回 JSON')
+  }
+  const uploadUrl = reply?.upload_url ?? reply?.uploadUrl
+  if (typeof uploadUrl !== 'string' || !uploadUrl) throw new Error('预签名服务没返回 upload_url')
+  assertHttps(uploadUrl, '上传地址')
+  let publicUrl = reply.public_url ?? reply.publicUrl
+  if (!publicUrl && publicBase) {
+    publicUrl = publicBase.replace(/\/+$/, '') + '/' + encodeURIComponent(key)
+  }
+  if (typeof publicUrl !== 'string' || !publicUrl) {
+    throw new Error('缺少公开链接，请填写公开访问 URL 前缀或让预签名服务返回 public_url')
+  }
+  assertHttps(publicUrl, '公开链接')
+  return { uploadUrl, publicUrl }
+}
+
+/**
+ * 设置页的“测试连接”：只验证配置能否拿到预签名地址，不把文件 PUT 上去，
+ * 所以不会在 bucket 里留测试垃圾。CORS / 网络错误会明确报出来。
+ */
+export async function testS3Config(cfg: S3Config): Promise<string> {
+  const { endpoint, bucket, region, publicBase } = validateConfig(cfg)
+  const key = `.markeditor-probe-${Date.now()}.png`
   let res: Response
   try {
     res = await fetch(endpoint, {
@@ -223,7 +247,7 @@ export async function testS3Config(cfg: S3Config): Promise<string> {
       body: JSON.stringify({
         bucket,
         region,
-        key: `.markeditor-probe-${Date.now()}.png`,
+        key,
         content_type: 'image/png',
         size: 1,
       }),
@@ -232,15 +256,7 @@ export async function testS3Config(cfg: S3Config): Promise<string> {
     throw new Error('预签名服务不可达（网络错误或 CORS 限制）')
   }
   if (!res.ok) throw new Error(`预签名服务返回 HTTP ${res.status}`)
-  let reply: PresignReply
-  try {
-    reply = (await res.json()) as PresignReply
-  } catch {
-    throw new Error('预签名服务没有返回 JSON')
-  }
-  const uploadUrl = reply.upload_url ?? reply.uploadUrl
-  if (!uploadUrl) throw new Error('预签名服务没返回 upload_url')
-  assertHttps(uploadUrl, '上传地址')
+  await readPresign(res, publicBase, key)
   return `预签名服务正常 · ${new URL(endpoint).host}`
 }
 

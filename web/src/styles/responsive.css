@@ -8,7 +8,6 @@
   #sidebar-split { display: none; }
   #docbar { padding-left: 14px; }
   #statusbar .status-center { display: none; }
-  #welcome { overflow-y: auto; justify-content: flex-start; padding: 28px 18px; }
 }
 
 
@@ -31,15 +30,13 @@
 
 
 /* --- P2-44：macOS 原生标题栏 Overlay + hiddenTitle；内容上移，给红绿灯/拖动留安全区 --- */
+/* 减弱动效的极短过渡也不能让 WebKit 先合成一帧旧高度。 */
+html[data-platform='macos'] #shelf-head,
+html[data-platform='macos'] #topbar { transition-property: none; }
 html[data-platform='macos'] #shelf-head { padding-top: 40px; }
 html[data-platform='macos'] #topbar { height: 50px; }
 html[data-platform='macos'][data-sidebar='0'] #topbar { padding-left: 90px; }
 @media (max-height: 640px) {
-  #welcome { padding-block: 40px 20px; gap: 14px; }
-  .welcome-mark { width: 44px; height: 44px; margin-bottom: 6px; }
-  .welcome-brand h1 { font-size: 22px; }
-  .welcome-actions button { padding-block: 11px; }
-  .welcome-side { display: none; }
   .settings-content { padding: 14px 18px 20px; }
   .settings-category { padding: 18px 26px; }
   .settings-category-head { margin-bottom: 12px; }

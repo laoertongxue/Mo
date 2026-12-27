@@ -24,6 +24,7 @@ export function openModal(el: HTMLElement, close: () => void, initial?: HTMLElem
   // 捕获阶段监听：先于 main.ts 的全局 Esc（document 冒泡），只关当前最上层。
   const onKey = (e: KeyboardEvent): void => {
     if (modalStack[modalStack.length - 1] !== el) return
+    if (e.isComposing || e.keyCode === 229) return
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()

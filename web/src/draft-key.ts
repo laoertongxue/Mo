@@ -17,17 +17,26 @@ export function draftKeyForPath(path: string): string {
   return `p${(h >>> 0).toString(16)}`
 }
 
+// 标签序号会在重启后复用。每个新标签独立分配，恢复旧稿仍优先使用原键。
+const untitledKeys = new WeakMap<DraftKeyTab, string>()
+
 export function draftKeyFor(t: DraftKeyTab): string {
-  if (t.draftKeyOverride) return t.draftKeyOverride
   if (t.path) return draftKeyForPath(t.path)
-  return `untitled-${t.id.replace(/[^A-Za-z0-9]/g, '')}`
+  if (t.draftKeyOverride?.startsWith('untitled-')) return t.draftKeyOverride
+  let key = untitledKeys.get(t)
+  if (!key) {
+    const bytes = crypto.getRandomValues(new Uint8Array(16))
+    key = 'untitled-' + Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+    untitledKeys.set(t, key)
+  }
+  return key
 }
 
 /** 恢复未命名草稿时复用哪个空标签：第一个无路径、不脏、尚无块的未命名 tab。 */
 export function pickReusableUntitledTab<
-  T extends { id: string; path: string; dirty: boolean; blocks: unknown[] },
+  T extends { id: string; path: string; dirty: boolean; blocks: unknown[]; draftKeyOverride?: string; restoredPending?: boolean },
 >(tabs: T[]): T | undefined {
-  return tabs.find((t) => !t.path && !t.dirty && t.blocks.length === 0)
+  return tabs.find((t) => !t.path && !t.draftKeyOverride && !t.restoredPending && !t.dirty && t.blocks.length === 0)
 }
 
 /** 另存为成功/重命名/丢弃时要清理的草稿键：旧 key（可能是恢复绑定的 override）与新路径键去重。 */

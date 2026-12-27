@@ -88,7 +88,7 @@ export function wireInput() {
     if (e.button !== 0 || proxy.ime.isComposing) return
     const t = e.target as HTMLElement
     if (t.id === 'img-handle' || t.closest?.('.fm-toggle') || t.closest?.('.col-resize')) return
-    const graph = t.closest?.('.md-mermaid, .md-mermaid-error')
+    const graph = t.closest?.('.md-mermaid, .md-mermaid-error, .md-mermaid-pending')
     if (graph && e.button === 0 && !readOnly) {
       e.preventDefault()
       const index = Number(graph.closest<HTMLElement>('.blk')?.dataset.index)

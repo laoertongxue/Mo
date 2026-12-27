@@ -33,9 +33,8 @@ let relayoutTimer = 0
 export function relayoutSoon(wait = 30): void {
   clearTimeout(relayoutTimer)
   relayoutTimer = window.setTimeout(() => {
+    // relayout 已读取挂载块高度、按真实段落校准并更新视口。
     editorState.v?.relayout()
-    editorState.v?.remeasure()
-    editorState.v?.update()
     if (editorState.wholeDoc) updateWholeBand()
   }, wait)
 }

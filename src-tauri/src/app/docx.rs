@@ -21,6 +21,8 @@ pub fn export_docx(text: &str, doc_dir: &Path) -> Vec<u8> {
 <Default Extension="png" ContentType="image/png"/>
 <Default Extension="jpg" ContentType="image/jpeg"/>
 <Default Extension="jpeg" ContentType="image/jpeg"/>
+<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>
+<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
 <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
 "#,
     );
@@ -29,6 +31,24 @@ pub fn export_docx(text: &str, doc_dir: &Path) -> Vec<u8> {
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 "#,
     );
+    // WPS 默认在第一次保存时按显示尺寸重采样。保留嵌入原图，便于后续放大和打印。
+    doc_rels.push_str(r#"<Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>"#);
+    let settings = r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat><w:doNotAutoCompressPictures/></w:settings>"#;
+    doc_rels.push_str(r#"<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>"#);
+    // macOS WPS 未指定中文正文时会在编辑后写入缺失的宋体。
+    let east_asia = if cfg!(target_os = "macos") {
+        r#"<w:rFonts w:eastAsia="Songti SC"/>"#
+    } else {
+        ""
+    };
+    let mut styles = format!(
+        r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr>{east_asia}<w:sz w:val="22"/></w:rPr></w:style>"#,
+    );
+    for (idx, size) in [36, 30, 27, 25, 24, 23].into_iter().enumerate() {
+        let level = idx + 1;
+        styles.push_str(&format!(r#"<w:style w:type="paragraph" w:styleId="Heading{level}"><w:name w:val="heading {level}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="{idx}"/></w:pPr><w:rPr><w:b/><w:sz w:val="{size}"/></w:rPr></w:style>"#));
+    }
+    styles.push_str("</w:styles>");
     for (i, (name, _)) in images.iter().enumerate() {
         let id = format!("rIdImg{}", i + 1);
         doc_rels.push_str(&format!(
@@ -61,6 +81,8 @@ pub fn export_docx(text: &str, doc_dir: &Path) -> Vec<u8> {
         ("[Content_Types].xml".into(), overrides.into_bytes()),
         ("_rels/.rels".into(), rels.into_bytes()),
         ("word/document.xml".into(), document.into_bytes()),
+        ("word/styles.xml".into(), styles.into_bytes()),
+        ("word/settings.xml".into(), settings.as_bytes().to_vec()),
         ("word/_rels/document.xml.rels".into(), doc_rels.into_bytes()),
     ];
     for (name, bytes) in images {
@@ -79,18 +101,19 @@ fn blocks_xml(
     let mut lines = text.split('\n').peekable();
     while let Some(line) = lines.next() {
         let trimmed = line.trim_end_matches('\r');
-        if trimmed.starts_with("```") {
-            let lang = trimmed.trim_start_matches('`').trim();
-            let mut code = String::new();
+        if let Some((fence, lang)) = code_fence(trimmed) {
+            let mut body = Vec::new();
             for l in lines.by_ref() {
-                if l.trim_end_matches('\r').starts_with("```") {
+                let l = l.trim_end_matches('\r');
+                if l.trim_start().starts_with(fence)
+                    && l.trim().bytes().all(|b| b == fence.as_bytes()[0])
+                    && l.len() - l.trim_start().len() <= 3
+                {
                     break;
                 }
-                if !code.is_empty() {
-                    code.push('\n');
-                }
-                code.push_str(l.trim_end_matches('\r'));
+                body.push(l);
             }
+            let code = body.join("\n");
             if lang == "mermaid" {
                 out.push_str(&para(&run("Mermaid 图", "b"), "p"));
             }
@@ -139,7 +162,7 @@ fn blocks_xml(
         }
         if is_md_table(trimmed, lines.peek().copied()) {
             let mut rows = vec![split_cells(trimmed)];
-            lines.next();
+            let spec = split_cells(lines.next().unwrap());
             while let Some(n) = lines.peek() {
                 let t = n.trim_end_matches('\r');
                 if t.trim().is_empty() || !t.contains('|') {
@@ -151,7 +174,7 @@ fn blocks_xml(
                 }
                 rows.push(split_cells(lines.next().unwrap().trim_end_matches('\r')));
             }
-            out.push_str(&table_xml(&rows, doc_dir, images, links));
+            out.push_str(&table_xml(&rows, &spec, doc_dir, images, links));
             continue;
         }
         if list_marker(trimmed).is_some() {
@@ -173,7 +196,7 @@ fn blocks_xml(
         while let Some(n) = lines.peek() {
             let t = n.trim_end_matches('\r');
             if t.trim().is_empty()
-                || t.starts_with("```")
+                || code_fence(t).is_some()
                 || t.trim() == "$$"
                 || t.trim_start().starts_with('|')
                 || heading(t).is_some()
@@ -191,6 +214,19 @@ fn blocks_xml(
         out.push_str(&para("", "p"));
     }
     out
+}
+
+fn code_fence(line: &str) -> Option<(&str, &str)> {
+    let t = line.trim_start_matches(' ');
+    let c = *t.as_bytes().first()?;
+    if line.len() - t.len() > 3 || !matches!(c, b'`' | b'~') {
+        return None;
+    }
+    let n = t.bytes().take_while(|v| *v == c).count();
+    if n < 3 || (c == b'`' && t[n..].contains('`')) {
+        return None;
+    }
+    Some((&t[..n], t[n..].trim()))
 }
 
 fn is_sep_row(line: &str) -> bool {
@@ -211,27 +247,75 @@ fn split_cells(line: &str) -> Vec<String> {
         return vec![trimmed.to_string()];
     }
     // GFM 的首/尾竖线都可选：`a | b`、`| a | b |`、`| a | b`、`a | b |` 是同一套列。
-    let mut parts: Vec<&str> = trimmed.split('|').collect();
-    if trimmed.starts_with('|') {
-        parts.remove(0);
+    let mut cells = Vec::new();
+    let mut cell = String::new();
+    let mut chars = trimmed
+        .strip_prefix('|')
+        .unwrap_or(trimmed)
+        .chars()
+        .peekable();
+    let mut ended = false;
+    while let Some(ch) = chars.next() {
+        ended = false;
+        match ch {
+            '\\' if matches!(chars.peek(), Some('|' | '\\')) => cell.push(chars.next().unwrap()),
+            '|' => {
+                cells.push(cell.trim().to_string());
+                cell.clear();
+                ended = true;
+            }
+            _ => cell.push(ch),
+        }
     }
-    if trimmed.ends_with('|') && !parts.is_empty() {
-        parts.pop();
+    if !ended {
+        cells.push(cell.trim().to_string());
     }
-    parts.into_iter().map(|s| s.trim().to_string()).collect()
+    cells
 }
 
 fn table_xml(
     rows: &[Vec<String>],
+    spec: &[String],
     doc_dir: &Path,
     images: &mut Vec<(String, Vec<u8>)>,
     links: &mut Vec<(String, String)>,
 ) -> String {
-    let mut t = String::from(r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#);
-    for row in rows {
-        t.push_str("<w:tr>");
-        for cell in row {
-            t.push_str("<w:tc><w:p>");
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
+    let weights: Vec<_> = (0..columns)
+        .map(|i| {
+            rows.iter()
+                .filter_map(|row| row.get(i))
+                .map(|v| v.chars().count())
+                .max()
+                .unwrap_or(0)
+                .clamp(6, 24)
+        })
+        .collect();
+    let total: usize = weights.iter().sum();
+    let mut t = String::from(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders><w:bottom w:val="single" w:sz="6" w:color="8B9691"/><w:insideH w:val="single" w:sz="4" w:color="DDE3DF"/></w:tblBorders></w:tblPr><w:tblGrid>"#,
+    );
+    for weight in weights {
+        t.push_str(&format!(r#"<w:gridCol w:w="{}"/>"#, 9638 * weight / total));
+    }
+    t.push_str("</w:tblGrid>");
+    for (index, row) in rows.iter().enumerate() {
+        t.push_str("<w:tr><w:trPr><w:cantSplit/>");
+        if index == 0 {
+            t.push_str("<w:tblHeader/>");
+        }
+        t.push_str("</w:trPr>");
+        for (i, cell) in row.iter().enumerate() {
+            let align = match spec.get(i).map(|s| (s.starts_with(':'), s.ends_with(':'))) {
+                Some((true, true)) => "center",
+                Some((false, true)) => "right",
+                _ => "left",
+            };
+            t.push_str("<w:tc>");
+            if index == 0 {
+                t.push_str(r#"<w:tcPr><w:shd w:val="clear" w:fill="EBF1ED"/></w:tcPr>"#);
+            }
+            t.push_str(&format!(r#"<w:p><w:pPr><w:spacing w:before="60" w:after="60"/><w:jc w:val="{align}"/></w:pPr>"#));
             t.push_str(&inlines(cell, doc_dir, images, links));
             t.push_str("</w:p></w:tc>");
         }
@@ -341,23 +425,72 @@ fn is_image_line(line: &str) -> bool {
 }
 
 fn para(inner: &str, kind: &str) -> String {
+    if let Some(level) = kind.strip_prefix('h') {
+        return format!(r#"<w:p><w:pPr><w:pStyle w:val="Heading{level}"/></w:pPr>{inner}</w:p>"#);
+    }
     let ppr = match kind {
-        "h1" => {
-            r#"<w:pPr><w:outlineLvl w:val="0"/><w:rPr><w:b/><w:sz w:val="36"/></w:rPr></w:pPr>"#
-        }
-        "h2" => {
-            r#"<w:pPr><w:outlineLvl w:val="1"/><w:rPr><w:b/><w:sz w:val="28"/></w:rPr></w:pPr>"#
-        }
-        "h3" => r#"<w:pPr><w:outlineLvl w:val="2"/><w:rPr><w:b/></w:rPr></w:pPr>"#,
-        "h4" | "h5" | "h6" => r#"<w:pPr><w:outlineLvl w:val="3"/><w:rPr><w:b/></w:rPr></w:pPr>"#,
         "code" => r#"<w:pPr><w:shd w:val="clear" w:fill="F4F4F4"/></w:pPr>"#,
         "li" => r#"<w:pPr><w:ind w:left="420"/></w:pPr>"#,
         _ => "",
     };
     if kind == "code" {
-        return format!("<w:p>{ppr}<w:r><w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\"/></w:rPr><w:t xml:space=\"preserve\">{inner}</w:t></w:r></w:p>");
+        let inner = inner.replace('\n', "</w:t><w:br/><w:t xml:space=\"preserve\">");
+        return format!("<w:p>{ppr}<w:r><w:rPr><w:rFonts w:ascii=\"Courier New\" w:hAnsi=\"Courier New\"/></w:rPr><w:t xml:space=\"preserve\">{inner}</w:t></w:r></w:p>");
     }
     format!("<w:p>{ppr}{inner}</w:p>")
+}
+
+// Markdown 地址允许平衡的括号、反斜杠转义、尖括号及可选标题。
+fn destination(tail: &str) -> Option<(usize, &str)> {
+    let mut depth = 0;
+    let mut escaped = false;
+    let mut angle = tail.starts_with('<');
+    let mut quote = None;
+    let mut end = None;
+    for (i, ch) in tail.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if angle {
+            if ch == '>' {
+                angle = false;
+            }
+            continue;
+        }
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        if depth == 0 && ch.is_whitespace() && end.is_none() {
+            end = Some(i)
+        }
+        if end.is_some() && matches!(ch, '"' | '\'') {
+            quote = Some(ch);
+            continue;
+        }
+        match ch {
+            '(' => depth += 1,
+            ')' if depth == 0 => {
+                let url = &tail[..end.unwrap_or(i)];
+                return Some((
+                    i,
+                    url.strip_prefix('<')
+                        .and_then(|s| s.strip_suffix('>'))
+                        .unwrap_or(url),
+                ));
+            }
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
 }
 
 fn inlines(
@@ -380,11 +513,10 @@ fn inlines(
         }
         if b[i..].starts_with(b"![") {
             if let Some(rel) = src[i..].find("](") {
-                if let Some(close) = src[i + rel..].find(')') {
+                if let Some((close, url)) = destination(&src[i + rel + 2..]) {
                     let alt = &src[i + 2..i + rel];
-                    let url = &src[i + rel + 2..i + rel + close];
-                    out.push_str(&image_or_text_url(url.trim(), alt, doc_dir, images));
-                    i = i + rel + close + 1;
+                    out.push_str(&image_or_text_url(url.trim(), alt, doc_dir, images, None));
+                    i += rel + close + 3;
                     continue;
                 }
             }
@@ -438,34 +570,28 @@ fn inlines(
         }
         if b[i] == b'[' {
             if let Some(mid) = src[i..].find("](") {
-                if let Some(close) = src[i + mid..].find(')') {
+                if let Some((close, url)) = destination(&src[i + mid + 2..]) {
                     let label = &src[i + 1..i + mid];
-                    let url = &src[i + mid + 2..i + mid + close];
                     let id = format!("rIdH{}", links.len() + 1);
                     links.push((id.clone(), url.trim().to_string()));
                     out.push_str(&format!(
                         r#"<w:hyperlink r:id="{id}">{}</w:hyperlink>"#,
                         run(&escape(label), "link")
                     ));
-                    i = i + mid + close + 1;
+                    i += mid + close + 3;
                     continue;
                 }
             }
         }
-        let ch = src[i..].chars().next().unwrap();
-        out.push_str(&run(&escape(&ch.to_string()), ""));
-        i += ch.len_utf8();
-        // coalesce following plain chars
-        let start = out.len();
-        let _ = start;
+        // 只合并相邻的纯文字。拼接 XML 会让前一段粗体或斜体泄漏到后文。
+        let start = i;
+        i += src[i..].chars().next().unwrap().len_utf8();
+        while i < b.len() && !b"<!*`~=[".contains(&b[i]) {
+            i += 1;
+        }
+        out.push_str(&run(&escape(&src[start..i]), ""));
     }
-    // The loop emits one run per character for plain text. Coalesce below by rebuilding
-    // is wasteful but documents stay small on the export path. Merge adjacent plain runs.
-    coalesce_runs(&out)
-}
-
-fn coalesce_runs(xml: &str) -> String {
-    xml.replace("</w:t></w:r><w:r><w:t xml:space=\"preserve\">", "")
+    out
 }
 
 fn run(text: &str, kind: &str) -> String {
@@ -475,7 +601,7 @@ fn run(text: &str, kind: &str) -> String {
     let rpr = match kind {
         "b" => "<w:rPr><w:b/></w:rPr>",
         "i" => "<w:rPr><w:i/></w:rPr>",
-        "code" => "<w:rPr><w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\"/></w:rPr>",
+        "code" => "<w:rPr><w:rFonts w:ascii=\"Courier New\" w:hAnsi=\"Courier New\"/></w:rPr>",
         "link" => "<w:rPr><w:color w:val=\"0563C1\"/><w:u w:val=\"single\"/></w:rPr>",
         "strike" => "<w:rPr><w:strike/></w:rPr>",
         "mark" => "<w:rPr><w:highlight w:val=\"yellow\"/></w:rPr>",
@@ -488,7 +614,45 @@ fn run(text: &str, kind: &str) -> String {
 fn image_or_text(tag: &str, doc_dir: &Path, images: &mut Vec<(String, Vec<u8>)>) -> String {
     let url = attr(tag, "src").unwrap_or("");
     let alt = attr(tag, "alt").unwrap_or("");
-    image_or_text_url(url, alt, doc_dir, images)
+    image_or_text_url(
+        url,
+        alt,
+        doc_dir,
+        images,
+        attr(tag, "width").and_then(|x| x.parse().ok()),
+    )
+}
+
+// 仅从 PNG IHDR / JPEG SOF 取尺寸，不解压或重采样图片。
+fn image_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.get(12..16)? == b"IHDR" {
+        return Some((
+            u32::from_be_bytes(bytes.get(16..20)?.try_into().ok()?),
+            u32::from_be_bytes(bytes.get(20..24)?.try_into().ok()?),
+        ));
+    }
+    let mut rest = bytes.strip_prefix(&[255, 216])?;
+    while !rest.is_empty() {
+        rest = rest.strip_prefix(&[255])?;
+        let marker = *rest.first()?;
+        rest = rest.get(1..)?;
+        if matches!(marker, 0xda | 0xd9) {
+            break;
+        }
+        let n = u16::from_be_bytes(rest.get(..2)?.try_into().ok()?) as usize;
+        if n < 2 {
+            break;
+        }
+        let segment = rest.get(..n)?;
+        if matches!(marker,0xc0..=0xc3|0xc5..=0xc7|0xc9..=0xcb|0xcd..=0xcf) {
+            return Some((
+                u16::from_be_bytes(segment.get(5..7)?.try_into().ok()?) as u32,
+                u16::from_be_bytes(segment.get(3..5)?.try_into().ok()?) as u32,
+            ));
+        }
+        rest = rest.get(n..)?;
+    }
+    None
 }
 
 fn image_or_text_url(
@@ -496,6 +660,7 @@ fn image_or_text_url(
     alt: &str,
     doc_dir: &Path,
     images: &mut Vec<(String, Vec<u8>)>,
+    width: Option<u32>,
 ) -> String {
     if images.len() >= 20 {
         return run(&escape(alt), "");
@@ -521,9 +686,16 @@ fn image_or_text_url(
     };
     let name = format!("image{}.{}", images.len() + 1, ext);
     let id = format!("rIdImg{}", images.len() + 1);
+    let (w, h) = image_size(&bytes)
+        .filter(|(w, h)| *w != 0 && *h != 0)
+        .unwrap_or((336, 252));
+    let scale = (width.unwrap_or(w).clamp(1, 620) as f64 / w as f64).min(880.0 / h as f64);
+    let cx = ((w as f64 * scale * 9525.).round() as u64).max(1);
+    let cy = ((h as f64 * scale * 9525.).round() as u64).max(1);
+    let description = escape_attr(alt);
     images.push((name, bytes));
     format!(
-        r#"<w:r><w:drawing><wp:inline><wp:extent cx="3200400" cy="2400300"/><wp:docPr id="{n}" name="img"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="img"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="3200400" cy="2400300"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#,
+        r#"<w:r><w:drawing><wp:inline><wp:extent cx="{cx}" cy="{cy}"/><wp:docPr id="{n}" name="img" descr="{description}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="img"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#,
         n = images.len()
     )
 }
@@ -598,7 +770,12 @@ fn resolve_image(doc_dir: &Path, url: &str) -> Option<PathBuf> {
 }
 
 fn escape(s: &str) -> String {
-    s.replace('&', "&amp;")
+    s.chars()
+        .filter(|&ch| {
+            matches!(ch, '\t' | '\n' | '\r') || (ch >= ' ' && ch != '\u{fffe}' && ch != '\u{ffff}')
+        })
+        .collect::<String>()
+        .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }
@@ -913,5 +1090,94 @@ mod tests {
         assert!(!zip_contains(&out, b"word/media/"));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod product {
+    use super::*;
+
+    #[test]
+    fn mixed_table_links_and_style_boundaries() {
+        assert_eq!(split_cells(r"| 甲\|乙 | 丙 |"), ["甲|乙", "丙"]);
+        assert_eq!(split_cells(r"x | y\|"), ["x", "y|"]);
+        let mut links = vec![];
+        let xml = inlines(
+            "**河**边[路线](https://example.org/walk(a))。",
+            Path::new("."),
+            &mut vec![],
+            &mut links,
+        );
+        assert_eq!(links[0].1, "https://example.org/walk(a)");
+        assert!(xml.contains("河</w:t></w:r><w:r><w:t xml:space=\"preserve\">边"));
+        assert!(!xml.contains(")。"));
+        assert_eq!(escape("甲\u{0001}乙"), "甲乙");
+    }
+
+    #[test]
+    fn native_ratio_and_code_fences() {
+        assert_eq!(
+            image_size(&[255, 216, 255, 192, 0, 8, 8, 0, 90, 0, 160, 3]),
+            Some((160, 90))
+        );
+        assert_eq!(image_size(&[255, 216, 255, 192, 0, 8]), None);
+        let xml = blocks_xml(
+            "~~~~md\n~~~\n正文\n~~~\n~~~~\n\n结尾",
+            Path::new("."),
+            &mut vec![],
+            &mut vec![],
+        );
+        assert_eq!(xml.matches("<w:br/>").count(), 2);
+        assert_eq!(xml.matches("~~~").count(), 2);
+        assert!(xml.contains("结尾"));
+    }
+}
+
+#[test]
+fn word_heading_and_repeating_table_header() {
+    let b = export_docx(
+        "# 一级\n\n###### 六级\n\n| A | B | C |\n|:---|:---:|---:|\n| 一 | 二 | 三 |",
+        Path::new("."),
+    );
+    let xml = String::from_utf8_lossy(&b);
+    for part in [
+        r#"<w:pStyle w:val="Heading6"/>"#,
+        r#"<w:outlineLvl w:val="5"/>"#,
+        "<w:keepNext/>",
+        "word/styles.xml",
+        "<w:tblGrid>",
+        r#"<w:jc w:val="center"/>"#,
+        r#"<w:jc w:val="right"/>"#,
+    ] {
+        assert!(xml.contains(part), "{part}");
+    }
+    #[cfg(target_os = "macos")]
+    assert!(xml.contains(r#"w:eastAsia="Songti SC""#));
+    assert_eq!(xml.matches("<w:tblHeader/>").count(), 1);
+    assert_eq!(xml.matches("<w:cantSplit/>").count(), 2);
+}
+
+#[test]
+fn code_font_available_on_macos_and_windows() {
+    let bytes = export_docx("正文含 `inline`\n\n```js\nconst a = 1\n```", Path::new("."));
+    let xml = String::from_utf8_lossy(&bytes);
+    assert_eq!(
+        xml.matches(r#"<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/>"#)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn preserve_original_pictures_when_resaving() {
+    let bytes = export_docx("测试", Path::new("."));
+    let xml = String::from_utf8_lossy(&bytes);
+    for part in [
+        r#"PartName="/word/settings.xml""#,
+        r#"relationships/settings" Target="settings.xml""#,
+        r#"w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="14""#,
+        "<w:doNotAutoCompressPictures/>",
+    ] {
+        assert!(xml.contains(part), "{part}");
     }
 }

@@ -10,15 +10,15 @@ export function isBurstEdit(
 ): boolean {
   const removed = baseNorm.slice(d.start, d.end)
   if (d.text === '') {
-    if (!removed || removed.includes('\n')) return false
+    if (!removed || /[\r\n]/.test(removed)) return false
     return [...removed].length === 1
   }
-  if (removed.length > 0 || d.text.includes('\n')) return false
+  if (removed.length > 0 || /[\r\n]/.test(d.text)) return false
   return [...d.text].length === 1
 }
 
 /** 输入来源是否允许并入上一帧：只有真正的连续键入（非 IME 确认、非粘贴）才合并。 */
-export type BurstReason = 'input' | 'ime-confirm' | 'paste'
+export type BurstReason = 'input' | 'ime-confirm' | 'paste' | 'placeholder'
 
 /**
  * 一次 edit 的合并模式（与 Rust `MergeMode` 三态对应）：

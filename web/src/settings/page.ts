@@ -66,6 +66,12 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   closeBtn.setAttribute('aria-label', '关闭设置（不保存）')
   closeBtn.onclick = () => abandon()
   head.appendChild(headText)
+  const search = document.createElement('input')
+  search.type = 'search'
+  search.className = 'settings-search'
+  search.placeholder = '搜索设置，如字号、自动保存、同步'
+  search.setAttribute('aria-label', '搜索设置')
+  head.appendChild(search)
   head.appendChild(closeBtn)
 
   const shell = document.createElement('div')
@@ -105,6 +111,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   const navButtons: HTMLButtonElement[] = []
   let activeCategory = 'general'
   const categoryAlias: Record<string, string> = {
+    tags: 'general',
     sync: 'files',
     history: 'files',
     // 旧「文件与图片」拆成图像 / 文件；深链到图像更贴近图床配置
@@ -154,7 +161,86 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     categoriesEl.push(section)
   }
 
+  // 只索引说明与控件标签，避免把文件路径、密钥或文档标签带入搜索。
+  const results = document.createElement('div')
+  results.className = 'settings-results'
+  results.hidden = true
+  body.prepend(results)
+  const entries = categoriesEl.flatMap((section, i) => {
+    const cat = categories[i]
+    const targets = section.querySelectorAll<HTMLElement>(
+      '.settings-row, .settings-field, #reading-in-appearance > [aria-label], .settings-test',
+    )
+    const nodes = [...targets]
+    if (section.contains(gDocTags)) nodes.push(gDocTags)
+    return nodes.map((node) => {
+      const group = node.closest('.settings-group')
+      const heading = group?.querySelector('.settings-group-label')?.textContent ?? ''
+      const name = node.getAttribute('aria-label') ??
+        node.querySelector('[id^="settings-row-label-"], label > span, .settings-group-label')?.textContent ??
+        node.textContent ?? ''
+      const aliases = group === syncDetails ? '同步 S3' :
+        group === gS3 ? '图片 图床 S3 对象存储' : name === '版心宽度' ? '栏宽' : ''
+      const fieldAlias = name.includes('存储桶') ? 'bucket' : name.includes('服务地址') ? 'endpoint' :
+        name.includes('区域') ? 'region' : ''
+      const keywords = [cat.label, heading, name, aliases, fieldAlias, node.querySelector('.hint')?.textContent,
+        ...Array.from(node.querySelectorAll('option, .writing-modes button'), (b) => b.textContent),
+      ].join(' ').toLowerCase()
+      return { cat, node, name, keywords }
+    })
+  })
+
+  search.oninput = () => {
+    const query = search.value.trim().toLowerCase()
+    if (!query) return setCategory(activeCategory)
+    const terms = query.split(/\s+/)
+    const matches = entries.filter(({ keywords }) => terms.every((term) => keywords.includes(term)))
+    matches.sort((a, b) => Number(b.name.toLowerCase().includes(query)) - Number(a.name.toLowerCase().includes(query)))
+    for (const section of categoriesEl) section.hidden = true
+    for (const btn of navButtons) {
+      btn.classList.remove('active')
+      btn.setAttribute('aria-current', 'false')
+    }
+    results.hidden = false
+    const summary = document.createElement('div')
+    summary.className = 'settings-group-label'
+    summary.setAttribute('role', 'status')
+    summary.textContent = matches.length ? `找到 ${matches.length} 项设置` : '没有匹配的设置，请换个关键词'
+    results.replaceChildren(summary)
+    for (const { cat, node, name } of matches) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'settings-result'
+      const gated = syncDetails.contains(node) && !!node.closest('.settings-sync [hidden]')
+      button.textContent = cat.label + ' · ' + name + (gated ? '（需先启用同步）' : '')
+      button.onclick = () => {
+        setCategory(cat.id)
+        const target = gated ? syncDetails : node
+        const details = target.closest('details')
+        if (details) details.open = true
+        const control = target.matches('select, button') ? target :
+          target.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled), button:not(:disabled)')
+        if (!control) target.tabIndex = -1
+        const focusTarget = control ?? target
+        focusTarget.focus({ preventScroll: true })
+        target.scrollIntoView({ block: 'center' })
+      }
+      results.appendChild(button)
+    }
+    body.scrollTop = 0
+  }
+  search.onkeydown = (e) => {
+    if (e.isComposing || results.hidden) return
+    const first = results.querySelector('button')
+    if (e.key === 'Enter' || e.key === 'ArrowDown') e.preventDefault()
+    if (e.key === 'Enter') first?.click()
+    if (e.key === 'ArrowDown') first?.focus()
+  }
+
   function setCategory(id: string): void {
+    search.value = ''
+    results.hidden = true
+    results.replaceChildren()
     const resolved = categoryAlias[id] ?? id
     activeCategory = categories.some((c) => c.id === resolved) ? resolved : 'general'
     for (const b of navButtons) {
@@ -226,8 +312,8 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     updateDirty()
   }
 
-  el.addEventListener('input', markDirty)
-  el.addEventListener('change', markDirty)
+  body.addEventListener('input', markDirty)
+  body.addEventListener('change', markDirty)
   el.addEventListener('click', (e) => {
     const target = e.target as HTMLElement
     if (target.closest('.switch')) markDirty()
@@ -285,13 +371,23 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     }
   }
 
-  function finish(): void {
-    settingsDirty = false
-    updateDirty()
-    h.onSave(collect(), general.pendingTags)
+  async function finish(): Promise<void> {
+    if (el.hidden || el.inert) return
+    const snap = openedSnap
+    el.inert = true
+    try {
+      await h.onSave(collect(), general.pendingTags)
+    } finally {
+      // 写入失败时页面仍打开，保留草稿和未保存提示，允许重试。
+      if (snap === openedSnap && !el.hidden) {
+        el.inert = false
+        saveBtn.focus({ preventScroll: true })
+      }
+    }
   }
 
   function abandon(): void {
+    if (el.inert) return
     const snap = openedSnap
     el.hidden = true
     setPageInert(false)
@@ -343,6 +439,13 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       el.hidden = false
       requestAnimationFrame(() => {
         if (el.hidden) return
+        if (category === 'tags' && activeCategory === 'general') {
+          const field = gDocTags.querySelector<HTMLInputElement>('.settings-tag-input')
+          gDocTags.scrollIntoView({ block: 'nearest' })
+          if (field) return field.focus()
+          gDocTags.tabIndex = -1
+          return gDocTags.focus()
+        }
         navButtons.find((b) => b.dataset.category === activeCategory)?.focus({ preventScroll: true })
       })
     },
@@ -354,6 +457,9 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     },
     close(): void {
       el.hidden = true
+      el.inert = false
+      settingsDirty = false
+      updateDirty()
       setPageInert(false)
       if (settingsReturnFocus?.isConnected) settingsReturnFocus.focus({ preventScroll: true })
     },

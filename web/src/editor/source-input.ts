@@ -1,3 +1,4 @@
+import { ImeGuard } from '../ime'
 import { sourceOf } from './block-source'
 import { proxy } from './instance'
 import type { BurstReason } from '../edit-burst'
@@ -23,37 +24,26 @@ export function wireSourceInput() {
   // 与 norm（textarea 持有它）。
   // 源码窗也有中文 IME：组字中间态不能逐键写入 Rust/撤销栈（否则 ⌘Z 会回到拼音）。
   let srcPaste = false
-  let beforeComposition = ''
   const queueSourceCommit = (value: string, reason: BurstReason) => {
     const tab = tid()
-    editorState.lastEdit = enqueueTabEdit(tab, () => commitSource(tab, value, reason))
+    const caretAfter = srcMode.selectionStart
+    editorState.lastEdit = enqueueTabEdit(tab, () => commitSource(tab, value, reason, caretAfter))
   }
-  srcMode.addEventListener('compositionstart', () => {
-    if (editorState.srcComposing) return
-    beforeComposition = srcMode.value
-    editorState.srcComposing = true
-  })
-  srcMode.addEventListener('compositionend', () => {
-    if (!editorState.srcComposing) return
-    editorState.srcComposing = false
-    const changed = beforeComposition !== srcMode.value
-    beforeComposition = ''
-    if (!changed) return
-    // IME 确认（哪怕单字）单独成帧，不并入之前的键入 burst。
-    queueSourceCommit(srcMode.value, 'ime-confirm')
-  })
   srcMode.addEventListener('beforeinput', (e) => {
-    const t = (e as InputEvent).inputType || ''
-    if (editorState.srcComposing && (t === 'insertLineBreak' || t === 'insertParagraph')) e.preventDefault()
+    const t = e.inputType
     srcPaste = t === 'insertFromPaste' || t === 'insertFromPasteAsQuotation' || t === 'insertFromDrop'
   })
-  srcMode.addEventListener('input', (e) => {
-    const confirmed = e.inputType === 'insertFromComposition'
-    if (editorState.srcComposing || (e.isComposing && !confirmed)) return
-    const pasted = srcPaste
-    srcPaste = false
-    if (confirmed) queueSourceCommit(srcMode.value, 'ime-confirm')
-    else queueSourceCommit(srcMode.value, pasted ? 'paste' : 'input')
+  // 与正文共用确认和取消规则。取消组字时恢复原选区，禁止把暂时删除选区写入正文。
+  new ImeGuard(srcMode, {
+    onComposing: active => {
+      editorState.srcComposing = active
+      srcPaste = false
+    },
+    onCommit: (value, _at, reason) => {
+      const pasted = srcPaste
+      srcPaste = false
+      queueSourceCommit(value, pasted && reason === 'input' ? 'paste' : reason)
+    },
   })
   srcMode.addEventListener('keydown', (e) => {
     if (editorState.srcComposing || e.isComposing || readOnly) return

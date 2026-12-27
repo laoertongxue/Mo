@@ -22,16 +22,20 @@ import { activateBlock } from '../editor/activation'
 
 /** 存某个标签页的文档。没有路径就走另存为。 */
 export async function saveTab(t: Tab, triggerSync = true, downloaded?: string): Promise<boolean> {
+  if (!tabs.includes(t)) return false
+  const pathAtSave = t.path
+  const sameTarget = () => tabs.includes(t) && t.path === pathAtSave
+  const initialRev = t.rev
   if (!t.path) {
     if (t.id !== docState.curId) await gotoTab(t.id)
-    return docState.curId === t.id && doSaveAs()
+    return sameTarget() && docState.curId === t.id && doSaveAs(t)
   }
   try {
     // 与 loadSourcePane 一样：先等编辑队列，避免 Enter 未落盘就保存。
     await editTail.get(t.id)
     if (editTail.has(t.id)) return false
     const revAtSave = t.rev
-    const pathAtSave = t.path
+    if (!sameTarget() || (downloaded !== undefined && initialRev !== revAtSave)) return false
     const out = await invoke<SaveOut>('save_document', { tab: t.id, downloaded })
     if (!tabs.includes(t) || t.path !== pathAtSave) return false
     // 保存期间又输入过（rev 变了）：磁盘上只是旧版本，不能清脏标记/草稿。
@@ -68,7 +72,14 @@ export async function saveTab(t: Tab, triggerSync = true, downloaded?: string): 
     }
     return true
   } catch (e) {
-    if (tabs.includes(t)) documentAlert(t, 'save', `保存失败：${String(e)}`, () => saveTab(t), () => doSaveAs(t))
+    if (sameTarget()) documentAlert(t, 'save', `保存失败：${String(e)}`, async () => {
+      if (!sameTarget()) return false
+      if (downloaded !== undefined && t.rev !== initialRev) {
+        renderStats('文稿已变化，请重新同步')
+        return false
+      }
+      return saveTab(t, triggerSync, downloaded)
+    }, async () => sameTarget() && doSaveAs(t))
     return false
   }
 }
@@ -92,15 +103,22 @@ export async function doSave() {
 /** Ctrl+Shift+S：另存为。对话框在 Rust 里，未命名文档也走这里。 */
 export async function doSaveAs(t = cur()): Promise<boolean> {
   if (!t || !tabs.includes(t)) return false
+  const oldPath = t.path
+  const sameTarget = () => tabs.includes(t) && t.path === oldPath
+  const retry = async () => sameTarget() && doSaveAs(t)
   try {
     await editTail.get(t.id)
     if (editTail.has(t.id)) return false
     const revAtSave = t.rev
+    if (!sameTarget()) return false
     const oldDraftKey = draftKeyFor(t)
     const out = await invoke<SaveOut | null>('save_document_as', { tab: t.id })
-    if (!out || !tabs.includes(t)) return false
+    if (!sameTarget()) return false
+    if (!out) {
+      renderStats('已取消另存为，原文稿保持不变')
+      return false
+    }
     const p = out.path
-    const oldPath = t.path
     t.path = p
     t.draftKeyOverride = undefined
     if (oldPath && oldPath !== p) delete readingViews[oldPath]
@@ -118,7 +136,7 @@ export async function doSaveAs(t = cur()): Promise<boolean> {
     }
     if (clean) {
       // 在刷新前排入 delete_draft，避免删除刷新期间新写的草稿。
-      for (const key of draftKeysToRetire(oldDraftKey, p)) void retireDraft(t, key)
+      for (const key of draftKeysToRetire(oldDraftKey, p)) void retireDraft(t, key, undefined, key !== oldDraftKey)
       armSaveCadence()
       if (out.scrubbed) await resyncAfterScrub(t)
     }
@@ -126,19 +144,23 @@ export async function doSaveAs(t = cur()): Promise<boolean> {
     await refreshLibrary()
     updateCrumb()
     if (configState.prefs.showSidebar && configState.prefs.sidebarTab === 'backlinks') void refreshBacklinks()
-    renderStats(clean ? `已另存为 · ${p}` : `已另存为旧版本 · ${p}（期间有新编辑，尚未保存）`)
+    const saved = clean && tabs.includes(t) && t.path === p && canClose(t, editTail.has(t.id))
+    renderStats(saved ? `已另存为 · ${p}` : `已另存为旧版本 · ${p}（期间有新编辑，尚未保存）`)
     rememberRecent(p)
-    return clean && canClose(t, editTail.has(t.id))
+    return saved
   } catch (e) {
-    if (tabs.includes(t)) documentAlert(t, 'save', `另存为失败：${String(e)}`, () => doSaveAs(t), () => doSaveAs(t))
+    if (sameTarget()) documentAlert(t, 'save', `另存为失败：${String(e)}`, retry, retry)
     return false
   }
 }
 
 /** 保存刮掉 ZWSP 后：任意标签都刷新块表；当前标签再对齐光标。 */
 async function resyncAfterScrub(t: Tab): Promise<void> {
+  const { path, rev } = t
+  const valid = () => tabs.includes(t) && t.path === path && t.rev === rev && !editTail.has(t.id)
   t.fullRaw = ''
   const meta = await invoke<DocMeta>('doc_meta', { tab: t.id })
+  if (!valid()) return
   t.blocks = meta.blocks
   t.byteLen = meta.byte_len
   if (t.id !== docState.curId) {
@@ -152,6 +174,7 @@ async function resyncAfterScrub(t: Tab): Promise<void> {
     let idx = t.activeBlock
     if (idx < 0 || idx >= meta.block_count) idx = meta.block_count - 1
     const src = await invoke<string | null>('get_block_source', { tab: t.id, index: idx })
+    if (!valid() || t.id === docState.curId) return
     if (src === null) {
       t.activeBlock = -1
       t.activeRaw = ''
@@ -167,6 +190,7 @@ async function resyncAfterScrub(t: Tab): Promise<void> {
   }
   editorState.v.setBlocks(meta.blocks)
   await editorState.v.whenSettled()
+  if (!valid() || t.id !== docState.curId) return
   if (meta.block_count === 0) {
     editorState.activeBlock = -1
     editorState.activeRaw = ''
@@ -184,18 +208,38 @@ async function resyncAfterScrub(t: Tab): Promise<void> {
   let idx = editorState.activeBlock
   if (idx < 0 || idx >= meta.block_count) idx = meta.block_count - 1
   const src = await invoke<string | null>('get_block_source', { tab: t.id, index: idx })
-  if (src === null) return
+  if (src === null || !valid() || t.id !== docState.curId) return
   await activateBlock(idx, src, Math.min(editorState.caretRaw, src.length))
 }
 
+let savingAll = false
+
 /** 保存所有脏标签（没有路径的会切过去走另存为）。 */
 export async function saveAll(): Promise<void> {
-  const dirty = tabs.filter((t) => t.dirty)
-  if (!dirty.length) {
-    renderStats('没有需要保存的文档')
-    return
+  if (savingAll) return renderStats('正在保存全部文稿')
+  savingAll = true
+  const original = cur()
+  let switchedTo: Tab | undefined
+  const saved = new Set<Tab>()
+  const pending = (t: Tab) => t.dirty || editTail.has(t.id)
+  try {
+    for (const t of [...tabs]) {
+      await editTail.get(t.id)
+      if (!tabs.includes(t) || !t.dirty || editTail.has(t.id)) continue
+      if (!t.path && cur() !== t) switchedTo = t
+      if (await saveTab(t)) saved.add(t)
+    }
+    if (original && tabs.includes(original) && switchedTo && cur() === switchedTo)
+      await gotoTab(original.id)
+    const remaining = tabs.filter(pending)
+    const count = [...saved].filter(t => !pending(t)).length
+    if (remaining.length) {
+      const names = remaining.map(t => t.path || '未命名 · ' + t.id)
+      renderStats(`已保存 ${count} 个文档，仍有 ${names.length} 个未保存：${names.join('、')}`)
+    } else renderStats(count ? `已保存 ${count} 个文档` : '没有需要保存的文档')
+  } catch (e) {
+    renderStats(`全部保存中断，请检查未保存文稿：${String(e)}`)
+  } finally {
+    savingAll = false
   }
-  let ok = 0
-  for (const t of dirty) if (await saveTab(t)) ok++
-  renderStats(`已保存 ${ok}/${dirty.length} 个文档`)
 }

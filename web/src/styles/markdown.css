@@ -157,6 +157,12 @@
   margin-right: 4px;
 }
 
+/* WebKit 禁用复选框的系统色可能是 oklab，html2canvas 无法解析。 */
+#content .md-export-stage input[type='checkbox'] {
+  color: #36443b;
+  text-decoration-color: #36443b;
+}
+
 /* 引用式链接定义行（`[label]: url`）：原样显示，让用户在渲染视图里就能改。
    行高必须还是 --md-line-h：估算器按同一行高算的，改了估算器就得跟着改。 */
 #content p.md-refdef {

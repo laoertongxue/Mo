@@ -757,6 +757,7 @@ export class Virtualizer {
   private fetchBlocks: FetchBlocks
   /** 块挂载后的回调（KaTeX / mermaid 之类的前端渲染）。 */
   private onMount?: OnMount
+  private readonly onRelease?: (el: HTMLElement) => void
   /** 文档代次：换文档（setBlocks）就 +1。在途请求回来发现代次变了就作废。 */
   private gen = 0
   private navigation = 0
@@ -809,12 +810,14 @@ export class Virtualizer {
     fetchBlocks: FetchBlocks,
     onMount?: OnMount,
     prefetch?: (from: number, count: number) => void,
+    onRelease?: (el: HTMLElement) => void,
   ) {
     this.scroller = scroller
     this.spacer = spacer
     this.content = content
     this.fetchBlocks = fetchBlocks
     this.onMount = onMount
+    this.onRelease = onRelease
     let previousTop = scroller.scrollTop
     let previousTime = -Infinity
     let previousGeneration = this.gen
@@ -850,10 +853,8 @@ export class Virtualizer {
       previousTime = now
       previousGeneration = this.gen
     }, { passive: true })
-    window.addEventListener('resize', () => {
-      this.calibrate()
-      this.schedule()
-    })
+    // 窗口缩放先更新可见范围，版心宽度改变时由应用统一安排 relayout。
+    window.addEventListener('resize', () => this.schedule())
   }
 
   /**
@@ -883,6 +884,7 @@ export class Virtualizer {
   }
 
   private release(el: HTMLElement) {
+    this.onRelease?.(el)
     el.querySelectorAll<HTMLImageElement>('img[data-blob]').forEach((img) => {
       const url = img.dataset.blob
       if (url) URL.revokeObjectURL(url)
@@ -1276,17 +1278,24 @@ export class Virtualizer {
     const anchorDelta = this.scroller.scrollTop - this.yAt(anchor)
 
     const ordered = [...measured].sort((a, b) => a.i - b.i)
+    let heightChanged = false
     for (const m of ordered) {
       if (m.h > 0 && m.i < this.heights.length) {
         const dh = m.h - this.heights[m.i]
         this.heights[m.i] = m.h
         this.measured[m.i] = true
-        this.addHeightDelta(m.i, dh)
+        if (dh !== 0) {
+          this.addHeightDelta(m.i, dh, false)
+          heightChanged = true
+        }
       }
     }
     // 首屏实测后反推本文字体的每行字数（纯中文/英文长文不再沿用混排样例的偏差）。
     // 只做一次、只在文档开头、受 ±2× 保护；之后仍以已测高度为准。
-    this.recalibrate(ordered)
+    // 一批高度差只提交一次滚动范围。recalibrate 命中时已写入最终高度。
+    if (!this.recalibrate(ordered) && heightChanged) {
+      this.spacer.style.height = `${this.yAt(this.meta.length)}px`
+    }
     const newScroll = this.yAt(anchor) + anchorDelta
     if (newScroll !== this.scroller.scrollTop) this.scroller.scrollTop = newScroll
     for (const [i, el] of this.nodes) {
@@ -1344,6 +1353,7 @@ export class Virtualizer {
     this.calibSamples.clear()
     this.calibAttempts = 0
     this.calibSig = ''
+    const samples: { i: number; h: number }[] = []
     // 已挂载的块保留真实高度：字体/版心变化后它们的新高度必须重新量，
     // 否则（尤其是 Mermaid 这种异步长高的块）后面的块仍按估算位置摆 → 文字重叠。
     for (const [i, el] of this.nodes) {
@@ -1351,9 +1361,12 @@ export class Virtualizer {
       if (h > 0) {
         this.heights[i] = h
         this.measured[i] = true
+        samples.push({ i, h })
       }
     }
     this.recompute()
+    // 复用这一轮读到的高度，保留长文的每行字数校准，无需再读一次 DOM。
+    this.recalibrate(samples)
     this.update()
     this.scroller.scrollTop = Math.max(0, this.yAt(anchor) + delta)
   }

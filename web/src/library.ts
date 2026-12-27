@@ -85,6 +85,19 @@ export function createLibrary(h: Handlers) {
       : file.startsWith(prefix)
   }
 
+  const findByPath = (path: string): NoteCard | null => {
+    const exact = notes.find(n => n.path === path)
+    if (exact) return exact
+    const normalized = normPath(path)
+    if (!/^[A-Za-z]:\/|^\/\//.test(normalized)) return null
+    const key = normalized.toLowerCase()
+    const matches = notes.filter(n => normPath(n.path).toLowerCase() === key)
+    return matches.find(n => normPath(n.path) === normalized) ??
+      (matches.length === 1 ? matches[0] : null)
+  }
+
+  let activeNote: NoteCard | null = null
+
   const noteTitle = (note: NoteCard) =>
     note.title.trim() || normPath(note.path).split('/').pop() || '未命名'
 
@@ -247,7 +260,7 @@ export function createLibrary(h: Handlers) {
       tcap.textContent = '标签'
       el.appendChild(tcap)
       for (const tag of tags) {
-        const on = current.kind === 'tag' && current.tag === tag
+        const on = current.kind === 'tag' && hasTag([tag], current.tag)
         const b = row(
           'tree-row tree-tag' + (on ? ' on' : ''),
           ICON.tag,
@@ -292,7 +305,7 @@ export function createLibrary(h: Handlers) {
   const paintNote = (note: NoteCard, depth: number) => {
     const b = document.createElement('button')
     b.type = 'button'
-    const isActive = note.path === active
+    const isActive = note === activeNote
     b.className = 'lib-card tree-row tree-note' + (isActive ? ' on' : '')
     b.dataset.path = note.path
     b.dataset.focusKey = `note:${note.path}`
@@ -374,6 +387,7 @@ export function createLibrary(h: Handlers) {
     },
     setNotes(next: NoteCard[]) {
       notes = next
+      activeNote = findByPath(active)
       duplicateTitles.clear()
       const seen = new Set<string>()
       for (const note of next) {
@@ -389,8 +403,8 @@ export function createLibrary(h: Handlers) {
     },
     focusActive() {
       // 主动定位时只展开当前路径，其他目录保留原折叠状态。
-      if (!el.querySelector('.lib-card.on') && notes.some((note) => note.path === active)) {
-        const parts = relPath(active).split('/')
+      if (!el.querySelector('.lib-card.on') && activeNote) {
+        const parts = relPath(activeNote.path).split('/')
         parts.pop()
         while (parts.length) {
           collapsed.delete(parts.join('/'))
@@ -408,14 +422,13 @@ export function createLibrary(h: Handlers) {
     },
     setActive(path: string) {
       active = path
+      activeNote = findByPath(path)
       paint()
     },
     getNotes(): NoteCard[] {
       return notes
     },
-    findByPath(path: string): NoteCard | null {
-      return notes.find((n) => n.path === path) ?? null
-    },
+    findByPath,
     relPathOf(path: string): string {
       return relPath(path)
     },

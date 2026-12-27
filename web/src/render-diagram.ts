@@ -26,6 +26,9 @@ function loadMermaid(): Promise<Mermaid> {
         htmlLabels: false,
       })
       return m.default
+    }).catch(error => {
+      mermaidPromise = null
+      throw error
     })
   }
   return mermaidPromise
@@ -44,7 +47,19 @@ function degrade(old: Element, src: string, err: unknown): void {
 
   const msg = document.createElement('div')
   msg.className = 'md-mermaid-error-msg'
-  msg.textContent = `图表渲染失败：${err instanceof Error ? err.message : String(err)}`
+  const detail = typeof err === 'object' && err !== null && 'message' in err && typeof err.message === 'string'
+    ? err.message
+    : typeof err === 'string' ? err : '请检查 Mermaid 源码'
+  const match = /\bline\s+(\d+)/i.exec(detail)
+  const leading = src.slice(0, src.length - src.trimStart().length).split('\n').length - 1
+  const line = match ? Number(match[1]) + leading : 0
+  const valid = line > 0 && line <= src.trimEnd().split('\n').length
+  if (valid) box.dataset.errorLine = String(line)
+  msg.textContent = !src.trim() ? '图表为空，请输入 Mermaid 源码'
+    : valid ? `图表渲染失败 · 请检查第 ${line} 行附近的语法`
+    : /No diagram type/i.test(detail) ? '未识别图表类型，请检查首行（如 flowchart TD）'
+    : '图表渲染失败 · ' + detail.split('\n')[0].slice(0, 120)
+  msg.title = detail
   box.appendChild(msg)
 
   const pre = document.createElement('pre')
@@ -60,35 +75,41 @@ function degrade(old: Element, src: string, err: unknown): void {
 
 /** 把 root 里的 mermaid 代码块渲染成 SVG。失败降级成带错误提示的原始文本。 */
 export async function renderDiagrams(root: HTMLElement, current: () => boolean = () => true): Promise<void> {
-  const codes = root.querySelectorAll<HTMLElement>(
-    'pre code.language-mermaid, code.language-mermaid',
-  )
-  if (codes.length === 0) return
-  const mermaid = await loadMermaid()
-
-  for (const code of codes) {
+  for (const code of root.querySelectorAll<HTMLElement>('code.language-mermaid')) {
     if (!current()) return
-    if (code.hasAttribute(DONE)) continue
-    const src = (code.textContent ?? '').trim()
-    if (!src) continue
-    const old = code.parentElement?.tagName === 'PRE' ? code.parentElement : code
-    const id = `md-mermaid-${++seq}`
-    try {
-      const { svg, bindFunctions } = await mermaid.render(id, src)
-      if (!current() || !root.contains(old)) continue
-      const box = document.createElement('div')
-      box.className = 'md-mermaid'
-      box.setAttribute(DONE, '1')
-      const src0 = old.getAttribute('data-src')
-      if (src0) box.setAttribute('data-src', src0)
-      box.innerHTML = svg
-      old.replaceWith(box)
-      bindFunctions?.(box)
-    } catch (err) {
-      // mermaid 只在**成功**路径清理临时元素（`#d<id>`），出错时会把它留在 body 里
-      document.getElementById(`d${id}`)?.remove()
-      if (current() && root.contains(old)) degrade(old, src, err)
-    }
+    await renderDiagram(code, () => current() && root.contains(code))
+  }
+}
+
+/** 编辑区只增强进入预热区的那一张图。导出仍通过 renderDiagrams 处理整个离屏文档。 */
+export async function renderDiagram(
+  code: HTMLElement,
+  current: () => boolean,
+  onPreview?: (box: HTMLElement) => void,
+): Promise<void> {
+  if (!current() || code.hasAttribute(DONE)) return
+  const src = code.textContent ?? ''
+  const old = code.parentElement?.tagName === 'PRE' ? code.parentElement : code
+  if (!src.trim()) return degrade(old, src, '请输入 Mermaid 源码')
+  const id = `md-mermaid-${++seq}`
+  try {
+    const mermaid = await loadMermaid()
+    if (!current()) return
+    const { svg, bindFunctions } = await mermaid.render(id, src.trim())
+    if (!current()) return
+    const box = document.createElement('div')
+    box.className = 'md-mermaid'
+    box.setAttribute(DONE, '1')
+    const src0 = old.getAttribute('data-src')
+    if (src0) box.setAttribute('data-src', src0)
+    box.innerHTML = svg
+    old.replaceWith(box)
+    bindFunctions?.(box)
+    onPreview?.(box)
+  } catch (err) {
+    // mermaid 只在成功路径清理临时元素，出错时会把它留在 body 里。
+    document.getElementById(`d${id}`)?.remove()
+    if (current()) degrade(old, src, err)
   }
 }
 

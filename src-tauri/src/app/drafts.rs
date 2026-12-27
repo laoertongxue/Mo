@@ -50,6 +50,14 @@ pub fn write_draft(key: &str, path: &str, title: &str, text: &str) -> Result<(),
     let key = safe_key(key)?;
     let dir = drafts_root();
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建草稿目录失败：{e}"))?;
+    // 旧路径键只有 32 位。即使发生碰撞也不能先写掉别人的正文。
+    if key.starts_with('p') || !path.is_empty() {
+        if let Some((_, existing)) = open_draft(&dir, &key)? {
+            if existing.path.is_empty() || existing.path != path {
+                return Err("草稿路径不匹配，已保留原草稿，请从欢迎页恢复".into());
+            }
+        }
+    }
     let meta = DraftMeta {
         path: path.to_string(),
         title: title.to_string(),
@@ -118,7 +126,7 @@ fn file_mtime_ms(path: &Path) -> Option<u64> {
     )
 }
 
-/// 草稿比磁盘上的文件新，才值得问要不要恢复。文件不存在时也算更新。
+/// 仅提供时间顺序提示。外部修改可能晚于草稿，恢复由正文差异决定。
 pub fn draft_is_newer(path: &str, draft_mtime_ms: u64) -> bool {
     let Some(file_ms) = file_mtime_ms(Path::new(path)) else {
         return true;
@@ -143,7 +151,7 @@ pub fn list_untitled() -> Result<Vec<DraftInfo>, String> {
     untitled_in(&drafts_root())
 }
 
-/// 以正文为入口，避免正文已写入而元数据尚未落盘时漏掉未命名稿。
+/// 沿用旧命令名。按正文枚举，原文件改名、丢失或更新都不影响找回。
 fn untitled_in(dir: &Path) -> Result<Vec<DraftInfo>, String> {
     let rd = match std::fs::read_dir(dir) {
         Ok(rd) => rd,
@@ -157,7 +165,10 @@ fn untitled_in(dir: &Path) -> Result<Vec<DraftInfo>, String> {
         let Some(key) = name.to_str().and_then(|n| n.strip_suffix(".md")) else {
             continue;
         };
-        if !key.starts_with("untitled-") || safe_key(key).is_err() {
+        let path_key = key
+            .strip_prefix('p')
+            .is_some_and(|hash| !hash.is_empty() && hash.bytes().all(|c| c.is_ascii_hexdigit()));
+        if (!path_key && !key.starts_with("untitled-")) || safe_key(key).is_err() {
             continue;
         }
         let meta = match open_draft(dir, key) {
@@ -174,7 +185,7 @@ fn untitled_in(dir: &Path) -> Result<Vec<DraftInfo>, String> {
                 continue;
             }
         };
-        if !meta.path.is_empty() {
+        if !path_key && !meta.path.is_empty() {
             continue;
         }
         out.push(DraftInfo {
@@ -355,9 +366,35 @@ mod tests {
             assert_eq!(meta.title, entry.title);
             assert_eq!(meta.mtime_ms, entry.mtime_ms);
         }
-        assert_eq!(list_untitled().unwrap().len(), 2);
+        let list = list_untitled().unwrap();
+        assert_eq!(list.len(), 3);
+        assert!(list.iter().any(|d| d.key == "p123" && d.path.is_empty()));
         delete_draft("untitled-missing").unwrap();
         delete_draft("untitled-missing").unwrap();
+        crate::app::settings::clear_test_data_dir();
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn 原件更新改名丢失仍能找回且拒绝跨路径覆盖() {
+        let d = crate::app::settings::use_test_data_dir("drafts_path_safety");
+        let doc = d.join("a.md");
+        let other = d.join("b.md");
+        let path = doc.to_str().unwrap();
+        write_draft("pabc", path, "a", "草稿").unwrap();
+        std::fs::write(&doc, "外部修改").unwrap();
+        let check = || {
+            let list = list_untitled().unwrap();
+            assert_eq!(list[0].path, path);
+            assert_eq!(read_draft("pabc").unwrap().unwrap().0, "草稿");
+        };
+        check();
+        std::fs::rename(&doc, &other).unwrap();
+        assert!(write_draft("pabc", other.to_str().unwrap(), "b", "另一稿").is_err());
+        check();
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "外部修改");
+        std::fs::remove_file(other).unwrap();
+        check();
         crate::app::settings::clear_test_data_dir();
         let _ = std::fs::remove_dir_all(d);
     }

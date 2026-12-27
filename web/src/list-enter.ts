@@ -1,88 +1,99 @@
-/**
- * 列表中 Enter：同级续写 / 空项退出。
- *
- * 有序列表整块是一个 List 源码块，裸插入 `\n` 很容易变成嵌套圆点或缩进错乱。
- */
-
-const LIST_RE = /^(\s*)([-*+]|\d+[.)])(\s+)(?:(\[[ xX]\])\s+)?(.*)$/
-
-export type ListEnterResult = {
-  value: string
-  sel: number
+/** 引用符后至多一个空格属于引用，其余是列表缩进。 */
+export function quotePrefix(line: string): string {
+  return /^(?:[ \t]*>[ \t]?)+/.exec(line)?.[0] ?? ''
 }
 
-/**
- * 若当前行是列表项，返回改写后的块源码与新光标；否则 null（交给 textarea 默认换行）。
- */
-export function tryListEnter(norm: string, caret: number): ListEnterResult | null {
-  if (caret < 0 || caret > norm.length) return null
-  const lineStart = norm.lastIndexOf('\n', caret - 1) + 1
-  const nextNl = norm.indexOf('\n', caret)
-  const lineEnd = nextNl < 0 ? norm.length : nextNl
-  const line = norm.slice(lineStart, lineEnd)
-  const m = LIST_RE.exec(line)
+const LIST_RE = /^([ \t]*)([-*+]|\d+[.)])([ \t]+)(?:\[[ xX]\]([ \t]+|$))?/
+const width = (s: string) => s.replace(/\t/g, '    ').length
+
+export function listPrefix(line: string) {
+  const quote = quotePrefix(line)
+  const m = LIST_RE.exec(line.slice(quote.length))
   if (!m) return null
-
-  const indent = m[1] ?? ''
-  const marker = m[2] ?? ''
-  const space = m[3] ?? ' '
-  const task = m[4]
-  const content = m[5] ?? ''
-  const markerPrefixLen =
-    indent.length + marker.length + space.length + (task != null ? task.length + 1 : 0)
-
-  // 空列表项再 Enter → 退出列表：空项变成列表外的新空段落（ZWSP 占位），
-  // 不再留下 `- a\n` 让光标粘在上一条末尾（再打字变 `- ab`，单条列表还会掉进空文档死态）。
-  if (content.trim() === '' && caret >= lineStart + markerPrefixLen) {
-    const beforeRaw = norm.slice(0, lineStart)
-    const afterRaw = norm.slice(lineEnd)
-    const before = beforeRaw.endsWith('\n') ? beforeRaw.slice(0, -1) : beforeRaw
-    const after = afterRaw.startsWith('\n') ? afterRaw.slice(1) : afterRaw
-    const head = before ? `${before}\n\n` : ''
-    const tail = after ? `\n\n${after}` : ''
-    const value = `${head}\u200b${tail}`
-    return { value, sel: head.length + 1 }
+  const indent = m[1]!
+  const marker = m[2]!
+  const space = m[3]!
+  const task = m[4] == null ? '' : '[ ]' + (m[4] || ' ')
+  if (marker.length > 10) return null
+  const next = marker.replace(/^\d+/, n => String(Number(n) + 1).padStart(n.length, '0'))
+  return {
+    quote, indent, length: quote.length + m[0].length,
+    sibling: quote + indent + next + space + task,
+    continuation: quote + indent + ' '.repeat(marker.length) + space,
   }
+}
 
-  // 在内容中拆行：左留本项，右开同级下一项。
-  const caretInLine = Math.max(caret - lineStart, markerPrefixLen)
-  const leftContent = line.slice(markerPrefixLen, caretInLine)
-  const rightContent = line.slice(caretInLine)
+export type ListEnterResult = { value: string; sel: number }
 
-  let nextMarker = marker
-  const ord = /^(\d+)([.)])$/.exec(marker)
-  if (ord) nextMarker = `${Number.parseInt(ord[1]!, 10) + 1}${ord[2]}`
-  const newTask = task != null ? '[ ] ' : ''
-  const leftLine =
-    indent + marker + space + (task != null ? `${task} ` : '') + leftContent
-  const rightLine = indent + nextMarker + space + newTask + rightContent
-  // 父项行尾 Enter：嵌套子列表/续行仍属于原项，新项插在它们之后（不把子列表过继给新空项）。
-  let insertAt = lineEnd
-  if (rightContent.trim() === '') {
-    let pos = lineEnd
-    while (pos < norm.length && norm[pos] === '\n') {
-      const nextStart = pos + 1
-      const nl = norm.indexOf('\n', nextStart)
-      const nextEnd = nl < 0 ? norm.length : nl
-      const nextLine = norm.slice(nextStart, nextEnd)
-      if (nextLine.trim() === '') break
-      const nextIndent = /^[ \t]*/.exec(nextLine)![0].replace(/\t/g, '    ').length
-      const curIndent = indent.replace(/\t/g, '    ').length
-      if (nextIndent <= curIndent) break
-      pos = nextEnd
+// 引用和列表块也能包含围栏，示例中的列表符号必须按字面保留。
+function inFence(before: string, quote: string): boolean {
+  if (!/`{3}|~{3}/.test(before)) return false
+  let fence = ''
+  for (const line of before.slice(0, -1).split('\n')) {
+    if (!line.startsWith(quote)) {
+      fence = ''
+      continue
     }
-    insertAt = pos
+    const body = line.slice(quote.length).trimStart()
+    const run = /^(`{3,}|~{3,})/.exec(body)?.[0]
+    if (fence) {
+      if (run?.startsWith(fence) && body.trimEnd() === run) fence = ''
+    } else {
+      const start = line.slice(listPrefix(line)?.length ?? quote.length).trimStart()
+      fence = /^(`{3,}|~{3,})/.exec(start)?.[0] ?? ''
+    }
   }
-  const tail = norm.slice(lineEnd, insertAt)
-  const value = norm.slice(0, lineStart) + leftLine + tail + '\n' + rightLine + norm.slice(insertAt)
-  const sel =
-    lineStart +
-    leftLine.length +
-    tail.length +
-    1 +
-    indent.length +
-    nextMarker.length +
-    space.length +
-    newTask.length
-  return { value, sel }
+  return !!fence
+}
+
+export function tryListEnter(norm: string, caret: number, hard = false): ListEnterResult | null {
+  if (caret < 0 || caret > norm.length) return null
+  const start = caret ? norm.lastIndexOf('\n', caret - 1) + 1 : 0
+  const nl = norm.indexOf('\n', caret)
+  const end = nl < 0 ? norm.length : nl
+  const line = norm.slice(start, end)
+  const quote = quotePrefix(line)
+  const item = listPrefix(line)
+  if (!item && !quote) return null
+  const before = norm.slice(0, start)
+  const insert = (at: number, text: string) => ({
+    value: norm.slice(0, at) + text + norm.slice(at), sel: at + text.length,
+  })
+  if (inFence(before, quote)) return quote ? insert(caret, '\n' + quote) : null
+  const prefix = item?.length ?? quote.length
+  if (caret < start + prefix) return null
+  if (hard) return insert(caret, '\\\n' + (item?.continuation ?? quote))
+
+  if (!line.slice(prefix).trim()) {
+    // 空子项回到最近的父列表，空引用仅退一层。
+    let replacement = item ? quote : quotePrefix(quote.slice(0, quote.lastIndexOf('>')))
+    if (item?.indent) {
+      for (const prev of before.trimEnd().split('\n').reverse()) {
+        if (quotePrefix(prev) !== quote) break
+        const parent = listPrefix(prev)
+        if (parent && width(parent.indent) < width(item.indent)) {
+          replacement = parent.sibling
+          break
+        }
+      }
+    }
+    if (replacement) return { value: before + replacement + norm.slice(end), sel: start + replacement.length }
+    const head = start ? before + '\n' : ''
+    const tail = end < norm.length ? '\n' + norm.slice(end) : ''
+    return { value: head + '\u200b' + tail, sel: head.length + 1 }
+  }
+
+  if (!item) return insert(caret, '\n' + quote)
+  // 父项行尾续写时，保留其子列表和缩进续行。
+  let at = caret
+  while (at >= end && at < norm.length) {
+    const next = norm.indexOf('\n', at + 1)
+    const stop = next < 0 ? norm.length : next
+    const child = norm.slice(at + 1, stop)
+    if (!child.startsWith(quote)) break
+    const body = child.slice(quote.length)
+    if (!body.trim() || width(/^[ \t]*/.exec(body)![0]) <= width(item.indent)) break
+    at = stop
+  }
+  return insert(at, '\n' + item.sibling)
 }

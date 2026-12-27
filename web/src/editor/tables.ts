@@ -1,9 +1,9 @@
+import { indentSelection } from './indent'
 import { applyEdit, placeProxySel } from './actions'
 import { blockMeta } from './block-source'
 import { editorState, enqueueTabEdit } from './session'
 import { readOnly } from './modes'
 import {
-  indentList,
   isTable,
   isHtmlTable,
   tableTargetAt,
@@ -26,8 +26,9 @@ import { content } from '../app/dom'
 
 export function handleListTab(shift: boolean): boolean {
   if (editorState.viewMode === 'source' || readOnly || editorState.wholeDoc || editorState.activeBlock < 0) return false
-  const next = indentList(editorState.activeRaw, editorState.caretRaw, shift)
-  if (next == null) return false
+  const change = indentSelection(editorState.activeRaw, editorState.caretRaw, editorState.caretRaw, shift)
+  if (!change) return false
+  const next = change.value
   if (next === editorState.activeRaw) return true
   let i = 0
   while (i < editorState.activeRaw.length && i < next.length && editorState.activeRaw[i] === next[i]) i++
@@ -41,7 +42,7 @@ export function handleListTab(shift: boolean): boolean {
   }
   const oldEnd = editorState.activeRaw.length - tail
   const inserted = next.slice(i, next.length - tail)
-  const want = Math.max(0, Math.min(next.length, editorState.caretRaw + (next.length - editorState.activeRaw.length)))
+  const want = change.start
   const tab = tid()
   const index = editorState.activeBlock
   const meta = blockMeta(tab, index)

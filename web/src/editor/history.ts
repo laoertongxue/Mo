@@ -27,9 +27,11 @@ async function replayHistory(action: 'undo' | 'redo') {
   const tab = tid()
   editorState.lastEdit = enqueueTabEdit(tab, async () => {
     const out = await invoke<EditOut | null>(action, { tab })
-    if (out) applyEdit(out, false, tab)
+    // 空栈没有变更，重新拉取全文会覆盖等待期间输入的内容。
+    if (!out) return
+    applyEdit(out, false, tab)
     await syncSourceView(tab)
-    if (out && tab === docState.curId && editingSource()) {
+    if (tab === docState.curId && editingSource()) {
       const start = blockMeta(tab, out.caret_block)?.u16_start ?? 0
       const pos = rawToNorm(sourceState.srcRaw, start + out.caret_u16)
       srcMode.setSelectionRange(pos, pos)

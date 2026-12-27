@@ -79,12 +79,17 @@ async function openInOrder(path: string, newTab: boolean): Promise<DocMeta> {
   else tabs.push(t)
   await gotoTab(id)
   rememberRecent(t.path)
-  void maybeOfferDraft(t)
+  await maybeOfferDraft(t)
   return meta
 }
 
 /** 新建一个空文档（新标签页）。 */
 export async function newDoc(forceHideWelcome = true): Promise<DocMeta> {
+  return (await createEmptyTab(forceHideWelcome)).meta
+}
+
+// 恢复时必须拿到刚创建的标签，不能在 await 后猜测当前标签。
+export async function createEmptyTab(forceHideWelcome = true): Promise<{ tab: Tab; meta: DocMeta }> {
   const id = `t${++docState.tabSeq}`
   const meta = await invoke<DocMeta>('new_document', { tab: id })
   const t: Tab = {
@@ -110,5 +115,5 @@ export async function newDoc(forceHideWelcome = true): Promise<DocMeta> {
   beginEmptyEdit()
   if (welcomeState.shellReady && forceHideWelcome) updateWelcome(true)
   offerAutosaveOnce()
-  return meta
+  return { tab: t, meta }
 }

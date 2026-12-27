@@ -1,0 +1,88 @@
+/* 无稿时的工作区。窄窗用滚动容纳最近文件，不挤压操作按钮。 */
+#welcome {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: clamp(36px, 8vh, 92px) 24px 32px;
+  background: var(--bg);
+}
+
+#welcome[hidden] { display: none; }
+/* 首屏不让 Tab 跳进被遮挡的操作栏，保留窗口原有几何尺寸。 */
+html[data-view="wysiwyg"] #mainpane:has(> #welcome:not([hidden])) > :is(#topbar, #docbar),
+html[data-view="wysiwyg"] #workarea:has(#welcome:not([hidden])) + #statusbar .status-left {
+  visibility: hidden;
+}
+.welcome-sheet {
+  flex: none;
+  width: min(360px, 100%);
+  margin: auto;
+  padding-bottom: min(8vh, 80px);
+}
+.welcome-brand { text-align: center; margin-bottom: 24px; }
+.welcome-brand h1 {
+  margin: 0;
+  font: 600 40px/1.25 var(--md-serif);
+  color: var(--fg);
+}
+.welcome-brand p {
+  margin: 12px 0 0;
+  font-size: 14px;
+  color: var(--fg-dim);
+}
+.welcome-sheet button { font: inherit; cursor: pointer; color: var(--fg); border: 0; background: none; }
+.welcome-sheet button:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.welcome-actions {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--paper);
+  box-shadow: 0 12px 32px var(--shadow);
+  overflow: hidden;
+}
+.welcome-actions button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 50px;
+  padding: 10px 18px;
+  font-size: 14px;
+  text-align: left;
+  border-radius: 0;
+}
+.welcome-actions button + button { border-top: 1px solid var(--border-soft); }
+.welcome-actions button:hover,
+.welcome-actions button:focus-visible { background: var(--accent-soft); }
+.welcome-actions kbd { font: 11px var(--md-mono); color: var(--fg-dim); }
+.welcome-recent h2 { margin: 20px 0 6px; color: var(--fg-dim); font-size: 13px; font-weight: 600; }
+.welcome-recent-row { display: flex; align-items: center; gap: 6px; }
+.welcome-recent button {
+  display: flex;
+  width: 100%;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+  font-size: 14px;
+  padding: 8px;
+  border-radius: 6px;
+  text-align: left;
+}
+.welcome-recent button:hover { background: var(--accent-soft); }
+.welcome-recent .welcome-recent-del {
+  flex: none;
+  width: auto;
+  font-size: 13px;
+  color: var(--danger);
+}
+.welcome-recent .welcome-recent-del:hover { background: var(--alert-caution-bg); }
+.welcome-recent span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.welcome-recent small { margin-left: auto; max-width: 46%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; direction: rtl; color: var(--fg-dim); font-size: 12px; }
+@media (max-height: 640px) {
+  #welcome { padding: 36px 20px 18px; }
+  .welcome-sheet { padding-bottom: 0; }
+  .welcome-actions button { min-height: 44px; }
+  .welcome-brand { margin-bottom: 12px; }
+}

@@ -98,22 +98,32 @@ export function wireToolbar() {
   const menuItems = (): HTMLButtonElement[] => [
     ...moreMenu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]'),
   ]
-  const setMenu = (open: boolean, restoreFocus = false): void => {
+  const setMenu = (open: boolean, restoreFocus = false, last = false): void => {
     const was = !moreMenu.hidden
     moreMenu.hidden = !open
     moreBtn.setAttribute('aria-expanded', open ? 'true' : 'false')
     if (open) {
-      requestAnimationFrame(() => menuItems()[0]?.focus({ preventScroll: true }))
+      requestAnimationFrame(() => {
+        if (!moreMenu.hidden) menuItems().at(last ? -1 : 0)?.focus()
+      })
     } else if (restoreFocus && was) {
       moreBtn.focus({ preventScroll: true })
     }
   }
+  moreBtn.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    e.preventDefault()
+    setMenu(true, false, e.key === 'ArrowUp')
+  })
   moreMenu.addEventListener('keydown', (e) => {
     const items = menuItems()
     if (!items.length) return
     const i = items.indexOf(document.activeElement as HTMLButtonElement)
     if (e.key === 'Escape') {
       e.preventDefault()
+      e.stopPropagation()
+      setMenu(false, true)
+    } else if (e.key === 'Tab') {
       setMenu(false, true)
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
       e.preventDefault()
@@ -124,9 +134,6 @@ export function wireToolbar() {
       else next = items.length - 1
       items[next]?.focus()
     }
-  })
-  moreMenu.addEventListener('click', (e) => {
-    if ((e.target as HTMLElement).closest('button[role="menuitem"]')) setMenu(false, true)
   })
   moreBtn.addEventListener('click', (e) => {
     e.stopPropagation()
@@ -140,7 +147,8 @@ export function wireToolbar() {
       return
     }
     // 原生菜单加速键会绕过 DOM keydown：在这里给文本控件/弹层做第二道保护（决策矩阵见 editor-context）。
-    const action = decideRunCmd(cmd, textEntryFocused(), modalLayerOpen())
+    const typing = textEntryFocused()
+    const action = decideRunCmd(cmd, typing, modalLayerOpen())
     if (action === 'select-all') {
       const ae = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null
       ae?.select?.()
@@ -155,6 +163,7 @@ export function wireToolbar() {
       return
     }
     if (action === 'skip') return
+    if (modalLayerOpen() && cmd !== 'save') return
     if (proxy.ime.isComposing || editorState.srcComposing) return
     if (document.querySelector('.writing-preview[open], .sync-review[open]')) return
     if (
@@ -188,7 +197,7 @@ export function wireToolbar() {
         void renameCurrentDoc()
         break
       case 'edit-tags':
-        void openSettings('general')
+        void openSettings('tags')
         break
       case 'toggle-statusbar':
         toggleStatusbar()
@@ -215,7 +224,7 @@ export function wireToolbar() {
         void doRedo()
         break
       case 'copy':
-        void copyRendered()
+        if (!typing) void copyRendered()
         break
       case 'select-all':
         void selectAll()
@@ -239,25 +248,25 @@ export function wireToolbar() {
       case 'callout':
       case 'hr':
       case 'table':
-        void runBlockCommand(cmd as BlockCommand)
+        if (!typing) void runBlockCommand(cmd as BlockCommand)
         break
       case 'footnote':
-        void insertFootnote()
+        if (!typing) void insertFootnote()
         break
       case 'toc':
-        void insertToc()
+        if (!typing) void insertToc()
         break
       case 'check-update':
         void checkUpdates(true)
         break
       case 'copy-plain':
-        void copyPlainText()
+        if (!typing) void copyPlainText()
         break
       case 'copy-html':
-        void copyHtml()
+        if (!typing) void copyHtml()
         break
       case 'copy-markdown':
-        void copyMarkdown()
+        if (!typing) void copyMarkdown()
         break
       case 'bold':
       case 'italic':
@@ -266,7 +275,7 @@ export function wireToolbar() {
       case 'link':
       case 'highlight':
       case 'clear-format':
-        void runInline(cmd as InlineCommand)
+        if (!typing) void runInline(cmd as InlineCommand)
         break
       case 'insert-image':
         pickImage()
@@ -360,7 +369,7 @@ export function wireToolbar() {
         void syncRoot()
         break
       case 'trash':
-        trashPanel.show()
+        trashPanel.get().show()
         break
       case 'trash-file':
         void trashCurrentFile()
@@ -375,7 +384,7 @@ export function wireToolbar() {
   moreMenu.addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-cmd]')
     if (!btn) return
-    setMenu(false)
+    setMenu(false, true)
     runCmd(btn.dataset.cmd)
   })
   // 原生菜单栏（Rust 侧）：点条目或按加速键 → 发事件 → 走同一套分发。
@@ -383,6 +392,7 @@ export function wireToolbar() {
     const id = event.payload
     if (id === 'recent-empty') return
     if (id.startsWith('recent-')) {
+      if (modalLayerOpen() || proxy.ime.isComposing || editorState.srcComposing) return
       const n = Number(id.slice('recent-'.length))
       if (Number.isFinite(n)) openRecentDocument(n)
       return
@@ -393,13 +403,15 @@ export function wireToolbar() {
   document.addEventListener('click', (e) => {
     if (!readingPanel.visible || readingDocked) return
     const target = e.target as Node
-    if (readingPanel.el.contains(target)) return
+    if (readingPanel.get().el.contains(target)) return
     const elTarget = e.target as HTMLElement
     if (elTarget.closest('#icon-reading') || elTarget.closest('#more-menu')) return
     closeReadingPanel()
   })
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return
+    if (e.isComposing || e.keyCode === 229) return
+    if (!moreMenu.hidden) return setMenu(false, true)
     if (!toolsBar.hidden) {
       toolsBar.hidden = true
       return
@@ -409,13 +421,13 @@ export function wireToolbar() {
     if (slashMenu.open) slashMenu.hide()
     else if (wikilinkMenu.open) wikilinkMenu.hide()
     else if (mindmapView.visible || presentView.visible) closeModeViews()
-    else if (commandPalette.visible) commandPalette.close()
-    else if (exportPanel.visible) exportPanel.close()
+    else if (commandPalette.visible) commandPalette.get().close()
+    else if (exportPanel.visible) exportPanel.get().close()
     else if (searchPanel.visible) closeSearchPanel()
-    else if (historyPanel.visible) historyPanel.close()
-    else if (trashPanel.visible) trashPanel.close()
+    else if (historyPanel.visible) historyPanel.get().close()
+    else if (trashPanel.visible) trashPanel.get().close()
     else if (readingPanel.visible) closeReadingPanel()
-    else if (settingsPanel.visible) settingsPanel.requestClose()
+    else if (settingsPanel.visible) settingsPanel.get().requestClose()
     else if (zenMode) toggleZenMode(false)
     else if (outlinePanel.visible) setOutline(false)
     else if (fullscreen) void toggleFullscreen()

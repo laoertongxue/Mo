@@ -1,0 +1,142 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { runInNewContext } from 'node:vm'
+import { stripTypeScriptTypes } from 'node:module'
+import { functionSource, sourceFile } from './sources.ts'
+
+function setup() {
+  const noop = () => {}
+  const raw = 'a\r\n😀墨'
+  const hit = { block: 0, u16_start: 5, u16_end: 6 }
+  const panel = {
+    input: { value: '墨' }, replaceInput: { value: '字' }, flags: () => ({}),
+    visible: true, el: { style: {} }, open: noop, close() { this.visible = false },
+    setCurrent: noop, rows: [] as unknown[], setResults(rows: unknown[]) { this.rows = rows },
+  }
+  const srcMode = {
+    value: 'a\n😀墨', selectionStart: 0, selectionEnd: 0, selectionDirection: 'backward',
+    focus: noop, setSelectionRange(a: number, b: number, dir = 'none') {
+      this.selectionStart = a
+      this.selectionEnd = b
+      this.selectionDirection = dir
+    },
+  }
+  const c: any = {
+    docState: { curId: 'a' }, tabs: ['a','b'].map(id => ({ id, rev: 1 })),
+    tid: () => c.docState.curId, cur: () => c.tabs.find(t => t.id === c.tid()),
+    lazyPanel: () => ({ get: () => panel, current: panel }), edits: [],
+    enqueueTabEdit: (_, job) => Promise.resolve().then(job),
+    invoke: async (cmd, args) => {
+      if (cmd === 'search_document') return [hit]
+      if (cmd === 'get_document_text') return raw
+      if (cmd === 'doc_meta') return { blocks: [{ u16_start: 0 }] }
+      if (cmd === 'edit') c.edits.push(args)
+      return raw
+    },
+    editorState: { viewMode: 'source', v: { scrollToBlock: noop, metaAt: noop, setBlocks: noop } },
+    srcMode, srcModeOn: true, editingSource: () => true, editTail: new Map(),
+    document: { activeElement: null, getElementById: noop }, proxy: { ime: {}, ta: { focus: noop } },
+    revealSourceOffset: pos => srcMode.setSelectionRange(pos, pos),
+    setSourceVisible: noop, syncSrcButtons: noop, syncWholeSelection: noop, clearSpan: noop, drawSpan: noop, selection: {spanSel:null},
+    slashMenu: { hide: noop }, wikilinkMenu: { hide: noop }, scroller: {}, statusState: {},
+    updateDocInfo: noop, paintFindMarks: noop, requestAnimationFrame: noop,
+    activateBlock: noop, sourceOf: () => raw, applyEdit: noop, renderStats: noop,
+    reportFailure: msg => assert.fail(msg),
+  }
+  const modules = ['source','search'].map(name => sourceFile('editor/' + name + '.ts')
+    .replace(/^import [^]*? from '[^']+'$/gm, '').replace(/^export \{.*$/gm, '').replace(/^export /gm, ''))
+  runInNewContext(stripTypeScriptTypes([
+    ...['unitWidth','normalizeSource','normToRaw','rawToNorm'].map(n => functionSource('proxy', n)),
+    ...modules, 'Object.assign(globalThis, { searchState, sourceState })',
+  ].join('\n')), c)
+  c.sourceState.srcRaw = raw
+  return { c, panel, srcMode }
+}
+
+test('closing clears completed results and rows', async () => {
+  const { c, panel } = setup()
+  await c.openSearch()
+  assert.equal(panel.rows.length, 1)
+  c.closeSearchPanel()
+  assert.equal(panel.rows.length, 0)
+  assert.equal(c.searchState.searchBind, null)
+})
+
+test('tab reset cannot carry rows or replace-all into another document', async () => {
+  const { c, panel } = setup()
+  await c.openSearch()
+  c.docState.curId = 'b'
+  Object.assign(c.searchState, { searchHits: [], searchBind: null, searchCur: -1 })
+  await c.replaceAll()
+  assert.equal(c.edits.length, 0)
+  assert.equal(panel.rows.length, 0)
+})
+
+test('switch during full text read cancels replace-all', async () => {
+  const { c } = setup()
+  await c.openSearch()
+  const invoke = c.invoke
+  c.invoke = (cmd, args) => {
+    if (cmd === 'get_document_text') c.docState.curId = 'b'
+    return invoke(cmd, args)
+  }
+  await c.replaceAll()
+  assert.equal(c.edits.length, 0)
+})
+
+test('queued replacement cannot consume another query result', async () => {
+  const { c, panel } = setup()
+  await c.openSearch()
+  const pending = c.replaceCurrent()
+  panel.input.value = 'a'
+  await c.openSearch()
+  await pending
+  assert.equal(c.edits.length, 0)
+  assert.equal(panel.rows.length, 1)
+})
+
+test('source and split select UTF-16 hit after CRLF and emoji', async () => {
+  for (const mode of ['source', 'split']) {
+    const { c, srcMode } = setup()
+    c.editorState.viewMode = mode
+    await c.openSearch()
+    assert.deepEqual([srcMode.selectionStart, srcMode.selectionEnd], [4, 5])
+  }
+})
+
+test('source to split and back preserves backward range', async () => {
+  const { c, srcMode } = setup()
+  srcMode.setSelectionRange(2, 5, 'backward')
+  for (const mode of ['split', 'source']) {
+    await c.setViewMode(mode)
+    assert.deepEqual([srcMode.selectionStart, srcMode.selectionEnd, srcMode.selectionDirection], [2,5,'backward'])
+  }
+})
+
+test('valid replace-all still submits one edit preserving CRLF', async () => {
+  const { c } = setup()
+  await c.openSearch()
+  await c.replaceAll()
+  assert.equal(c.edits.length, 1)
+  assert.equal(c.edits[0].text, 'a\r\n😀字')
+})
+
+test('late split metadata cannot activate a block after returning to source', async () => {
+  const { c } = setup()
+  const waiting = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  const invoke = c.invoke
+  c.invoke = (cmd, args) => {
+    if (cmd !== 'doc_meta') return invoke(cmd, args)
+    started.resolve(undefined)
+    return waiting.promise
+  }
+  let activations = 0
+  c.activateBlock = () => activations++
+  const pending = c.setViewMode('split')
+  await started.promise
+  await c.setViewMode('source')
+  waiting.resolve({ blocks: [{ u16_start: 0 }] })
+  await pending
+  assert.equal(activations, 0)
+})

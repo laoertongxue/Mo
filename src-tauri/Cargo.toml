@@ -1,7 +1,10 @@
 [package]
 name = "mo"
-version = "0.4.3"
+version = "0.5.0-beta.1"
 edition = "2021"
+description = "Mo, a local-first WYSIWYG Markdown editor for Chinese writing"
+license = "MIT"
+repository = "https://github.com/laoertongxue/Mo"
 
 [lib]
 name = "mo"
@@ -49,7 +52,7 @@ keyring = { version = "3.6", default-features = false, features = ["windows-nati
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3.6", default-features = false, features = ["apple-native"] }
 objc2 = "=0.6.5"
-block2 = "=0.6.2"
+objc2-app-kit = { default-features = false, version = "=0.3.2", features = ["NSPrintInfo", "NSPrintOperation"] }
 objc2-foundation = { version = "=0.3.2", features = ["NSData", "NSError"] }
 objc2-web-kit = { version = "=0.3.2", features = ["WKWebView", "WKPDFConfiguration", "block2"] }
 

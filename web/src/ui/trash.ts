@@ -64,8 +64,15 @@ export function createTrashPanel(h: TrashPanelHandlers) {
   box.appendChild(foot)
   el.appendChild(box)
 
+  let revision = 0
+  let session = 0
+  const pending = new Set<string>()
+  count.setAttribute('role', 'status')
+
   function hide(): void {
     if (el.hidden) return
+    session++
+    revision++
     el.hidden = true
     const d = dispose
     dispose = null
@@ -82,17 +89,21 @@ export function createTrashPanel(h: TrashPanelHandlers) {
   }
 
   async function load(): Promise<void> {
+    const request = ++revision
+    count.textContent = ''
     list.textContent = ''
     let entries: TrashEntryInfo[] = []
     try {
       entries = await h.list()
     } catch (e) {
+      if (request !== revision) return
       const err = document.createElement('div')
       err.className = 'trash-empty'
       err.textContent = `读取回收站失败：${String(e)}`
       list.appendChild(err)
       return
     }
+    if (request !== revision) return
     count.textContent = entries.length ? `${entries.length} 项` : ''
     if (entries.length === 0) {
       const empty = document.createElement('div')
@@ -124,29 +135,52 @@ export function createTrashPanel(h: TrashPanelHandlers) {
       restore.type = 'button'
       restore.className = 'history-action'
       restore.textContent = '恢复'
-      restore.onclick = async () => {
-        try {
-          const path = await h.restore(entry.id)
-          await load()
-          await h.open(path)
-          hide()
-        } catch (e) {
-          foot.textContent = `恢复失败：${String(e)}`
-        }
-      }
       const purge = document.createElement('button')
       purge.type = 'button'
       purge.className = 'history-action ghost'
       purge.textContent = '彻底删除'
-      purge.onclick = async () => {
-        if (!(await askInApp(`彻底删除「${entry.name}」？文件会从墨的回收站消失，不能再放回。`, '彻底删除'))) return
+      const disable = (busy: boolean) => {
+        restore.disabled = purge.disabled = busy
+      }
+      disable(pending.has(entry.id))
+      const run = async (remove: boolean) => {
+        if (pending.has(entry.id) || request !== revision) return
+        const started = session
+        pending.add(entry.id)
+        disable(true)
+        let restored = ''
+        let error = ''
         try {
-          await h.purge(entry.id)
-          await load()
+          if (remove) {
+            if (!(await askInApp(`彻底删除「${entry.name}」？文件会从墨的回收站消失，不能再放回。`, '彻底删除'))) return
+            if (request !== revision) return
+            await h.purge(entry.id)
+          } else {
+            restored = await h.restore(entry.id)
+          }
         } catch (e) {
-          foot.textContent = `删除失败：${String(e)}`
+          error = `${remove ? '删除' : '恢复'}失败：${String(e)}`
+        } finally {
+          pending.delete(entry.id)
+          disable(false)
+          if (request !== revision && !el.hidden) await load()
+        }
+        if (started !== session) return
+        if (error) {
+          count.textContent = error
+          return
+        }
+        if (request === revision) await load()
+        if (!restored || started !== session) return
+        try {
+          await h.open(restored)
+          if (started === session) hide()
+        } catch (e) {
+          if (started === session) count.textContent = `已恢复至 ${restored}，打开失败：${String(e)}`
         }
       }
+      restore.onclick = () => run(false)
+      purge.onclick = () => run(true)
       actions.appendChild(restore)
       actions.appendChild(purge)
       row.appendChild(info)

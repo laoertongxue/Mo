@@ -72,6 +72,34 @@ async function main() {
   const tops = [...content.querySelectorAll('.blk')].map((el) => parseFloat(el.style.top))
   ok('mounted block tops increasing', tops.every((t, i) => i === 0 || t >= tops[i - 1]), tops.slice(0, 4).join(','))
 
+  // 同批多个块改变高度只提交一次滚动范围，后续块坐标要反映全部增量。
+  const rangeChanges = new MutationObserver(() => {})
+  rangeChanges.observe(spacer, { attributes: true, attributeFilter: ['style'] })
+  const beforeHeight = parseFloat(spacer.style.height)
+  const beforeThird = v.blockFrame(2).top
+  v.nodeAt(0).style.paddingBottom = '13px'
+  v.nodeAt(1).style.paddingBottom = '19px'
+  v.remeasure()
+  const writes = rangeChanges.takeRecords().length
+  rangeChanges.disconnect()
+  ok('batched height changes write spacer once', writes === 1, writes)
+  ok('batch retains both height deltas', parseFloat(spacer.style.height) === beforeHeight + 32 &&
+    v.blockFrame(2).top === beforeThird + 32)
+  v.nodeAt(0).style.removeProperty('padding-bottom')
+  v.nodeAt(1).style.removeProperty('padding-bottom')
+  v.remeasure()
+  ok('batch restores original height', parseFloat(spacer.style.height) === beforeHeight)
+  const anchorBefore = v.viewportBlock()
+  scroller.style.width = '540px'
+  v.relayout()
+  await settle(v)
+  ok('narrow relayout preserves anchor and visible block geometry',
+    v.viewportBlock() === anchorBefore && v.blockFrame(1).height === v.nodeAt(1).offsetHeight)
+  scroller.style.width = '900px'
+  v.relayout()
+  await settle(v)
+  ok('wide relayout restores measured height', v.blockFrame(1).height === v.nodeAt(1).offsetHeight)
+
   // 导航用 ensureBlockVisible：已在视口内不动；视口外滚过去挂载；已可见再调不滚
   const beforeNav = scroller.scrollTop
   await v.ensureBlockVisible(1)

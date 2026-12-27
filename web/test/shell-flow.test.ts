@@ -38,7 +38,10 @@ assert.equal(compareSemver('0.3.0', '0.3.0'), 0)
 assert.equal(compareSemver('0.2.9', '0.3.0'), -1)
 assert.equal(compareSemver('1.0.0', '0.9.9'), 1)
 assert.equal(compareSemver('bad', '0.3.0'), 0)
-assert.equal(compareSemver('0.3.1-beta', '0.3.1'), 0)
+assert.equal(compareSemver('0.3.1-beta', '0.3.1'), -1)
+assert.equal(compareSemver('0.5.0', '0.5.0-beta.1'), 1)
+assert.equal(compareSemver('0.5.0-beta.10', '0.5.0-beta.2'), 1)
+assert.equal(compareSemver('0.5.0-beta.1+local', '0.5.0-beta.1'), 0)
 
 // P3-10：面包屑不再拼文件名；库内只显示祖先文件夹，库外缩写 ~ 并保留上级目录
 assert.equal(formatCrumb('/vault/工作·产品/墨 发布计划/发布说明.md', '/vault/'), '工作·产品 / 墨 发布计划')

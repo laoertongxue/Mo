@@ -1,3 +1,4 @@
+import { lazyPanel } from '../ui/lazy-panel'
 import { fillWelcomeRecent, applyPrefs, applyDocTags, refreshLibrary } from '../app/actions'
 import { applyAutosave } from '../documents/drafts'
 import { maybeStartupNotices } from '../app/updates'
@@ -26,8 +27,8 @@ import { refreshBacklinks } from '../library/backlinks'
 
 let tagTarget: { id: string; rev: number } | null = null
 
-export const settingsPanel = createSettingsPage({
-  onSave: (s, docTags) => void saveSettings(s, docTags),
+export const settingsPanel = lazyPanel(() => createSettingsPage({
+  onSave: saveSettings,
   getPrefs: () => configState.prefs,
   onPrefsChange: (p) => {
     configState.prefs = { ...p, recordRecent: configState.prefs.recordRecent }
@@ -55,7 +56,7 @@ export const settingsPanel = createSettingsPage({
     else toggleZenMode()
   },
   getEditorModes: () => ({ focus: focusMode, typewriter: typewriterMode, zen: zenMode }),
-  onOpenTrash: () => trashPanel.show(),
+  onOpenTrash: () => trashPanel.get().show(),
   onTestS3: (cfg) => testS3Config(cfg),
   onTestSync: (cfg) => invoke<string>('s3_sync_test', { config: cfg }),
   onPickSyncRoot: () => invoke<string | null>('pick_sync_root'),
@@ -77,11 +78,11 @@ export const settingsPanel = createSettingsPage({
     applyReading(t.reading)
     updateDocInfo()
   },
-})
+}))
 
 export async function openSettings(category?: string) {
   closeReadingPanel()
-  settingsPanel.show(configState.settings, category)
+  settingsPanel.get().show(configState.settings, category)
   requestAnimationFrame(() => editorState.v?.update())
 }
 
@@ -89,7 +90,7 @@ async function saveSettings(s: Settings, docTags: { path: string; tags: string[]
   const target = tagTarget
   const prev = configState.settings
   configState.settings = prepareSettingsForSave(s, configState.settings)
-  const cleared = settingsPanel.clearRecent
+  const cleared = settingsPanel.get().clearRecent
   if (cleared) configState.settings.recent = []
   if (prev.notes_root !== configState.settings.notes_root) cancelVaultSearch()
   applySettings()
@@ -115,9 +116,9 @@ async function saveSettings(s: Settings, docTags: { path: string; tags: string[]
     await invoke('refresh_app_menu').catch(() => reportFailure('最近记录已保存，菜单将在重启后刷新'))
   }
   configState.prefs.recordRecent = !s.recent_hidden
-  settingsPanel.commitExportPreferences()
+  settingsPanel.get().commitExportPreferences()
   if (cleared || prev.recent_hidden !== s.recent_hidden) void fillWelcomeRecent()
-  settingsPanel.close()
+  settingsPanel.get().close()
   await refreshLibrary()
   updateCrumb()
   if (configState.prefs.showSidebar && configState.prefs.sidebarTab === 'backlinks') void refreshBacklinks()

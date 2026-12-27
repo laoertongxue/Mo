@@ -1,23 +1,24 @@
 import { repeatedTemplate } from '../documents/open-meta'
 import type { BlockMeta } from '../virtual'
 import { requireActions } from './connect'
-import { baseCommands, commandPalette } from './palette'
+import { baseCommands } from './palette'
 import { elementsOf, scroller, spacer, content } from './dom'
 import { sourceOf } from '../editor/block-source'
 import { wireProxy } from '../editor/proxy-input'
 import { proxy } from '../editor/instance'
-import { applySettings, settingsPanel, openSettings } from '../settings/controller'
+import { applySettings, openSettings } from '../settings/controller'
 import { configState } from '../settings/preferences'
 import { invoke } from '@tauri-apps/api/core'
 import type { Settings } from '../ui'
 import { applyRevealPhrase } from './help'
+import { isMac } from '../shortcuts'
 import { resolveStartupSource } from '../shell-flow'
 import { editorState } from '../editor/session'
 import { Virtualizer } from '../virtual'
 import { restoreDetailsOpen } from '../editor/details'
 import { focusMode, toggleFocusMode, toggleTypewriterMode, toggleZenMode } from '../editor/modes'
 import { renderMath } from '../render-math'
-import { renderDiagrams } from '../render-diagram'
+import { diagramViewport } from './diagram-viewport'
 import { resolveLocalImages } from '../editor/media'
 import { activateBlock } from '../editor/activation'
 import { enhanceWikilinks } from '../render-post'
@@ -48,12 +49,7 @@ import {
   syncReadingDockForWidth,
   positionReadingPanel,
 } from '../settings/reading-panel'
-import { searchPanel } from '../editor/search'
-import { exportPanel } from '../export/document'
-import { historyPanel, trashPanel } from '../documents/history'
-import { uploadPanel } from '../sync/uploads'
-import { ctxMenu } from '../editor/context-menu'
-import { wireSidebarChrome, applyPrefs, setSidebarTab } from './sidebar'
+import { wireSidebarChrome, applyWorkspaceGeometry, applyPrefs, setSidebarTab } from './sidebar'
 import { wireWelcome, updateWelcome, welcomeState } from './welcome'
 import { listenOpenRequests, listenClose, listenDragDrop } from './desktop'
 import { renderTabBar } from '../documents/tabs'
@@ -68,6 +64,10 @@ import { toggleSourceMode, toggleSplitPreview } from '../editor/source'
 export async function main() {
   requireActions()
   performance.mark('mo-start')
+  // macOS 的标题栏与书架需要为交通灯预留空间，首轮测量前就确定几何。
+  // 原生平台查询仍是最终依据，避免正常启动时重复写入同一个属性。
+  const root = document.documentElement
+  if (isMac()) root.dataset.platform = 'macos'
   wireProxy()
   // macOS WKWebView：代理 opacity:0 压 CJK 方块光标；WebView2 不加，避免候选窗错位。
   {
@@ -76,6 +76,14 @@ export async function main() {
       document.documentElement.classList.add('md-webkit')
     }
   }
+  // 左侧书架：一棵树（筛文件 / 双链也在书架里切换）；大纲是右侧停靠栏。
+  const shelfBody = document.querySelector<HTMLElement>('#sidebar-body')!
+  shelfBody.appendChild(library.el)
+  shelfBody.appendChild(sidebarSearchEl)
+  shelfBody.appendChild(backlinksPanel.el)
+  document.querySelector('#workarea')!.appendChild(outlinePanel.el)
+  // 先确定两侧栏和正文内边距，避免首批块按未停靠的宽度排版后又整屏重绘。
+  applyWorkspaceGeometry()
   configState.settings = await invoke<Settings>('load_settings')
   // 兼容旧版仅保存在 WebView 偏好的隐私开关。任一侧关闭时优先保护历史。
   if (configState.settings.recent_hidden) configState.prefs.recordRecent = false
@@ -91,7 +99,7 @@ export async function main() {
   applySettings()
   void invoke<string>('app_platform')
     .then((os) => {
-      document.documentElement.dataset.platform = os
+      if (root.dataset.platform !== os) root.dataset.platform = os
       applyRevealPhrase(os, baseCommands)
     })
     .catch(() => undefined)
@@ -131,8 +139,6 @@ export async function main() {
   performance.mark('mo-path-ready')
   const t0 = performance.now()
   const mounts = new WeakMap<HTMLElement, symbol>()
-  // Mermaid 本身串行渲染。在入队前和轮到该块时检查一次，快速滚过的图表不占用后续输入。
-  let diagramTail = Promise.resolve()
   let lastScroll = -Infinity
   scroller.addEventListener('scroll', () => { lastScroll = performance.now() }, { passive: true })
   let lastInput = -Infinity
@@ -145,10 +151,15 @@ export async function main() {
       // 图表测量会占用主线程，回到文首继续组字时先保留源码，停笔后再排版。
       const now = performance.now()
       const delay = Math.max(lastScroll + 100 - now, diagram ? lastInput + 180 - now : 0)
+      if (diagram && (proxy.ime.isComposing || editorState.srcComposing)) {
+        await new Promise(resolve => setTimeout(resolve, 100))
+        continue
+      }
       if (delay <= 0) break
       await new Promise(resolve => setTimeout(resolve, delay))
     }
   }
+  const diagrams = diagramViewport(scroller, current => waitForScroll(current, true))
   editorState.v = new Virtualizer(
     scroller,
     spacer,
@@ -168,6 +179,8 @@ export async function main() {
       }
       // 前端渲染的重元素（KaTeX / mermaid / 本地图片）：块挂上之后才处理。
       void (async () => {
+        // 同一块的 HTML 未变化时也可能再次 onMount。
+        diagrams.release(el)
         const mark = Symbol()
         mounts.set(el, mark)
         const current = () => {
@@ -196,17 +209,13 @@ export async function main() {
         }
         if (!current()) return
         if (el.querySelector('code.language-mermaid')) {
-          diagramTail = diagramTail.then(async () => {
-            if (!current()) return
-            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-            await waitForScroll(current, true)
-            if (current()) await renderDiagrams(el, current)
-          }).catch(error => console.warn('图表渲染失败', error))
-          await diagramTail
-          if (!current()) return
-        }
-        for (const diagram of el.querySelectorAll<HTMLElement>('.md-mermaid, .md-mermaid-error')) {
-          diagram.title = '点击在分栏中编辑图表源码'
+          diagrams.watch(el, current, () => {
+            for (const diagram of el.querySelectorAll<HTMLElement>('.md-mermaid, .md-mermaid-error')) {
+              diagram.title = '点击在分栏中编辑图表源码'
+            }
+            editorState.v.remeasure(i)
+            paintFindMarks()
+          })
         }
         if (el.querySelector('img')) await resolveLocalImages(el, i)
         if (!current()) return
@@ -243,16 +252,8 @@ export async function main() {
     (from, count) => {
       if (!proxy.ime.isComposing && performance.now() - lastInput > 50) prefetchViewport(from, count)
     },
+    diagrams.release,
   )
-  // 分栏/书架/大纲切换会改 #scroller 宽度：宽度变了必须重标 charsPerLine 并重估整篇。
-  let lastScrollerWidth = scroller.clientWidth
-  new ResizeObserver(() => {
-    const w = scroller.clientWidth
-    if (w !== lastScrollerWidth) {
-      lastScrollerWidth = w
-      relayoutSoon(40)
-    }
-  }).observe(scroller)
   // 调试钩子：调估算器时用 CDP 直接对账"估算 vs 真实"。
   ;(window as unknown as { __md: Virtualizer }).__md = editorState.v
   // 调试钩子：Rust 的每个命令都要带 tab id，验收脚本要拿它。
@@ -297,16 +298,8 @@ export async function main() {
 
   wireInput()
   paintShortcutChrome()
-  // 左侧书架：一棵树（筛文件 / 双链也在书架里切换）；大纲是右侧停靠栏。
-  const shelfBody = document.querySelector<HTMLElement>('#sidebar-body')!
-  shelfBody.appendChild(library.el)
-  shelfBody.appendChild(sidebarSearchEl)
-  shelfBody.appendChild(backlinksPanel.el)
   // 冷启动多文件（Finder 多选/命令行多个）：首篇已打开，其余逐个开新标签。
   if (pending.length > 1) void openManyPaths(pending.slice(1))
-  document.body.appendChild(settingsPanel.el)
-  document.body.appendChild(readingPanel.el)
-  document.querySelector('#workarea')!.appendChild(outlinePanel.el)
   void invoke<string>('app_version')
     .then((v) => {
       const badge = document.getElementById('brand-ver')
@@ -314,13 +307,6 @@ export async function main() {
     })
     .catch(() => undefined)
   if (readingDocked) applyReadingDock(true, false)
-  document.body.appendChild(searchPanel.el)
-  document.body.appendChild(exportPanel.el)
-  document.body.appendChild(historyPanel.el)
-  document.body.appendChild(trashPanel.el)
-  document.body.appendChild(uploadPanel.el)
-  document.body.appendChild(commandPalette.el)
-  document.body.appendChild(ctxMenu.el)
   wireSidebarChrome()
   wireWelcome()
   applyPrefs()
@@ -329,8 +315,17 @@ export async function main() {
   updateWelcome()
   welcomeState.shellReady = true
   syncTopbarHeight()
-  // 侧栏开合会改滚动容器尺寸 → 虚拟滚动器要重新算视口。
-  new ResizeObserver(() => editorState.v?.update()).observe(scroller)
+  // 首屏先等面板与字体就绪。以实际版心宽度为准：宽屏上侧栏变化不一定改变折行。
+  let lastColumnWidth = content.clientWidth
+  const viewport = new ResizeObserver(() => {
+    const width = content.clientWidth
+    if (width !== lastColumnWidth) {
+      lastColumnWidth = width
+      if (width > 0) relayoutSoon(40)
+    }
+    editorState.v.update()
+  })
+  viewport.observe(scroller)
   scroller.addEventListener(
     'scroll',
     () => {
@@ -338,28 +333,21 @@ export async function main() {
     },
     { passive: true },
   )
-  // 窗口尺寸变了（含最大化 / 拖边）：宽度变了要重新校准折行与高度。
+  // 窗口变化引起的正文宽度变化交给上面的 ResizeObserver。
   let resizeTimer = 0
   window.addEventListener('resize', () => {
     syncReadingDockForWidth()
     if (readingPanel.visible) positionReadingPanel()
     clearTimeout(resizeTimer)
-    resizeTimer = window.setTimeout(() => {
-      editorState.v.relayout()
-      updateDocStats()
-    }, 120)
+    resizeTimer = window.setTimeout(updateDocStats, 120)
   })
-  // 字体/样式就绪后只校准一次：多个触发源（fonts.ready / 400ms / load）合并，避免反复全量重排。
-  let layoutSettled = false
-  const settleLayout = (): void => {
-    if (layoutSettled) return
-    layoutSettled = true
-    editorState.v.relayout()
+  // 字体加载后必须重新测量。与面板变宽、阅读设置共用一次排版任务。
+  const settleLayout = () => {
+    lastColumnWidth = content.clientWidth
+    relayoutSoon(0)
     updateDocStats()
   }
   void document.fonts.ready.then(settleLayout)
-  window.setTimeout(settleLayout, 400)
-  window.addEventListener('load', settleLayout)
   // 大纲高亮与“第 N 行”跟着视口走（没点过正文时以视口顶部块为准）。
   let scrollTick = 0
   scroller.addEventListener(
@@ -400,9 +388,6 @@ export async function main() {
     `估算偏差 ${editorState.v.worstKind()}`,
   ]
   renderStats()
-  // 样式/字体已就绪：用真实的正文字号重新校准一次（生产构建里 JS 可能先于 CSS 生效）。
-  editorState.v.relayout()
-  updateDocStats()
   const params = new URLSearchParams(location.search)
   if (params.has('all')) {
     const m = await editorState.v.measureAll()

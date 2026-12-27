@@ -123,6 +123,7 @@ export type Tab = {
   reading: ReadingView
   /** 恢复了历史版本或草稿，还没写入文件。 */
   restoredPending?: boolean
+  unresolvedDraft?: string
   /** 从旧未命名草稿恢复：沿用原草稿键，避免新 tab id 覆盖另一份草稿。 */
   draftKeyOverride?: string
   /** 切走时的滚动位置。新标签是 0。 */

@@ -45,6 +45,15 @@ fn sync_parent_dir(_parent: &Path) {}
 
 /// 把 `bytes` 写到 `path`。写一半失败时，`path` 要么还是旧内容，要么已经是完整的新内容。
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    atomic_write_checked(path, bytes, || Ok(()))
+}
+
+/// 临时文件落盘可能很慢。在替换前再次核对目标，失败时只清理本次临时文件。
+pub fn atomic_write_checked(
+    path: &Path,
+    bytes: &[u8],
+    check: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -72,6 +81,10 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Err(e) = write_tmp {
         let _ = std::fs::remove_file(&tmp);
         return Err(format!("写入 {} 失败：{e}", tmp.display()));
+    }
+    if let Err(e) = check() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
     }
     if let Err(e) = replace_file(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
@@ -159,6 +172,21 @@ mod tests {
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "保存一次把权限位改了（600 → {:o}）", mode);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn 替换前外部写入仍保留其内容并清理临时文件() {
+        let dir = tmp_dir("before-commit");
+        let path = dir.join("note.md");
+        std::fs::write(&path, b"old").unwrap();
+        let result = atomic_write_checked(&path, b"local", || {
+            std::fs::write(&path, b"other").unwrap();
+            Err("目标已变化".to_string())
+        });
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"other");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -53,7 +53,7 @@ export function invalidateWikiNotes(root: string) {
   }
 }
 
-export async function ensureWikiNotes(): Promise<WikiItem[]> {
+export async function ensureWikiNotes(throwOnFailure = false): Promise<WikiItem[]> {
   const root = configState.settings.notes_root
   if (completion.wikiRoot !== root) invalidateWikiNotes(root)
   if (!root) return []
@@ -71,9 +71,10 @@ export async function ensureWikiNotes(): Promise<WikiItem[]> {
       hint: n.path.split(/[\\/]/).slice(-2).join('/'),
     }))
     completion.wikiNotesAt = now
-  } catch {
+  } catch (error) {
     if (!current()) return []
     completion.wikiNotesCache = []
+    if (throwOnFailure) throw error
   }
   return completion.wikiNotesCache
 }
@@ -155,35 +156,25 @@ async function applyWikilink(item: WikiItem, match: WikiMatch): Promise<void> {
   const tab = tid()
   const block = editorState.activeBlock
   const whole = editorState.wholeDoc
-  let srcRaw = editorState.activeRaw
   const text = wikiInsertText(item.title)
   await editorState.lastEdit
-  if (tab === docState.curId && block === editorState.activeBlock) srcRaw = editorState.activeRaw
   editorState.lastEdit = enqueueTabEdit(tab, async () => {
+    const local = block >= 0 && !whole
     if (tab !== docState.curId || block !== editorState.activeBlock) return
-    if (block >= 0 && !whole) {
-      const meta = blockMeta(tab, block)
-      if (!meta) return
-      const src = srcRaw
-      const norm = normalizeSource(src)
-      const caret = Math.min(norm.length, match.start + 2 + match.query.length)
-      const m = detectWikilink(norm, caret) ?? match
-      const start = meta.u16_start + normToRaw(src, m.start)
-      const end = meta.u16_start + normToRaw(src, m.start + 2 + m.query.length)
-      const out = await invoke<EditOut>('edit', { tab, start, end, text })
-      applyEdit(out, false, tab)
-      await syncSourceView(tab)
-    } else {
-      const full = await invoke<string>('get_document_text', { tab })
-      const norm = normalizeSource(full)
-      const caret = Math.min(norm.length, match.start + 2 + match.query.length)
-      const m = detectWikilink(norm, caret) ?? detectWikilink(norm, norm.length) ?? match
-      const start = normToRaw(full, m.start)
-      const end = normToRaw(full, m.start + 2 + m.query.length)
-      const out = await invoke<EditOut>('edit', { tab, start, end, text })
-      applyEdit(out, false, tab)
-      await syncSourceView(tab)
-    }
+    const src = local ? editorState.activeRaw : await invoke<string>('get_document_text', { tab })
+    if (readOnly || tab !== docState.curId || block !== editorState.activeBlock || whole !== editorState.wholeDoc) return
+    const meta = local ? blockMeta(tab, block) : null
+    if (local && !meta) return
+    const norm = normalizeSource(src)
+    const caret = match.start + 2 + match.query.length
+    const live = detectWikilink(norm, caret)
+    if (!live || live.start !== match.start || live.query !== match.query) return
+    const base = meta?.u16_start ?? 0
+    const start = base + normToRaw(src, match.start)
+    const end = base + normToRaw(src, caret + (norm.startsWith(']]', caret) ? 2 : 0))
+    const out = await invoke<EditOut>('edit', { tab, start, end, text })
+    applyEdit(out, false, tab)
+    await syncSourceView(tab)
   })
   await editorState.lastEdit
 }

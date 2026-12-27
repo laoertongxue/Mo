@@ -19,8 +19,8 @@ export function wireProxy() {
     onInput: (value, sel, reason) => {
       // 代理框仅持有焦点块，跨块拖选不能交给 textarea 的默认插入处理。
       if (selection.spanSel && reason === 'ime-confirm') {
-        const change = diff(compositionBase, value)
-        if (change?.text) void replaceSpan(change.text)
+        const text = proxy.ime.replacementText(compositionBase, value) ?? diff(compositionBase, value)?.text
+        if (text) void replaceSpan(text)
         return
       }
       if (selection.spanSel) clearSpan()
@@ -29,7 +29,7 @@ export function wireProxy() {
       const now = performance.now()
       const t0 = editorState.lastKeyDown > 0 && now - editorState.lastKeyDown < 200 ? editorState.lastKeyDown : now
       editorState.lastKeyDown = 0
-      queueTyping(value, t0, reason)
+      queueTyping(value, t0, reason, sel)
       const caret = Number.isFinite(sel) ? sel : (proxy.ta.selectionStart ?? value.length)
       refreshSlashMenu(value, caret)
       void refreshWikilinkMenu(value, caret)

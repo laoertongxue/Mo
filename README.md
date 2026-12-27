@@ -1,39 +1,53 @@
 # 墨 Mo
 
-本地优先的 Markdown 编辑器，支持 macOS、Windows 和 Linux。
+**墨落纸上，文现眼前。**
 
-直接在排好版的正文中写作，随时切换到源码或分栏视图。打开文件夹就能用书架整理笔记，保存后仍是普通的 `.md` 文件。
+墨是一款为中文写作设计的开源 Markdown 编辑器，支持 macOS、Windows 和 Linux。直接在排好版的正文里写作，光标移入加粗、链接等内容时再查看标记。保存后仍是本地的 `.md` 文件。
 
-**[下载最新版](https://github.com/laoertongxue/Mo/releases/latest)** · [试写一篇文章](docs/写作体验试用稿.md) · [使用指南](docs/guide.md) · [开发与测试](docs/build.md)
+[下载稳定版](https://github.com/laoertongxue/Mo/releases/latest) · [试用 0.5.0 Beta 1](https://github.com/laoertongxue/Mo/releases/tag/v0.5.0-beta.1) · [使用指南](docs/guide.md) · [反馈问题](https://github.com/laoertongxue/Mo/issues)
 
 ![墨的写作界面，左侧是书架，右侧是章节大纲](docs/screenshot.png)
 
-## 下载
+## 从一篇文章开始
 
-| 系统 | v0.4.3 安装包 | 如何选择 |
-| --- | --- | --- |
-| macOS | [Apple 芯片 DMG](https://github.com/laoertongxue/Mo/releases/download/v0.4.3/Mo_0.4.3_macOS_aarch64.dmg) · [Intel DMG](https://github.com/laoertongxue/Mo/releases/download/v0.4.3/Mo_0.4.3_macOS_x64.dmg) | 在「关于本机」查看芯片或处理器 |
-| Windows x64 | [EXE](https://github.com/laoertongxue/Mo/releases/download/v0.4.3/Mo_0.4.3_x64-setup.exe) · [MSI](https://github.com/laoertongxue/Mo/releases/download/v0.4.3/Mo_0.4.3_x64.msi) | EXE 可自选快捷方式、文件关联和右键菜单 |
-| Linux amd64 | [DEB](https://github.com/laoertongxue/Mo/releases/download/v0.4.3/Mo_0.4.3_amd64.deb) · [AppImage](https://github.com/laoertongxue/Mo/releases/download/v0.4.3/Mo_0.4.3_amd64.AppImage) | Debian 和 Ubuntu 可用 DEB，也可选择 AppImage |
+下载[写作体验试用稿](docs/写作体验试用稿.md)，在墨中打开副本。试着改写开头，在大纲跳到下一节，再把它导出给别人。
 
-[安装包校验值](https://github.com/laoertongxue/Mo/releases/download/v0.4.3/SHA256SUMS.txt) · [更新说明与签名状态](https://github.com/laoertongxue/Mo/releases/tag/v0.4.3)
+- **写作**　正文、源码、分栏三种视图可以随时切换。选择文字就能修改格式，在空行输入 `/` 插入表格、公式或 Mermaid 图表。
+- **改稿**　用章节大纲、全文查找替换和跨段选区整理长文。可自定义常用快捷键，随时撤销与重做。
+- **整理**　打开文件夹作为笔记库，用 `[[` 连接笔记。标签可以写入 front matter，应用内以本地标签元数据为准。
+- **找回**　可开启自动保存，使用草稿恢复和本地版本历史。移入应用数据回收站的文稿可以恢复。重要文件请另做备份。
 
-从 v0.3.0 或更早版本升级时，请先保存文稿，再手动下载与原安装格式一致的安装包。
+## 把作品交出去
 
-## 写作与整理
+| 需要 | 导出格式 |
+| --- | --- |
+| 给别人继续编辑 | Word（DOCX），支持标题层级、跨页表头、链接和本地图片 |
+| 打印或交付定稿 | PDF，纸张与边距对打印、Windows/Linux 直出 PDF 与 macOS 打印面板均生效 |
+| 用浏览器阅读 | 自包含 HTML，内嵌本地图片、公式和图表，外部资源可能仍需联网 |
+| 分享长图 | PNG，长文自动分页；单块过长时建议使用 PDF |
 
-- 用大纲跳转章节，用 `[[` 连接笔记。标签可以写入文件的 front matter，应用内以本地标签元数据为准。
-- 自动保存、草稿恢复和本地版本历史帮助找回改动。删除的笔记可以从应用数据回收站恢复。
-- 支持表格、公式和 Mermaid 图表，可导出自包含 HTML、PDF、Word 和分页 PNG。纸张与边距对打印、Windows/Linux 直出 PDF 与 macOS 打印面板均生效。
+## 下载和安装
 
-## 长文性能
+[稳定版](https://github.com/laoertongxue/Mo/releases/latest)适合日常使用。[Beta 1 更新说明](docs/releases/v0.5.0-beta.1.md)列出本轮改动与已知限制。测试版可能与稳定版共用设置或覆盖安装，试用前请备份文稿。
 
-打开时读取全文并建立索引，滚动时只渲染视口附近的内容。连续输入时，图表会等到停笔后再排版。[查看测试方法与历史数据](docs/performance/README.md)
+| 系统 | 选择安装包 |
+| --- | --- |
+| macOS | Apple 芯片选 `aarch64.dmg`，Intel 选 `x64.dmg` |
+| Windows x64 | EXE 可选择快捷方式、文件关联与右键菜单，也提供 MSI |
+| Linux amd64 | Debian 和 Ubuntu 可用 DEB，其他发行版可试用 AppImage |
+
+请以对应发布页的签名说明和 `SHA256SUMS.txt` 为准。未公证的 macOS 应用可能被系统阻止，未签名的 Windows 安装包可能出现安全提示。升级前请先保存文稿，选择与原安装方式一致的格式。
+
+## 本地数据与长文
+
+本地写作无需注册。应用启动时会向 GitHub 检查稳定版更新。图床和 S3 同步需自行配置；远程图片可能发起网络请求。同步仍在验证中，建议先用独立目录和测试桶。
+
+打开文稿时读取全文并建立索引，滚动时渲染视口附近的内容，Mermaid 图表按需加载。[性能测试方法与历史数据](docs/performance/README.md)
 
 ## 版本记录
 
-**v0.4.3** 改进中文组字与撤销，优化长文分页、快速滚动和后台草稿写入。
+**v0.5.0-beta.1**　改进中文输入、文稿保护、Markdown 往返编辑和四种导出格式。[查看详情](docs/releases/v0.5.0-beta.1.md)
 
 以下为历史记录，见 [GitHub Releases](https://github.com/laoertongxue/Mo/releases)。
 
-[MIT 许可证](LICENSE)
+[开发与测试](docs/build.md) · [前端架构](docs/frontend-architecture.md) · [MIT 许可证](LICENSE)

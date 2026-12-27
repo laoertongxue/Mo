@@ -1003,10 +1003,8 @@ pub fn scan_def_lines(text: &str) -> Vec<DefLine<'_>> {
 
         // 围栏代码块里面 → 全是代码，不是定义。
         if let Some((fc, flen)) = fence {
-            if let Some((c, n)) = fence_of(content) {
-                if c == fc && n >= flen && content[n..].trim().is_empty() {
-                    fence = None;
-                }
+            if super::blocks::fence_closes(line.trim_end_matches('\n'), fc as u8, flen) {
+                fence = None;
             }
             prev = LineKind::Block;
             li += 1;
@@ -1134,6 +1132,17 @@ pub fn scan_def_lines(text: &str) -> Vec<DefLine<'_>> {
     out
 }
 
+fn ref_key(label: &str) -> String {
+    if !label.bytes().any(|b| b.is_ascii_whitespace()) {
+        return label.to_lowercase();
+    }
+    label
+        .split_ascii_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
 /// 扫出一段源码里用到的定义标签。
 ///
 /// **保守取全**：所有 `[...]` 的内容都算上（多算几个无害——多拼一个定义只是慢一点），
@@ -1150,28 +1159,24 @@ pub fn used_labels(src: &str) -> UsedDefs {
             i += 1;
             continue;
         }
-        let mut depth = 1usize;
+        // 标签不能含未转义的左方括号。遇到新开头就从内层继续，
+        // 外层未配对也不会吞掉后续独立引用。
         let mut j = i + 1;
-        let mut close = None;
         while j < b.len() {
             match b[j] {
                 b'\\' if j + 1 < b.len() && b[j + 1].is_ascii_punctuation() => j += 2,
                 b'[' => {
-                    depth += 1;
+                    i = j;
                     j += 1;
                 }
-                b']' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        close = Some(j);
-                        break;
-                    }
-                    j += 1;
-                }
+                b']' => break,
                 _ => j += 1,
             }
         }
-        let Some(close) = close else { break };
+        if j == b.len() {
+            break;
+        }
+        let close = j;
         let inner = &src[i + 1..close];
         if let Some(name) = inner.strip_prefix('^') {
             if !name.is_empty() {
@@ -1185,7 +1190,7 @@ pub fn used_labels(src: &str) -> UsedDefs {
         }
         // `[^a b]` 这类含空白的标签不是脚注，但可能是标签带 `^` 的链接引用。
         if !inner.is_empty() {
-            let key = inner.to_lowercase();
+            let key = ref_key(inner);
             if !out.refs.contains(&key) {
                 out.refs.push(key);
             }
@@ -1416,7 +1421,7 @@ impl DocDefs {
         cands.sort_by_key(|c| c.1);
         let mut container_cache: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
         for (label, start, end) in cands {
-            let key = label.to_lowercase();
+            let key = ref_key(&label);
             // 同名只留第一条有效定义（跟 comrak 一致）→ 后面的重复标签不必再校验。
             if defs.ref_index.contains_key(&key) {
                 continue;

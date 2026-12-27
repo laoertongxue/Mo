@@ -20,7 +20,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::atomic::atomic_write;
+use super::atomic::atomic_write_checked;
 use crate::doc::blocks::{BlockKind, BlockMeta};
 use crate::doc::edit::Editor;
 use crate::doc::render::render_block;
@@ -254,7 +254,12 @@ impl DocSession {
             };
             let block_count = index.len() as u32;
             let session = Self {
-                path: path.to_owned(),
+                // 内部也可单独调用 read_pages；沿用打开时父目录的真实位置。
+                path: if Path::new(path).is_absolute() {
+                    canonical_key(path)?
+                } else {
+                    path.to_owned()
+                },
                 editor: Editor::from_parts(doc, index, DocDefs::default(), crlf),
                 stamp: Some(stamp),
                 rendered: RefCell::default(),
@@ -390,22 +395,42 @@ impl DocSession {
         if self.path.is_empty() {
             return Err("还没有保存路径".to_string());
         }
-        self.ensure_disk_current()?;
-        let scrubbed = self.editor.scrub_zwsp_placeholders();
-        let bytes = self.editor.doc.text().as_bytes();
-        atomic_write(Path::new(&self.path), bytes)?;
-        self.stamp = Some(DiskStamp::from_bytes(bytes));
-        Ok(scrubbed)
+        self.write_document(self.path.clone())
     }
 
-    /// 另存为：写到新路径，并把当前文档的归属路径换过去。
     pub fn save_as(&mut self, path: &str) -> Result<bool, String> {
         let path = canonical_key(path)?;
-        let scrubbed = self.editor.scrub_zwsp_placeholders();
-        let bytes = self.editor.doc.text().as_bytes();
-        atomic_write(Path::new(&path), bytes)?;
+        self.write_document(path)
+    }
+
+    pub(crate) fn verify_disk(&self) -> Result<(), String> {
+        Self::check_target(Path::new(&self.path), self.stamp.as_ref())
+    }
+
+    fn write_document(&mut self, path: String) -> Result<bool, String> {
+        let target = Path::new(&path);
+        let same = path == self.path;
+        let existing = if !same && target.try_exists().map_err(|e| e.to_string())? {
+            let data = std::fs::read(target).map_err(|e| format!("无法核对另存目标：{e}"))?;
+            Some(DiskStamp::from_bytes(&data))
+        } else {
+            None
+        };
+        let expected = if same {
+            self.stamp.as_ref()
+        } else {
+            existing.as_ref()
+        };
+        let verify = || Self::check_target(target, expected);
+        verify()?;
+        let text = self.editor.text_for_save();
+        atomic_write_checked(target, text.as_bytes(), verify)?;
+        self.stamp = Some(DiskStamp::from_bytes(text.as_bytes()));
+        let scrubbed = matches!(text, std::borrow::Cow::Owned(_));
         self.path = path;
-        self.stamp = Some(DiskStamp::from_bytes(bytes));
+        if scrubbed {
+            self.editor.scrub_zwsp_placeholders();
+        }
         Ok(scrubbed)
     }
 
@@ -414,19 +439,35 @@ impl DocSession {
     /// 不能因为 mtime/长度相同就放行：rsync -t、云盘回写、粗粒度时间戳
     /// （FAT/exFAT 2 秒窗口）都可能让同长度改写保留原 mtime。同长度时一律读盘比指纹，
     /// 只有长度变化才提前拒绝。
-    fn ensure_disk_current(&self) -> Result<(), String> {
-        let path = Path::new(&self.path);
-        let Some(stamp) = &self.stamp else {
-            return Ok(());
+    fn check_target(path: &Path, expected: Option<&DiskStamp>) -> Result<(), String> {
+        let meta = match std::fs::symlink_metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && expected.is_none() => {
+                return Ok(())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err("磁盘上的文件已经不在了，没有覆盖。请另存为。".into())
+            }
+            Err(e) => return Err(format!("无法核对文件：{e}")),
+            Ok(meta) => meta,
         };
-        if !path.exists() {
-            return Err("磁盘上的文件已经不在了，没有覆盖。请另存为。".to_string());
+        if !meta.is_file() || canonical_key(&path.to_string_lossy())? != path.to_string_lossy() {
+            return Err("文件路径或类型已改变，没有覆盖。请另存为。".into());
         }
-        let meta = std::fs::metadata(path).map_err(|e| format!("读取 {} 失败：{e}", self.path))?;
+        let Some(stamp) = expected else {
+            return Err("另存目标已被创建，请重新选择文件名。".into());
+        };
+        if meta.permissions().readonly() {
+            return Err("文件为只读，没有覆盖。请检查权限或另存为。".into());
+        }
+        // 同目录 rename 可能绕过文件自身的权限。仅探测写权限，绝不截断原文件。
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .map_err(|e| format!("文件不可写，请检查权限或另存为：{e}"))?;
         if stamp.len != meta.len() {
             return Err("磁盘上的文件已被其他程序修改，没有覆盖。请另存为。".to_string());
         }
-        let disk = std::fs::read(path).map_err(|e| format!("读取 {} 失败：{e}", self.path))?;
+        let disk = std::fs::read(path).map_err(|e| format!("读取 {} 失败：{e}", path.display()))?;
         if disk.len() as u64 == stamp.len && fingerprint(&disk) == stamp.fp {
             return Ok(());
         }
@@ -844,7 +885,7 @@ mod tests {
         let mut z = DocSession::empty();
         z.editor.edit(0, 0, "hi");
         let end = z.editor.doc.text().encode_utf16().count() as u32;
-        z.editor.edit(end, end, "\n\n\u{200b}");
+        z.editor.edit_placeholder(end, end, "\n\n\u{200b}");
         assert!(z.editor.doc.text().contains('\u{200b}'));
         assert!(z.save_as(p3.to_str().unwrap()).unwrap());
         let disk = std::fs::read_to_string(&p3).unwrap();

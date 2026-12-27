@@ -13,6 +13,18 @@ import { newDoc } from '../documents/open'
 import { openSettings } from '../settings/controller'
 import { relayoutSoon } from './layout'
 
+// 纯布局部分可先于首个文档执行，不在这里刷新目录或请求大纲数据。
+export function applyWorkspaceGeometry(): void {
+  document.documentElement.dataset.sidebar = configState.prefs.showSidebar ? '1' : '0'
+  document.documentElement.dataset.sidebarTab = configState.prefs.sidebarTab
+  document.documentElement.dataset.statusbar = configState.prefs.showStatusbar ? '1' : '0'
+  // 兼容设置停靠等仍读 data-mode 的样式。
+  document.documentElement.dataset.mode = configState.prefs.showSidebar ? 'detailed' : 'minimal'
+  document.documentElement.style.setProperty('--sidebar-w', `${configState.prefs.sidebarWidth}px`)
+  document.documentElement.style.setProperty('--content-inset', '28px')
+  syncOutlineVisibility()
+}
+
 let foldMarksApplied: boolean | null = null
 export function applyPrefs(): void {
   const foldNow = configState.prefs.foldMarks !== false
@@ -23,20 +35,13 @@ export function applyPrefs(): void {
     void editorState.v?.refreshMounted()
   }
   foldMarksApplied = foldNow
-  document.documentElement.dataset.sidebar = configState.prefs.showSidebar ? '1' : '0'
-  document.documentElement.dataset.sidebarTab = configState.prefs.sidebarTab
-  document.documentElement.dataset.statusbar = configState.prefs.showStatusbar ? '1' : '0'
-  // 兼容设置停靠等仍读 data-mode 的样式。
-  document.documentElement.dataset.mode = configState.prefs.showSidebar ? 'detailed' : 'minimal'
-  document.documentElement.style.setProperty('--sidebar-w', `${configState.prefs.sidebarWidth}px`)
-  document.documentElement.style.setProperty('--content-inset', '28px')
+  applyWorkspaceGeometry()
   proxy.ta.spellcheck = false
   srcMode.spellcheck = configState.prefs.spellcheck
   const quick = document.querySelector<HTMLElement>('[data-cmd="quick-export"]')
   if (quick)
     quick.textContent = '快速导出 · ' + { html: 'HTML', pdf: 'PDF', png: 'PNG' }[configState.prefs.exportFormat]
   applySidebarPanels()
-  syncOutlineVisibility()
   document
     .querySelector<HTMLButtonElement>('#icon-sidebar')
     ?.setAttribute('aria-pressed', configState.prefs.showSidebar ? 'true' : 'false')

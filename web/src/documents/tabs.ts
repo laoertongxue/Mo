@@ -1,3 +1,4 @@
+import { maybeOfferDraft } from './drafts'
 import { updateTitle, saveTab } from './actions'
 import { srcModeOn, selection, editorState, editTail, seedTabHistory } from '../editor/session'
 import { sourceOf } from '../editor/block-source'
@@ -17,11 +18,12 @@ import { flushU16 } from '../virtual'
 import { applyReading } from '../settings/reading'
 import { readingPanel } from '../settings/reading-panel'
 import { scroller, srcMode } from '../app/dom'
-import { statusState, updateDocInfo, updateDocStats, updateCrumb, updateDirtyUI } from '../app/status'
+import { renderStats, statusState, updateDocInfo, updateDocStats, updateCrumb, updateDirtyUI } from '../app/status'
 import { library } from '../library/sidebar'
 import { refreshLibrary } from '../library/notes'
 import { refreshOutline } from '../library/outline'
-import { applyFocusMark } from '../editor/modes'
+import { applyFocusMark, readOnly } from '../editor/modes'
+import { modalLayerOpen } from '../editor/focus'
 import { configState } from '../settings/preferences'
 import { refreshBacklinks } from '../library/backlinks'
 import { sourceState } from '../editor/source'
@@ -29,7 +31,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { normalizeSource, rawToNorm } from '../proxy'
 import { activateBlock } from '../editor/activation'
 import { visualStartOffset } from '../caret-entry'
-import { askSave, tabTitle, clearProtection, retireDraft } from './lifecycle'
+import { closePrompt, askSave, tabTitle, clearProtection, retireDraft } from './lifecycle'
 import { canClose } from '../save-state'
 import { dropImgBytes } from '../editor/media'
 import { newDoc } from './open'
@@ -49,6 +51,7 @@ export async function gotoTab(id: string): Promise<void> {
   if (switched) {
     seedTabHistory(target.id)
     snapshot()
+    document.getElementById('draft-banner')?.remove()
     selection.dragSeq++
     selection.dragging = false
     selection.dragBlock = -1
@@ -67,8 +70,9 @@ export async function gotoTab(id: string): Promise<void> {
   }
   editorState.v.commitU16()
   flushU16(target.blocks, target.u16)
-  applyReading(target.reading)
-  readingPanel.refresh()
+  // 接下来的 setBlocks 会按新设置测量、建立高度表，不再给同一篇排第二次。
+  applyReading(target.reading, false)
+  readingPanel.current?.refresh()
   // 先恢复目标标签滚动位置，再 setBlocks：首轮 update 直接取目标视口（否则 activateBlock 可能找不到目标块）。
   if (switched) scroller.scrollTop = target.scrollY ?? 0
   editorState.v.setFrontMatterOpen(target.fmOpen ?? false)
@@ -117,9 +121,13 @@ export async function gotoTab(id: string): Promise<void> {
     const index = Math.max(0, editorState.v.viewportBlock())
     const src = await sourceOf(index, id)
     if (stale() || src === null) return
-    await activateBlock(index, src, visualStartOffset(src, editorState.v.metaAt(index)?.kind ?? 0), false)
+    // 首次打开非空文稿时，光标和实际接收输入法事件的文本框必须同时就位。
+    // 等待正文期间用户可能已经进入查找框、对话框或其他控件。
+    const focus = document.activeElement === document.body && !readOnly && !modalLayerOpen()
+    await activateBlock(index, src, visualStartOffset(src, editorState.v.metaAt(index)?.kind ?? 0), focus)
     if (stale()) return
   }
+  if (switched && target.unresolvedDraft && !target.dirty) void maybeOfferDraft(target)
   if (switched && !target.blocks.length && !srcModeOn && !editorState.wholeDoc) beginEmptyEdit()
   // 首屏和输入框先就位。让浏览器有机会绘制，再启动可能昂贵的目录扫描。
   // 冷启动时 applyPrefs 已负责首次大纲，避免重复渲染。
@@ -137,60 +145,83 @@ export async function gotoTab(id: string): Promise<void> {
 
 /** 关掉标签页。脏的先问保存 / 不保存 / 取消。 */
 export async function closeTab(id: string): Promise<boolean> {
-  const t = tabs.find((x) => x.id === id)
-  if (!t) return true
-  await editTail.get(t.id)
-  if (editTail.has(t.id)) return false
-  let discardedRev: number | undefined
-  if (t.dirty) {
-    if (t.id !== docState.curId) await gotoTab(t.id)
-    const promptRev = t.rev
-    const choice = await askSave(tabTitle(t), !!t.restoredPending, !t.path)
-    if (choice === 'cancel') return false
-    if (choice === 'save') {
-      const ok = await saveTab(t)
-      if (!ok) return false
-    } else if (choice === 'discard') {
-      discardedRev = promptRev
-    }
+  if (closePrompt || closeTab.busy) return false
+  closeTab.busy = true
+  try {
+    return await closeOneTab(id)
+  } catch (e) {
+    renderStats(`关闭标签失败：${String(e)}`)
+    return false
+  } finally {
+    closeTab.busy = false
   }
-  if (!canClose(t, editTail.has(id), discardedRev)) return false
-  if (discardedRev !== undefined) await retireDraft(t)
-  if (!canClose(t, editTail.has(id), discardedRev)) return false
-  await invoke('close_document', { tab: id })
-  dropImgBytes(id)
-  const i = tabs.indexOf(t)
-  if (i < 0) return true
-  tabs.splice(i, 1)
-  clearProtection(t)
-  if (docState.curId === id) {
-    docState.curId = ''
-    const next = tabs[Math.min(i, tabs.length - 1)]
-    if (next) await gotoTab(next.id)
-    else {
-      // 关掉最后一个标签：回到欢迎页（不是永久压在空白未命名页后面）。
-      await newDoc(false)
-      welcomeState.welcomeDismissed = false
-      updateWelcome()
+
+  async function closeOneTab(id: string): Promise<boolean> {
+    const t = tabs.find((x) => x.id === id)
+    if (!t) return true
+    const pause = () => {
+      renderStats('文稿已变化，已暂停关闭标签')
+      return false
     }
+    await editTail.get(t.id)
+    if (!tabs.includes(t) || editTail.has(t.id)) return pause()
+    let discardedRev: number | undefined
+    if (t.dirty) {
+      if (t.id !== docState.curId) await gotoTab(t.id)
+      if (!tabs.includes(t) || docState.curId !== id || editTail.has(id)) return pause()
+      const { rev, path } = t
+      const choice = await askSave(tabTitle(t), !!t.restoredPending, !t.path)
+      if (choice === 'cancel') return false
+      if (!tabs.includes(t) || docState.curId !== id || t.path !== path ||
+          t.rev !== rev || editTail.has(id)) return pause()
+      if (choice === 'save') {
+        if (!(await saveTab(t))) return false
+      } else discardedRev = rev
+    }
+    if (!tabs.includes(t) || !canClose(t, editTail.has(id), discardedRev)) return pause()
+    await invoke('close_document', { tab: id })
+    if (discardedRev !== undefined) void retireDraft(t)
+    dropImgBytes(id)
+    const i = tabs.indexOf(t)
+    if (i < 0) return true
+    tabs.splice(i, 1)
+    clearProtection(t)
+    if (docState.curId === id) {
+      docState.curId = ''
+      const next = tabs[Math.min(i, tabs.length - 1)]
+      if (next) await gotoTab(next.id)
+      else {
+        // 关掉最后一个标签：回到欢迎页（不是永久压在空白未命名页后面）。
+        await newDoc(false)
+        welcomeState.welcomeDismissed = false
+        updateWelcome()
+      }
+    }
+    renderTabBar()
+    return true
   }
-  renderTabBar()
-  return true
 }
+
+closeTab.busy = false
 
 /** 标签栏。 */
 export function renderTabBar() {
   const host = document.querySelector<HTMLElement>('#tabs')!
-  const infos: TabInfo[] = tabs.map((t) => ({
-    id: t.id,
-    title: t.path
-      ? t.path
-          .split(/[\\/]/)
-          .pop()!
-          .replace(/\.(md|markdown|mdown)$/i, '')
-      : '未命名',
-    dirty: t.dirty,
-  }))
+  const names = tabs.map(t => t.path ? t.path.split(/[\\/]/).pop()!.replace(/\.(md|markdown|mdown|mkd)$/i, '') : '未命名')
+  const groups = new Map<string, number[]>()
+  names.forEach((name,i) => groups.set(name, [...(groups.get(name) ?? []), i]))
+  const infos: TabInfo[] = tabs.map((t,i) => {
+    const group = groups.get(names[i])!
+    let title = names[i]
+    if (group.length > 1) {
+      const dirs = t.path.split(/[\\/]/).slice(0,-1)
+      const other = group.filter(j => j !== i).map(j => tabs[j].path.split(/[\\/]/).slice(0,-1))
+      let depth = 1
+      while (depth <= dirs.length && other.some(d => d.slice(-depth).join('/') === dirs.slice(-depth).join('/'))) depth++
+      title += depth <= dirs.length ? ' · ' + dirs.slice(-depth).join('/') : ' ' + (group.indexOf(i)+1)
+    }
+    return { id: t.id, title, dirty: t.dirty }
+  })
   renderTabs(
     host,
     infos,

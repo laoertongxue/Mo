@@ -2348,15 +2348,15 @@ dependencies = [
 
 [[package]]
 name = "mo"
-version = "0.4.3"
+version = "0.5.0-beta.1"
 dependencies = [
- "block2",
  "chrono",
  "comrak",
  "hmac",
  "keyring",
  "memchr",
  "objc2",
+ "objc2-app-kit",
  "objc2-foundation",
  "objc2-web-kit",
  "quick-xml 0.41.0",

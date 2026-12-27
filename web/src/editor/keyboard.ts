@@ -184,6 +184,22 @@ export function onKey(e: KeyboardEvent): boolean {
     !proxy.ime.isComposing &&
     (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')
   ) {
+    // 原生选区的 start/end 总是升序。跨段前保留固定端，让导航从活动端继续。
+    const ta = proxy.ta
+    if (e.shiftKey && !selection.spanSel && ta.selectionStart !== ta.selectionEnd && ta.value === editorState.activeNorm) {
+      const backward = ta.selectionDirection === 'backward'
+      const anchor = backward ? ta.selectionEnd : ta.selectionStart
+      const focus = backward ? ta.selectionStart : ta.selectionEnd
+      if ((e.key === 'ArrowLeft' && focus !== 0) || (e.key === 'ArrowRight' && focus !== ta.value.length)) return false
+      const block = editorState.activeBlock
+      if ((e.key === 'ArrowLeft' && block === 0) ||
+          (e.key === 'ArrowRight' && block + 1 >= editorState.v.metaCount())) return false
+      const aRaw = normToRaw(editorState.activeRaw, anchor)
+      const fRaw = normToRaw(editorState.activeRaw, focus)
+      selection.spanSel = { aBlock: block, aRaw, fBlock: block, fRaw }
+      editorState.caretRaw = fRaw
+      ta.setSelectionRange(focus, focus)
+    }
     if (handleArrow(e)) return true
   }
   if (!mod) return false
@@ -210,8 +226,8 @@ export function handleEnter(shift: boolean): boolean {
   if (proxy.ime.isComposing) return false
   let handled = false
   if (applyTableEnter()) return true
-  if (shift) handled = applyHardBreakEnter()
-  else if (!editorState.wholeDoc && editorState.activeBlock >= 0 && applyListEnter()) handled = true
+  if (!editorState.wholeDoc && editorState.activeBlock >= 0 && applyListEnter(shift)) handled = true
+  else if (shift) handled = applyHardBreakEnter()
   else handled = applyParagraphEnter()
   return handled
 }
@@ -247,14 +263,14 @@ function applyTableEnter(): boolean {
 }
 
 /** 列表项内 Enter → 同级续写或空项退出；成功则已提交编辑。 */
-function applyListEnter(): boolean {
-  // 只在当前块确实是列表时续写；代码块/表格/HTML 里的 "- item" 行不能被改写。
-  if (editorState.activeBlock < 0 || blockMeta(tid(), editorState.activeBlock)?.kind !== KIND.LIST) return false
+function applyListEnter(shift: boolean): boolean {
+  const kind = blockMeta(tid(), editorState.activeBlock)?.kind
+  if (kind !== KIND.LIST && kind !== KIND.QUOTE) return false
   const caret = proxy.ta.selectionStart ?? 0
   if (proxy.ta.selectionEnd !== caret) return false
-  const fix = tryListEnter(proxy.ta.value, caret)
+  const fix = tryListEnter(proxy.ta.value, caret, shift)
   if (!fix) return false
-  return commitBlockValue(fix.value, fix.sel)
+  return commitBlockValue(fix.value, fix.sel, fix.value[fix.sel - 1] === '\u200b')
 }
 
 /** 代码/表/原样 HTML/列表块不走段落拆段，交给 textarea 默认 `\n`。 */
@@ -271,7 +287,7 @@ function commitBlockValue(value: string, sel: number, pending = false): boolean 
   if (pending) setPendingFromCommit(value)
   // 不等 Rust 返回，紧跟 Enter 的第一个字就能替换空段占位。
   if (pending && value[sel - 1] === '\u200b') proxy.ta.setSelectionRange(sel - 1, sel)
-  queueTyping(value, performance.now())
+  queueTyping(value, performance.now(), value[sel - 1] === '\u200b' ? 'placeholder' : 'input')
   return true
 }
 

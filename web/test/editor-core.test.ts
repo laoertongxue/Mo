@@ -74,7 +74,7 @@ assert.ok(/gotoGen/.test(gotoFn) && /if \(stale\(\)\) return/.test(gotoFn) && /s
 assert.ok(/const tab = tid\(\)/.test(functionSource('editor/completion', 'applyWikilink')) && /if \(tab !== docState\.curId \|\| block !== editorState\.activeBlock\) return/.test(main), 'wikilink/slash jobs must validate captured target')
 assert.ok(/const offset = editorState\.caretRaw/.test(functionSource('editor/insert', 'insertFootnote')), 'insertFootnote must capture caret offset')
 assert.ok(/const target = \{\s*tab: tid\(\),\s*block: editorState\.activeBlock,\s*caret: editorState\.caretRaw,\s*whole: editorState\.wholeDoc,?\s*\}/.test(main), 'insertImage must capture target before await')
-assert.ok(/mutateBlock\(index, \(src\) => \(url \? src\.split\(url\)\.join\(saved\.rel_path\) : src\), undefined, tab\)/.test(main), 'replaceImageFile must keep captured tab')
+assert.match(main, /mutateBlock\(index, \(src\) => editImage\(src, url, occurrence, [^\n]+undefined, tab\)/, 'replaceImageFile targets the exact occurrence in the captured tab')
 const modalFn = functionSource('editor/focus', 'modalLayerOpen')
 assert.ok(/presentView\.visible/.test(modalFn) && /mindmapView\.visible/.test(modalFn), 'modalLayerOpen must include present/mindmap')
 const closeModesFn = functionSource('app/views', 'closeModeViews')

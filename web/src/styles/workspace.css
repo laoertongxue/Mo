@@ -161,128 +161,6 @@ html[data-sidebar='0'] #sidebar-split {
   background: var(--bg);
 }
 
-#welcome {
-  position: absolute;
-  inset: 0;
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-start;
-  gap: clamp(12px, 2.5vh, 24px);
-  overflow-y: auto;
-  background: var(--bg);
-  padding: 7vh 24px 32px;
-}
-
-#welcome[hidden] {
-  display: none !important;
-}
-
-/* 高度不足时滚动整个欢迎页，按钮组不能作为 flex 子项被压扁。 */
-#welcome > * { flex-shrink: 0; }
-.welcome-brand {
-  text-align: center;
-}
-
-.welcome-mark {
-  width: 64px;
-  height: 64px;
-  margin: 0 auto 16px;
-  border-radius: 50%;
-  border: 2px solid var(--fg);
-  display: grid;
-  place-items: center;
-  font-family: "Songti SC", "Source Han Serif SC", "Noto Serif SC", var(--md-serif), serif;
-  font-size: 30px;
-  font-weight: 600;
-  color: var(--fg);
-  position: relative;
-}
-
-.welcome-mark::after {
-  content: "";
-  position: absolute;
-  top: 6px;
-  right: 8px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--danger);
-}
-
-.welcome-brand h1 {
-  margin: 0;
-  font-family: "Songti SC", "Source Han Serif SC", "Noto Serif SC", var(--md-serif), serif;
-  font-size: 40px;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-}
-
-.welcome-brand p {
-  margin: 8px 0 0;
-  color: var(--fg-dim);
-  font-size: 14px;
-}
-
-.welcome-actions {
-  width: min(360px, 100%);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--paper);
-  box-shadow: 0 16px 40px var(--shadow);
-  overflow: hidden;
-}
-
-.welcome-actions button {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 18px;
-  border: 0;
-  border-bottom: 1px solid var(--border-soft);
-  border-radius: 0;
-  background: var(--bg);
-  color: var(--fg);
-  font: inherit;
-  font-size: 14px;
-  cursor: pointer;
-  text-align: left;
-}
-
-.welcome-actions button:last-child {
-  border-bottom: 0;
-}
-
-.welcome-actions button:hover,
-.welcome-actions button:focus-visible {
-  background: var(--accent-soft);
-  outline-offset: -3px;
-}
-
-.welcome-actions kbd {
-  font-family: var(--md-mono);
-  font-size: 11px;
-  color: var(--fg-faint);
-  background: none;
-  border: 0;
-  padding: 0;
-}
-
-.welcome-side {
-  position: absolute;
-  right: 28px;
-  top: 50%;
-  writing-mode: vertical-rl;
-  letter-spacing: 0.28em;
-  color: var(--fg-faint);
-  font-size: 12px;
-  margin: 0;
-  pointer-events: none;
-}
-
 #sidebar-search {
   display: flex;
   flex-direction: column;
@@ -323,7 +201,8 @@ html[data-sidebar='0'] #sidebar-split {
   min-height: 0;
   overflow-y: auto;
   position: relative;
-  background: var(--bg);
+  /* #mainpane 已绘制同色底。保持原生滚动，不再给滚动内容铺第二层底色。 */
+  background: transparent;
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar) transparent;
 }
@@ -346,9 +225,12 @@ html[data-sidebar='0'] #sidebar-split {
   background: transparent;
 }
 
-#spacer {
-  /* 虚拟滚动的坐标不能过渡。减弱动效的全局 duration 也会让 WebKit 保留上一帧高度。 */
+/* 虚拟坐标与版心尺寸须同步生效。减弱动效的极短过渡也会让当帧测量读到旧尺寸。 */
+#scroller, #spacer, #content, #content .blk {
   transition-property: none;
+}
+
+#spacer {
   position: relative;
 }
 

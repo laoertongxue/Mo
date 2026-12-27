@@ -147,7 +147,7 @@ for (const path of ['a.md','']) {
     const {a,ctx} = setup()
     a.dirty = false
     ctx.invoke = async cmd => {
-      if (cmd === 'read_draft') return disk && {text:disk, newer:true, mtime_ms:123}
+      if (cmd === 'read_draft') return disk && {path:a.path,text:disk, newer:true, mtime_ms:123}
       if (cmd === 'get_document_text') return '原文'
       if (cmd === 'delete_draft') disk = null
       if (cmd === 'save_document') {

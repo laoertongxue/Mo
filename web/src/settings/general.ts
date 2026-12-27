@@ -128,7 +128,7 @@ export function createGeneral(h: SettingsPanelHandlers, prefs: SettingsPrefs, ma
     input.placeholder = '输入标签后回车'
     input.setAttribute('aria-label', '添加标签')
     input.onkeydown = (e) => {
-      if (e.key !== 'Enter') return
+      if (e.isComposing || e.keyCode === 229 || e.key !== 'Enter') return
       e.preventDefault()
       const res = addTag(cur.tags, input.value)
       if (res.error) {

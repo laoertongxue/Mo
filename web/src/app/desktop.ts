@@ -60,7 +60,7 @@ export async function listenOpenRequests() {
   // macOS 的 Opened 事件可能早于前端监听注册；补取一次启动队列，
   // 否则冷启动用“打开方式”仍然没有反应。
   const pending = await invoke<string[]>('take_pending_paths')
-  for (const path of pending) void openPath(path)
+  if (pending.length) await openManyPaths(pending)
 }
 
 export async function listenClose() {

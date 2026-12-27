@@ -132,7 +132,16 @@ jobs:
       # NSIS 安装包在本地用 scripts/build-nsis.ps1 出。
       - name: 打包（Windows）
         if: runner.os == 'Windows'
-        run: npx tauri build --bundles msi
+        shell: bash
+        run: |
+          # MSI 的产品版本只能使用数字，应用与下载文件名仍保留完整的 Beta 版本号。
+          version=$(node -p 'require("./package.json").version')
+          if [[ "$version" == *-* ]]; then
+            config=$(node -p 'JSON.stringify({bundle:{windows:{wix:{version:require("./package.json").version.split("-")[0]}}}})')
+            npx tauri build --bundles msi --config "$config"
+          else
+            npx tauri build --bundles msi
+          fi
 
       - uses: actions/upload-artifact@v4
         with:

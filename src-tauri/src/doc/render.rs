@@ -12,7 +12,7 @@
 
 use comrak::{parse_document, Arena};
 
-use super::blocks::{Block, BlockKind};
+use super::blocks::{fenced_lang_body as split_fence, Block, BlockKind};
 use super::defs::{used_labels, DocDefs, UsedDefs};
 use super::model::Document;
 use super::TextIndex;
@@ -51,7 +51,12 @@ fn render_parsed(doc: &Document, block: &Block, defs: &DocDefs) -> String {
     opts.render.sourcepos = true;
 
     // 这块用到的定义（只拼这些：整篇几百个定义全拼上会让每块解析都变慢）。
-    let used = used_labels(src);
+    // 未闭合围栏会把拼接的定义当成代码正文。
+    let used = if block.kind == BlockKind::CodeBlock {
+        UsedDefs::default()
+    } else {
+        used_labels(src)
+    };
     let self_refs = defs.self_refs_in(block.start_byte, block.end_byte);
     // 块内真实定义的脚注不需要占位后缀（容器块里可以有多条定义）。
     let mut suffix_used = used.clone();
@@ -208,6 +213,10 @@ fn single_html_root(src: &str) -> Option<(usize, usize, String)> {
             if src[k..].starts_with("<!--") {
                 let e = src[k + 4..].find("-->")?;
                 k += 4 + e + 3;
+                continue;
+            }
+            if let Some(next) = super::blocks::skip_raw_text_element(src, k) {
+                k = next;
                 continue;
             }
             let closing = src[k..].starts_with("</");
@@ -383,58 +392,6 @@ fn highlight_code_block(html: &mut String, src: &str, block: &Block) {
     }
     let highlighted = super::highlight::highlight_code(&lang, &code);
     replace_code_content(html, &highlighted);
-}
-
-/// 拆围栏代码块：`(语言, 代码正文)`。
-///
-/// 缩进式代码块（四个空格）没有围栏 → 返回 None（不高亮）。
-/// 围栏长度按实际连续字符数（3+）算：4 反引号围栏里内容行写 ` ``` ` 不是闭合围栏。
-fn split_fence(src: &str) -> Option<(String, String)> {
-    let nl = src.find('\n')?;
-    let first = src[..nl].trim_end_matches('\r');
-    // 缩进 ≥ 4 列（制表符算 4）是缩进代码块，哪怕内容以围栏记号开头也不算围栏。
-    if super::defs::indent_cols(first) > 3 {
-        return None;
-    }
-    let t = first.trim_start();
-    let ch = t.chars().next().filter(|&c| c == '`' || c == '~')?;
-    let open_len = t.chars().take_while(|&c| c == ch).count();
-    if open_len < 3 {
-        return None;
-    }
-    // 反引号围栏的 info string 不能含反引号（CommonMark）→ 不是围栏。
-    if ch == '`' && t[open_len..].contains('`') {
-        return None;
-    }
-    // 语言名 = 信息字符串的第一段（```rust,ignore → rust）
-    let info = t[open_len..].trim();
-    let lang = info.split(',').next().unwrap_or("").trim().to_string();
-    // 正文 = 去掉首行（围栏行）与末尾的闭合围栏行
-    let body = &src[nl + 1..];
-    let trimmed = body.trim_end_matches(['\r', '\n']);
-    let closing = |line: &str| {
-        let l = line.trim_start();
-        let n = l.chars().take_while(|&c| c == ch).count();
-        n >= open_len && l[n..].trim_matches([' ', '\t']).is_empty()
-    };
-    let code = match trimmed.rfind('\n') {
-        Some(pos) => {
-            let last = &trimmed[pos + 1..];
-            if closing(last) {
-                &trimmed[..pos + 1]
-            } else {
-                trimmed
-            }
-        }
-        None => {
-            if closing(trimmed) {
-                ""
-            } else {
-                trimmed
-            }
-        }
-    };
-    Some((lang, code.to_string()))
 }
 
 /// 把 HTML 里第一个 `<code>…</code>` 的**内部内容**换掉。
@@ -1629,5 +1586,51 @@ mod tests {
                 "{label}: 自引用链接丢了：{html}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod markdown_regression {
+    use super::*;
+    use crate::doc::blocks::BlockIndex;
+
+    fn first(src: &str) -> String {
+        let doc = Document::new(src);
+        let (idx, defs) = BlockIndex::with_defs(&doc);
+        render_block(&doc, &idx.blocks[0], &defs)
+    }
+
+    #[test]
+    fn nested_image_and_unmatched_bracket_keep_inner_references() {
+        let src = "[![图][pic]](/post) [未完 见[^n] [文][a   b]\n\n[pic]: /img\n[a b]: /doc\n[^n]: 注\n";
+        let html = first(src);
+        for expected in ["src=\"/img\"", "href=\"/post\"", "data-footnote-ref", "href=\"/doc\""] {
+            assert!(html.contains(expected), "{expected}: {html}");
+        }
+    }
+
+    #[test]
+    fn indented_marker_is_code_and_real_close_ends_fence() {
+        let src = "  ~~~txt extra\r\n  甲\r\n    ~~~\r\n";
+        assert_eq!(split_fence(src).unwrap(), ("txt".into(), "甲\n  ~~~".into()));
+        let doc = format!("{src}[fake]: /no\n~~~\n[real]: /yes\n");
+        let defs = DocDefs::scan(&doc);
+        assert_eq!(defs.refs.len(), 1);
+        assert_eq!(defs.refs[0].label, "real");
+    }
+
+    #[test]
+    fn unclosed_fence_does_not_absorb_appended_definitions() {
+        let doc = Document::new("[^n]: demo\n\n~~~mermaid\nA[^n]\n");
+        let (idx, defs) = BlockIndex::with_defs(&doc);
+        let html = render_block(&doc, idx.blocks.last().unwrap(), &defs);
+        assert!(!html.contains("[^n]: x"), "{html}");
+    }
+
+    #[test]
+    fn raw_text_inside_root_cannot_close_parent() {
+        let src = "<div><textarea></textareaX></div></textarea><div>甲</div></div>";
+        assert_eq!(single_html_root(src), Some((0, src.len(), "div".into())));
+        assert!(single_html_root(&format!("{src}<p>乙</p>")).is_none());
     }
 }

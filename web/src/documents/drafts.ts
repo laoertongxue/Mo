@@ -5,7 +5,8 @@ import { tabs, docState } from './session'
 import { planCadence } from '../save-cadence'
 import { invoke } from '@tauri-apps/api/core'
 import { draftKeyFor } from '../draft-key'
-import { editTail, enqueueTabEdit } from '../editor/session'
+import { askInApp } from '../ui/dialogs'
+import { editTail, enqueueTabEdit, editorState } from '../editor/session'
 import { queueDraft, tabTitle } from './lifecycle'
 import type { Tab } from '../app/types'
 import { applyDocumentText } from './history'
@@ -34,8 +35,32 @@ let cadenceLastDraftAt = 0
 let idleRunning = false
 export let cadenceLastAutosaveAt = 0
 
+// 第一笔已提交编辑尽快保护，之后停笔 250 ms 合并一次，连续输入最长 1 s。
+// 用每个标签自己的版本号，避免一直在前台写的文稿饿死后台标签。
+const checkpoints = new WeakMap<Tab, { rev: number; start: number; timer: number }>()
+function checkpoint(t: Tab) {
+  const state = checkpoints.get(t) ?? { rev: -1, start: 0, timer: 0 }
+  if (state.rev === t.rev) return
+  const now = performance.now()
+  state.rev = t.rev
+  state.start ||= now
+  clearTimeout(state.timer)
+  const flush = () => {
+    if (!tabs.includes(t) || !t.dirty) { checkpoints.delete(t); return }
+    if (t.id === docState.curId && (proxy.ime.isComposing || editorState.srcComposing)) {
+      state.timer = window.setTimeout(flush, 100)
+      return
+    }
+    state.start = 0
+    void writeDraft(t)
+  }
+  state.timer = window.setTimeout(flush, !draftProtectedAt.has(t) ? 0 : Math.min(250, Math.max(0, state.start + 1000 - now)))
+  checkpoints.set(t, state)
+}
+
 /** 任意编辑后调用：记首次变脏；后续按键只确保定时器在走，不重置周期间隔。 */
 export function scheduleIdle() {
+  for (const t of tabs) if (t.dirty) checkpoint(t)
   if (!tabs.some((t) => t.dirty)) return
   if (cadenceFirstDirtyAt === 0) cadenceFirstDirtyAt = performance.now()
   armSaveCadence()
@@ -44,7 +69,7 @@ export function scheduleIdle() {
 export function cadenceInput(dirty: boolean) {
   return {
     dirty,
-    composing: proxy.ime.isComposing,
+    composing: proxy.ime.isComposing || editorState.srcComposing,
     firstDirtyAt: cadenceFirstDirtyAt,
     lastDraftAt: cadenceLastDraftAt,
     lastAutosaveAt: cadenceLastAutosaveAt,
@@ -75,25 +100,31 @@ export function armSaveCadence() {
   }, delay)
 }
 
-async function writeDraft(t: Tab) {
+export async function writeDraft(t: Tab) {
   const key = draftKeyFor(t)
   const savedAt = t.savedAt
   const active = () => tabs.includes(t) && t.savedAt === savedAt && t.dirty && draftKeyFor(t) === key
-  await queueDraft(key, async () => {
-    if (!active()) return
+  return queueDraft(key, async () => {
+    if (!active()) return false
     try {
+      if (t.unresolvedDraft === key) {
+        await invoke('preserve_draft', { key })
+        t.unresolvedDraft = undefined
+        if (!active()) return
+      }
       await invoke('write_draft', { tab: t.id, key, path: t.path, title: tabTitle(t) })
     } catch (e) {
       if (!active()) return
       const last = draftProtectedAt.get(t)
       const when = last ? new Date(last).toLocaleString() : '本次尚未成功'
-      documentAlert(t, 'draft', `草稿保护失败：${String(e)}。上次成功：${when}`, () => writeDraft(t))
+      documentAlert(t, 'draft', `草稿保护失败：${String(e)}。上次成功：${when}`, async () => active() && writeDraft(t))
       return
     }
     if (!active()) return
     draftProtectedAt.set(t, Date.now())
     clearDocumentAlert(t, 'draft')
     if (t.id === docState.curId) updateDirtyUI()
+    return true
   })
 }
 
@@ -108,23 +139,27 @@ export async function maybeOfferDraft(t: Tab) {
   const savedAt = t.savedAt
   const valid = () => tabs.includes(t) && t.savedAt === savedAt && draftKeyFor(t) === key && t.rev === rev && !t.dirty && !editTail.has(t.id)
   await queueDraft(key, async () => {
-    if (!valid()) return
+    if (!tabs.includes(t) || draftKeyFor(t) !== key) return
+    t.unresolvedDraft = key
     try {
-      const draft = await invoke<{ text: string; newer: boolean; mtime_ms: number } | null>('read_draft', { key })
+      const draft = await invoke<{ path: string; text: string; newer: boolean; mtime_ms: number } | null>('read_draft', { key })
+      if (!draft) t.unresolvedDraft = undefined
+      else if (draft.path !== t.path) throw new Error('草稿路径与文稿不符，请从欢迎页单独恢复')
       if (!valid()) return
       clearDocumentAlert(t, 'read')
-      if (draft?.newer && draft.text !== undefined) {
+      if (draft && draft.text !== undefined) {
         const current = await invoke<string>('get_document_text', { tab: t.id })
         if (!valid()) return
         if (current !== draft.text) {
-          showDraftBanner(t, draft.text, draft.mtime_ms)
+          if (t.id === docState.curId) showDraftBanner(t, draft.text, draft.mtime_ms)
           return
         }
+        t.unresolvedDraft = undefined
         await invoke('delete_draft', { key })
       }
       offerAutosaveOnce()
     } catch (e) {
-      if (valid()) documentAlert(t, 'read', '检查草稿失败：' + String(e), () => maybeOfferDraft(t))
+      if (valid()) documentAlert(t, 'read', '检查草稿失败：' + String(e), async () => valid() && maybeOfferDraft(t))
     }
   })
 }
@@ -157,7 +192,7 @@ function showDraftBanner(t: Tab, text: string, mtime: number): void {
   const msg = document.createElement('span')
   const title = document.createElement('strong')
   title.textContent = '恢复草稿'
-  msg.textContent = `${tabTitle(t)} 有一份更新的草稿，还没写入文件。`
+  msg.textContent = `${tabTitle(t)} 有一份与磁盘不同的草稿。恢复后需手动保存。`
   const restore = document.createElement('button')
   restore.type = 'button'
   restore.textContent = '恢复'
@@ -169,13 +204,14 @@ function showDraftBanner(t: Tab, text: string, mtime: number): void {
       await enqueueTabEdit(t.id, async () => {
         if (!valid()) return renderStats('文档已变化，未覆盖当前编辑')
         // 保留同键持久副本，直到下一次原子写入或正式保存。
-        await applyDocumentText(t, text)
+        await applyDocumentText(t, text, undefined, valid)
+        t.unresolvedDraft = undefined
         t.restoredPending = true
         if (mtime) draftProtectedAt.set(t, mtime)
         scheduleIdle()
       })
     })().catch(e => {
-      if (valid()) documentAlert(t, 'read', `恢复草稿失败：${String(e)}`, () => maybeOfferDraft(t))
+      if (valid()) documentAlert(t, 'read', `恢复草稿失败：${String(e)}`, async () => valid() && maybeOfferDraft(t))
     })
   }
   const later = document.createElement('button')
@@ -188,11 +224,15 @@ function showDraftBanner(t: Tab, text: string, mtime: number): void {
   const drop = document.createElement('button')
   drop.type = 'button'
   drop.textContent = '丢弃'
-  drop.onclick = () => {
+  drop.onclick = async () => {
+    if (!(await askInApp('丢弃这份未保存的草稿？此操作无法撤销。', '丢弃草稿')) || !valid()) return
     bar!.remove()
     offerAutosaveOnce()
     void queueDraft(key, async () => {
-      if (valid() && !editTail.has(t.id)) await invoke('delete_draft', { key })
+      if (valid() && !editTail.has(t.id)) {
+        await invoke('delete_draft', { key })
+        t.unresolvedDraft = undefined
+      }
     }).catch(e => reportFailure(`丢弃草稿失败：${String(e)}`))
   }
   bar.append(title, msg, restore, later, drop)
@@ -223,7 +263,7 @@ async function runIdle() {
 async function runAutosave() {
   let saved = 0
   for (const t of tabs) {
-    if (!t.dirty || !t.path) continue
+    if (!t.dirty || !t.path || t.restoredPending || t.unresolvedDraft) continue
     if (await saveTab(t)) saved++
   }
   if (saved > 0) renderStats(`已自动保存 ${saved} 个文档`)

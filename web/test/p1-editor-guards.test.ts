@@ -32,7 +32,7 @@ assert.ok(/remeasure\(/.test(mathBar), 'showMathBar must remeasure after inserti
 const keydown = modules('app/shortcuts')
 assert.ok(/textEntryFocused\(\)/.test(keydown) && /modalLayerOpen\(\)/.test(keydown), 'keydown lacks foreign/overlay guard')
 const runCmd = between('const runCmd = (cmd: string | undefined): void => {', "      case 'new':")
-assert.ok(/decideRunCmd\(cmd, textEntryFocused\(\), modalLayerOpen\(\)\)/.test(runCmd), 'runCmd lacks menu-accelerator guard decision')
+assert.ok(/const typing = textEntryFocused\(\)\s+const action = decideRunCmd\(cmd, typing, modalLayerOpen\(\)\)/.test(runCmd), 'runCmd lacks menu-accelerator guard decision')
 assert.ok(/action === 'select-all'/.test(runCmd) && /action === 'skip'/.test(runCmd), 'runCmd must act on guard decision')
 // 行为测试：纯决策函数本身（接线守卫之上的真实行为）
 assert.equal(decideRunCmd('select-all', true, false), 'select-all')

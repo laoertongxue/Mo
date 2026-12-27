@@ -68,8 +68,14 @@ function build(tex: string, display: boolean, old: Element | null): HTMLElement 
       }
     }
     el.innerHTML = html
+    if (html.includes('class="katex-error"')) {
+      el.title = '公式语法有误，请检查括号和命令'
+      const error = el.querySelector<HTMLElement>('.katex-error')
+      if (error) error.title = el.title + '\n' + error.title
+    }
   } catch {
     // 理论上 throwOnError:false 不会抛；真抛了就退回原始文本，绝不把异常抛给调用方
+    el.title = '公式排版失败，已保留源码'
     el.textContent = tex
   }
   return el

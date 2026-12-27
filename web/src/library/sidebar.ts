@@ -83,5 +83,5 @@ export function openShelfDoc(path: string): void {
 export const library = createLibrary({
   onOpen: (path) => openShelfDoc(path),
   onPickRoot: () => void pickNotesRoot(),
-  onTrash: () => trashPanel.show(),
+  onTrash: () => trashPanel.get().show(),
 })

@@ -7,7 +7,7 @@
 import '/src/style.css'
 import { publicationHtml, quoteCanvas } from '/src/writing-ui.ts'
 import 'katex/dist/katex.min.css'
-import { makeExportStage, printHtml } from '/src/exporter.ts'
+import { makeExportStage, printHtml, elementToPng } from '/src/exporter.ts'
 import { stageDocumentHtml } from '/src/export-html.ts'
 import { finalizeExportStage } from '/src/render-post.ts'
 import { domToSource } from '/src/caret.ts'
@@ -371,6 +371,9 @@ async function extraPostTests() {
   ok('PNG export stage keeps blocks opaque under focus-mode', getComputedStyle(blk).opacity === '1', getComputedStyle(blk).opacity)
   const dc = getComputedStyle(a).textDecorationColor
   ok('PNG export stage link color is html2canvas-parseable (not color(srgb))', !dc.includes('color(') && !dc.includes('color-mix'), dc)
+  ps.querySelector('p').insertAdjacentHTML('beforeend', '<input type="checkbox" checked disabled><input type="checkbox" disabled>')
+  const bytes = await elementToPng(ps)
+  ok('PNG export with links and disabled checklist', bytes.length > 100 && bytes[0] === 137)
   ps.remove()
   host.classList.remove('focus-mode')
 }

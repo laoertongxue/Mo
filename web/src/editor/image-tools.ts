@@ -1,0 +1,68 @@
+export function escapeImageAttr(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+function decode(value: string): string {
+  return value.replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+}
+
+// 逐个跳过完整属性，避免把图注里的 src=、width= 当作属性。
+function attribute(tag: string, name: string) {
+  for (const m of tag.matchAll(/\s+([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) {
+    if (m[1].toLowerCase() === name) return { start: m.index, end: m.index + m[0].length, value: m[2] ?? m[3] ?? m[4], raw: m[0] }
+  }
+}
+
+export function setImageAttr(tag: string, name: string, value: string | null): string {
+  const attr = attribute(tag, name)
+  const text = value == null ? '' : ` ${name}="${escapeImageAttr(value)}"`
+  return attr ? tag.slice(0, attr.start) + text + tag.slice(attr.end) : tag.slice(0, 4) + text + tag.slice(4)
+}
+
+type ImageInfo = { url: string; alt?: string; title?: string; width?: number; pathStart?: number; pathEnd?: number }
+
+// 路径与可选标题分开捕获，保留原有空白、尖括号及宽度后缀。
+export function mapImages(src: string, edit: (token: string, info: ImageInfo) => string): string {
+  const tokens = /(`+)[^`\n]*\1|<!--[\s\S]*?-->|!\[((?:\\.|[^\\\]\n])*)\]\(\s*(?:<([^>\n]*)>|((?:\\.|[^\\()\s]|\([^()\n]*\))+))(?:[ \t]+(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|\(([^()]*)\)))?\s*\)(?:\{width=(\d+)\})?|<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi
+  return src.replace(tokens, (token, code, alt, angle, bare, double, single, paren, width, offset) => {
+    if (code || token.startsWith('<!--')) return token
+    let i = offset
+    while (src[i - 1] === '\\') i--
+    if ((offset - i) % 2) return token
+    if (alt == null) {
+      const path = attribute(token, 'src')
+      if (!path) return token
+      return edit(token, { url: decode(path.value), width: Number(attribute(token, 'width')?.value) })
+    }
+    const path = angle ?? bare
+    const pathStart = token.indexOf(path, alt.length + 4 + (angle == null ? 0 : 1))
+    const unescape = (s: string) => decode(s.replace(/\\([\\[\]()"'|])/g, '$1'))
+    const title = double ?? single ?? paren
+    return edit(token, { url: unescape(path), alt: unescape(alt), title: title == null ? undefined : unescape(title),
+      width: Number(width), pathStart, pathEnd: pathStart + path.length })
+  })
+}
+
+export function editImage(src: string, url: string, occurrence: number, edit: (image: string) => string): string {
+  return mapImages(src, (token, info) => info.url === url && occurrence-- === 0 ? edit(token) : token)
+}
+
+export function changeImagePath(token: string, path: string): string {
+  return mapImages(token, (image, { pathStart, pathEnd }) => {
+    if (pathStart == null) {
+      const attr = attribute(image, 'src')!
+      const quote = /=[\s]*(['"])/.exec(attr.raw)?.[1]
+      if (!quote) return setImageAttr(image, 'src', path)
+      const start = attr.end - attr.value.length - 1
+      return image.slice(0, start) + escapeImageAttr(path) + image.slice(attr.end - 1)
+    }
+    const encoded = path.replace(/[()\s<>"|]/g, c => '%' + c.charCodeAt(0).toString(16).padStart(2, '0'))
+    return image.slice(0, pathStart) + encoded + image.slice(pathEnd)
+  })
+}
+
+export function resetImageWidth(token: string): string {
+  return token.startsWith('!') ? token.replace(/\{width=\d+\}$/, '') : setImageAttr(token, 'width', null)
+}

@@ -69,7 +69,7 @@ export type ReadingView = {
 
 /** 设置面板的回调。 */
 export type SettingsPanelHandlers = {
-  onSave: (s: Settings, docTags: { path: string; tags: string[] } | null) => void
+  onSave: (s: Settings, docTags: { path: string; tags: string[] } | null) => Promise<void>
   getPrefs: () => SettingsPrefs
   onPrefsChange: (p: SettingsPrefs) => void
   /** 取消 / Esc / 关闭：丢掉这次修改，回到打开前。 */

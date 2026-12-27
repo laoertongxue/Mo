@@ -1,5 +1,6 @@
 import { srcModeOn, editorState } from './session'
 import { tid } from '../documents/session'
+import { eolOf } from './block-source'
 import { mutateBlock } from './tables'
 
 let mathTimer = 0
@@ -37,10 +38,12 @@ function showMathBar() {
   const index = editorState.activeBlock
   const tabAtShow = tid()
   const before = src
+  const initialValue = area.value
   area.addEventListener('blur', () => {
-    const next = area.value
-    // 切了标签就丢弃旧块编辑，不能把旧 index 写进当前文档。
-    if (next !== before && tid() === tabAtShow) void mutateBlock(index, () => next)
+    if (area.value === initialValue || tid() !== tabAtShow) return
+    const next = area.value.replace(/\r?\n/g, eolOf(before))
+    // 等待提交时块可能已被替换，避免旧编辑框覆盖新内容。
+    if (next !== before) void mutateBlock(index, current => current === before ? next : current)
   })
   blk.appendChild(area)
   editorState.v?.remeasure(editorState.activeBlock)

@@ -55,7 +55,7 @@ export const typingState = {
   inputRun: undefined! as InputRun | undefined,
 }
 
-export function queueTyping(value: string, t0: number, reason: BurstReason = 'input') {
+export function queueTyping(value: string, t0: number, reason: BurstReason = 'input', caretAfter?: number) {
   const tab = tid()
   const block = editorState.activeBlock
   let run = typingState.inputRun
@@ -71,7 +71,7 @@ export function queueTyping(value: string, t0: number, reason: BurstReason = 'in
   }
   const session = run
   typingState.inputRun = session
-  editorState.lastEdit = enqueueTabEdit(tab, () => commitInput(tab, block, session.whole, value, t0, reason, session))
+  editorState.lastEdit = enqueueTabEdit(tab, () => commitInput(tab, block, session.whole, value, t0, reason, session, caretAfter))
   session.tail = editTail.get(tab)
   const tail = session.tail
   void tail?.then(() => {
@@ -91,6 +91,7 @@ export async function commitInput(
   t0: number,
   reason: BurstReason = 'input',
   session?: InputRun,
+  caretAfter?: number,
 ) {
   const t = tabs.find((x) => x.id === tab)
   if (!t) return
@@ -98,7 +99,7 @@ export async function commitInput(
   const onScreen = tab === docState.curId
   const baseRaw = session?.raw ?? (whole ? t.fullRaw : onScreen ? editorState.activeRaw : t.activeRaw)
   const baseNorm = normalizeSource(baseRaw)
-  const d = diff(baseNorm, value)
+  const d = diff(baseNorm, value, caretAfter)
   // 空 no-op：不发给 Rust（edit 仍会压入空撤销帧，F9/F10）。
   if (!d || isNoopEdit(baseNorm, d)) return
   const localStart = normToRaw(baseRaw, d.start)
@@ -122,6 +123,7 @@ export async function commitInput(
     text: inserted,
     merge,
     mergeSeed,
+    ...(reason === 'placeholder' ? { placeholder: true } : {}),
   })
   const updated = baseRaw.slice(0, localStart) + inserted + baseRaw.slice(localEnd)
   if (session) session.raw = updated
@@ -137,7 +139,11 @@ export async function commitInput(
   if (!whole && tab === docState.curId && srcModeOn) {
     const baseFull = t.fullRaw
     if (baseFull) {
-      const rawDelta = inserted.length - (end - start)
+      // textarea 的偏移按 LF 计，块起点和 IPC 区间按原文（可能含 CRLF）计。
+      const from = rawToNorm(baseFull, origin) + d.start
+      const to = from + d.end - d.start
+      const after = from + d.text.length
+      const direction = srcMode.selectionDirection
       const s0 = srcMode.selectionStart ?? 0
       const e0 = srcMode.selectionEnd ?? s0
       t.fullRaw = baseFull.slice(0, start) + inserted + baseFull.slice(end)
@@ -146,8 +152,8 @@ export async function commitInput(
       srcMode.value = sourceState.srcNorm
       if (document.activeElement !== srcMode) {
         const map = (pos: number) =>
-          pos >= end ? Math.min(sourceState.srcNorm.length, pos + rawDelta) : Math.min(pos, sourceState.srcNorm.length)
-        srcMode.setSelectionRange(map(s0), map(e0))
+          pos >= to ? after + pos - to : pos > from ? after : pos
+        srcMode.setSelectionRange(map(s0), map(e0), direction ?? undefined)
       }
     }
   }

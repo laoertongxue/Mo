@@ -62,7 +62,7 @@ const drag = functionSource('app/desktop', 'listenDragDrop')
 assert.ok(/\(md\|markdown\|mdown\|mkd\)/.test(drag) && /openPath\(p\)/.test(drag), 'drag should accept all md extensions and open all')
 const reqs = functionSource('app/desktop', 'listenOpenRequests')
 assert.ok(/take_pending_paths/.test(reqs) && /openManyPaths/.test(reqs), 'open-request should take all pending paths')
-const startupFlow = main.slice(main.indexOf("const pending = await invoke<string[]>('take_pending_paths')"), main.indexOf('document.body.appendChild(settingsPanel.el)'))
+const startupFlow = functionSource('app/startup', 'main')
 assert.ok(/pending\.length > 1/.test(startupFlow) && /openManyPaths\(pending\.slice\(1\)\)/.test(startupFlow), 'startup should open remaining pending paths')
 
 // P2-12：回收站文案不再称系统回收站

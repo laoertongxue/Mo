@@ -74,17 +74,29 @@ fn doc_dir(root: &Path, path: &str) -> PathBuf {
     root.join(path_key(path))
 }
 
-fn load_index(dir: &Path, path: &str) -> Index {
-    let file = dir.join("index.json");
-    let Ok(text) = fs::read_to_string(file) else {
-        return Index {
-            path: path.to_string(),
-            versions: Vec::new(),
-        };
+static WRITE_INDEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn load_index(dir: &Path, path: &str) -> Result<Index, String> {
+    let mut idx: Index = match fs::read(dir.join("index.json")) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|_| "历史版本索引已损坏，已保留原文件".to_string())?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if dir.is_dir()
+                && fs::read_dir(dir).map_err(|e| e.to_string())?.any(|entry| {
+                    entry.is_ok_and(|e| e.path().extension().is_some_and(|ext| ext == "md"))
+                })
+            {
+                return Err("历史版本索引缺失，已保留现有快照".to_string());
+            }
+            Index::default()
+        }
+        Err(e) => return Err(format!("读取历史版本索引失败：{e}")),
     };
-    let mut idx: Index = serde_json::from_str(&text).unwrap_or_default();
+    if idx.versions.iter().any(|v| !safe_id(&v.id)) {
+        return Err("历史版本编号无效".to_string());
+    }
     idx.path = path.to_string();
-    idx
+    Ok(idx)
 }
 
 fn save_index(dir: &Path, idx: &Index) -> Result<(), String> {
@@ -105,7 +117,8 @@ fn safe_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-fn prune(dir: &Path, idx: &mut Index, keep: usize, days: u32) -> Result<(), String> {
+fn prune(idx: &mut Index, keep: usize, days: u32) -> Vec<String> {
+    let mut retired = Vec::new();
     idx.versions.sort_by_key(|b| std::cmp::Reverse(b.ts));
     if days > 0 {
         let cutoff = now_ms().saturating_sub(days as u64 * 86_400_000);
@@ -120,7 +133,7 @@ fn prune(dir: &Path, idx: &mut Index, keep: usize, days: u32) -> Result<(), Stri
             }
             if !idx.versions[i].trashed && idx.versions[i].ts < cutoff {
                 let old = idx.versions.remove(i);
-                let _ = fs::remove_file(version_file(dir, &old.id));
+                retired.push(old.id);
             }
         }
     }
@@ -131,10 +144,10 @@ fn prune(dir: &Path, idx: &mut Index, keep: usize, days: u32) -> Result<(), Stri
             break;
         };
         let old = idx.versions.remove(i);
-        let _ = fs::remove_file(version_file(dir, &old.id));
+        retired.push(old.id);
         live -= 1;
     }
-    Ok(())
+    retired
 }
 
 /// 重命名/改名成功后，把历史版本目录的键从旧路径迁到新路径。
@@ -147,6 +160,7 @@ pub fn rename_path_key(old: &str, new: &str) -> Result<(), String> {
 /// 目标不存在时直接整体改名；目标已存在时合并索引（同 id 保留目标已有条目），
 /// 把缺失的版本文件搬过去，再删掉旧目录。
 fn rename_path_key_in(root: &Path, old: &str, new: &str) -> Result<(), String> {
+    let _guard = WRITE_INDEX.lock().unwrap_or_else(|e| e.into_inner());
     if old == new {
         return Ok(());
     }
@@ -157,12 +171,12 @@ fn rename_path_key_in(root: &Path, old: &str, new: &str) -> Result<(), String> {
     }
     if !dst.exists() {
         fs::rename(&src, &dst).map_err(|e| format!("迁移版本目录失败：{e}"))?;
-        let mut idx = load_index(&dst, new);
+        let mut idx = load_index(&dst, new)?;
         idx.path = new.to_string();
         return save_index(&dst, &idx);
     }
-    let src_idx = load_index(&src, old);
-    let dst_idx = load_index(&dst, new);
+    let src_idx = load_index(&src, old)?;
+    let dst_idx = load_index(&dst, new)?;
     let mut merged = dst_idx;
     merged.path = new.to_string();
     let mut seen: HashSet<String> = merged.versions.iter().map(|v| v.id.clone()).collect();
@@ -216,12 +230,17 @@ fn snapshot_in_with(
     keep: usize,
     days: u32,
 ) -> Result<HistoryVersion, String> {
+    let _guard = WRITE_INDEX.lock().unwrap_or_else(|e| e.into_inner());
     let dir = doc_dir(root, path);
     fs::create_dir_all(&dir).map_err(|e| format!("创建版本目录失败：{e}"))?;
-    let mut idx = load_index(&dir, path);
+    let mut idx = load_index(&dir, path)?;
     let hash = sha256_hex(bytes);
     idx.versions.sort_by_key(|b| std::cmp::Reverse(b.ts));
-    if idx.versions.first().map(|v| v.hash.as_str()) == Some(hash.as_str()) {
+    if idx.versions.first().is_some_and(|v| {
+        !v.trashed
+            && v.hash == hash
+            && fs::read(version_file(&dir, &v.id)).is_ok_and(|actual| actual == bytes)
+    }) {
         let v = &idx.versions[0];
         return Ok(HistoryVersion {
             id: v.id.clone(),
@@ -230,7 +249,7 @@ fn snapshot_in_with(
             source: v.source.clone(),
         });
     }
-    let ts = now_ms();
+    let ts = now_ms().max(idx.versions.first().map_or(0, |v| v.ts.saturating_add(1)));
     let id = format!("{ts}-{}", &hash[..8]);
     atomic_write(&version_file(&dir, &id), bytes)?;
     let entry = VersionEntry {
@@ -242,8 +261,14 @@ fn snapshot_in_with(
         trashed: false,
     };
     idx.versions.insert(0, entry.clone());
-    prune(&dir, &mut idx, keep, days)?;
-    save_index(&dir, &idx)?;
+    let retired = prune(&mut idx, keep, days);
+    if let Err(e) = save_index(&dir, &idx) {
+        let _ = fs::remove_file(version_file(&dir, &id));
+        return Err(e);
+    }
+    for old in retired {
+        let _ = fs::remove_file(version_file(&dir, &old));
+    }
     Ok(HistoryVersion {
         id: entry.id,
         ts: entry.ts,
@@ -254,8 +279,10 @@ fn snapshot_in_with(
 
 /// 保存前留旧版本：文件存在且能读时才留。
 pub fn snapshot_before_save(path: &str, source: &str) -> Result<(), String> {
-    let Ok(bytes) = fs::read(path) else {
-        return Ok(());
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("无法读取旧版本：{e}")),
     };
     let _ = snapshot(path, &bytes, source)?;
     Ok(())
@@ -271,7 +298,7 @@ pub fn list_trashed(path: &str) -> Result<Vec<HistoryVersion>, String> {
 
 fn list_in(root: &Path, path: &str, trashed: bool) -> Result<Vec<HistoryVersion>, String> {
     let dir = doc_dir(root, path);
-    let idx = load_index(&dir, path);
+    let idx = load_index(&dir, path)?;
     Ok(idx
         .versions
         .into_iter()
@@ -290,7 +317,18 @@ pub fn read(path: &str, id: &str) -> Result<String, String> {
         return Err("版本编号不合法".to_string());
     }
     let dir = doc_dir(&history_root(), path);
-    fs::read_to_string(version_file(&dir, id)).map_err(|e| format!("读取版本失败：{e}"))
+    let idx = load_index(&dir, path)?;
+    let v = idx
+        .versions
+        .iter()
+        .find(|item| item.id == id)
+        .ok_or("未找到对应的历史版本")?;
+    let text =
+        fs::read_to_string(version_file(&dir, id)).map_err(|e| format!("读取版本失败：{e}"))?;
+    if text.len() as u64 != v.size || sha256_hex(text.as_bytes()) != v.hash {
+        return Err("历史版本内容已损坏，已取消恢复，当前文稿未改变".into());
+    }
+    Ok(text)
 }
 
 pub fn delete(path: &str, id: &str) -> Result<(), String> {
@@ -311,11 +349,12 @@ fn untrash_in(root: &Path, path: &str, id: &str) -> Result<(), String> {
 }
 
 fn set_trashed(root: &Path, path: &str, id: &str, trashed: bool) -> Result<(), String> {
+    let _guard = WRITE_INDEX.lock().unwrap_or_else(|e| e.into_inner());
     if !safe_id(id) {
         return Err("版本编号不合法".to_string());
     }
     let dir = doc_dir(root, path);
-    let mut idx = load_index(&dir, path);
+    let mut idx = load_index(&dir, path)?;
     let Some(v) = idx.versions.iter_mut().find(|v| v.id == id) else {
         return Err("没有这个版本".to_string());
     };
@@ -348,6 +387,22 @@ mod tests {
     }
 
     #[test]
+    fn 损坏的快照或索引不能用于恢复或被静默重建() {
+        let _home = crate::app::settings::use_test_data_dir("bad-history");
+        let path = "safety-note.md";
+        let first = snapshot(path, b"old", "manual").unwrap();
+        let dir = doc_dir(&history_root(), path);
+        fs::write(version_file(&dir, &first.id), b"bad").unwrap();
+        assert!(read(path, &first.id).is_err());
+        let repaired = snapshot(path, b"old", "save").unwrap();
+        assert_eq!(read(path, &repaired.id).unwrap(), "old");
+        let index = dir.join("index.json");
+        fs::write(&index, b"{broken").unwrap();
+        assert!(snapshot(path, b"new", "save").is_err());
+        assert_eq!(fs::read(index).unwrap(), b"{broken");
+    }
+
+    #[test]
     fn snapshot_dedup_list_read_delete() {
         let root = temp_root();
         let file = "/tmp/a.md";
@@ -356,7 +411,7 @@ mod tests {
         assert_eq!(v1.id, v1b.id, "相同内容不重复落盘");
         let v2 = snapshot_in(&root, file, b"# two", "manual").unwrap();
         assert_ne!(v1.id, v2.id);
-        let idx = load_index(&doc_dir(&root, file), file);
+        let idx = load_index(&doc_dir(&root, file), file).unwrap();
         assert_eq!(idx.versions.len(), 2);
         let read_back = fs::read_to_string(version_file(&doc_dir(&root, file), &v1.id)).unwrap();
         assert_eq!(read_back, "# one");
@@ -372,7 +427,7 @@ mod tests {
         for i in 0..(MAX_VERSIONS + 3) {
             snapshot_in(&root, file, format!("# {i}").as_bytes(), "save").unwrap();
         }
-        let idx = load_index(&doc_dir(&root, file), file);
+        let idx = load_index(&doc_dir(&root, file), file).unwrap();
         assert_eq!(idx.versions.len(), MAX_VERSIONS);
         let dir = doc_dir(&root, file);
         assert!(version_file(&dir, &idx.versions[0].id).exists());
@@ -452,7 +507,7 @@ mod tests {
 
         snapshot_in_with(&root, file, b"# newest", "save", MAX_VERSIONS, 30).unwrap();
 
-        let idx = load_index(&dir, file);
+        let idx = load_index(&dir, file).unwrap();
         let ids: Vec<&str> = idx.versions.iter().map(|v| v.id.as_str()).collect();
         assert!(
             ids.contains(&"trashed-old"),
@@ -480,7 +535,7 @@ mod tests {
         let v2 = snapshot_in(&root, old, b"# two", "save").unwrap();
         rename_path_key_in(&root, old, new).unwrap();
         assert!(!doc_dir(&root, old).exists(), "旧键目录应已迁走");
-        let idx = load_index(&doc_dir(&root, new), new);
+        let idx = load_index(&doc_dir(&root, new), new).unwrap();
         assert_eq!(idx.path, new);
         let ids: Vec<&str> = idx.versions.iter().map(|v| v.id.as_str()).collect();
         assert!(
@@ -500,7 +555,7 @@ mod tests {
         let a = snapshot_in(&root, old, b"# from-src", "save").unwrap();
         let b = snapshot_in(&root, new, b"# from-dst", "save").unwrap();
         rename_path_key_in(&root, old, new).unwrap();
-        let idx = load_index(&doc_dir(&root, new), new);
+        let idx = load_index(&doc_dir(&root, new), new).unwrap();
         let ids: Vec<&str> = idx.versions.iter().map(|v| v.id.as_str()).collect();
         assert!(ids.contains(&a.id.as_str()), "来源版本丢了：{ids:?}");
         assert!(ids.contains(&b.id.as_str()), "目标已有版本丢了：{ids:?}");

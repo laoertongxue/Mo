@@ -1,3 +1,4 @@
+import { mapImages, setImageAttr, escapeImageAttr } from './editor/image-tools.ts'
 /** 表格与图片的单次源码改写。整块仍是一块。 */
 
 // shortcut: 表格操作支持顶层/引用/列表容器内表与多/嵌套 raw HTML 表；其余块级容器（details/div 包裹的 Markdown 表）不在范围内。
@@ -1045,6 +1046,26 @@ export function tableDeleteRowAt(src: string, rowIndex: number, table = 0): stri
   return out.join(reg.eol)
 }
 
+/** 删除 Markdown 的一列。合并后的 HTML 表、最后一列均不做改写。 */
+export function tableDeleteColAt(src: string, col: number, table = 0): string {
+  if (supportedHtmlTables(src).length || !Number.isInteger(col) || col < 0) return src
+  const reg = regionOfMd(src, table)
+  const width = reg?.rows[0]?.cells.length ?? 0
+  if (!reg || width < 2 || col >= width) return src
+  const out = reg.lines.map(l => l.raw)
+  for (const { line, lineIndex } of reg.rows) {
+    const cells = rowCellRanges(line.content).map(r => line.content.slice(r.start, r.end))
+    cells.splice(col, 1)
+    while (cells.length < width - 1) cells.push('  ')
+    // 保留首尾管道，避免只剩一列或边缘为空时被当作普通段落。
+    out[lineIndex] = line.prefix + '|' + cells.join('|') + '|'
+  }
+  const widths = tableColWidths(src, table)
+  if (!widths.length) return out.join(reg.eol)
+  widths.splice(col, 1)
+  return finishMdComment(out, reg, `<!-- mo-cols: ${widths.join(',')} -->`, src.endsWith('\n'))
+}
+
 /**
  * 在右侧插一列（col 为被点击/光标所在列的视觉列号，新列插在 col 之后）。
  * Markdown 保留每行容器前缀；HTML 按目标表的视觉列边界插 `<th>`/`<td>`。
@@ -1065,7 +1086,7 @@ export function tableInsertColAt(src: string, col: number, table = 0): string {
     while (raw.length < width) raw.push(pad)
     raw.splice(Math.min(target + 1, raw.length), 0, pad)
     const outer = outerPipes(line.content)
-    const content = `${outer.left ? '|' : ''}${raw.join('|')}${outer.right ? '|' : ''}`
+    const content = `${outer.left ? '|' : ''}${raw.join('|')}${outer.right || !raw[raw.length - 1].trim() ? '|' : ''}`
     out[row.lineIndex] = line.prefix + content
   }
   const widths = tableColWidths(src, table)
@@ -1792,39 +1813,24 @@ function mdInlineToHtml(s: string, plain = false): string {
   return out
 }
 
-/** 宽度写在 Markdown 图片后面：`![说明](地址){width=240}`。已经是 HTML 图片时只改 width。 */
+/** 缩放时保留路径、图注和可选标题。 */
 export function withImageWidth(src: string, url: string, width: number): string {
+  if (!Number.isFinite(width)) return src
   const w = Math.max(32, Math.min(1600, Math.round(width)))
-  if (/<img\b/i.test(src) && !/!\[[^\]]*\]\(/.test(src)) {
-    return src.replace(/<img\b[^>]*>/gi, (tag) => {
-      if (url && !tag.includes(url)) return tag
-      if (/\swidth\s*=\s*["'][^"']*["']/i.test(tag)) {
-        return tag.replace(/\swidth\s*=\s*["'][^"']*["']/i, ` width="${w}"`)
-      }
-      if (/\swidth\s*=\s*\d+/i.test(tag)) return tag.replace(/\swidth\s*=\s*\d+/i, ` width="${w}"`)
-      return tag.replace(/<img\b/i, `<img width="${w}"`)
-    })
-  }
-  return src.replace(/!\[([^\]]*)\]\(([^)]+)\)(?:\{width=\d+\})?/g, (all, alt: string, u: string) => {
-    const clean = u.trim()
-    if (url && clean !== url && !url.endsWith(clean) && !clean.endsWith(url)) return all
-    const altSafe = String(alt).replace(/"/g, '')
-    return `<img src="${clean}" alt="${altSafe}" width="${w}">`
+  return mapImages(src, (token, info) => {
+    if (url && url !== info.url) return token
+    if (info.alt == null) return setImageAttr(token, 'width', String(w))
+    const title = info.title == null ? '' : ` title="${escapeImageAttr(info.title)}"`
+    return `<img src="${escapeImageAttr(info.url)}" alt="${escapeImageAttr(info.alt)}"${title} width="${w}">`
   })
 }
 
 export function imageWidths(src: string): { url: string; width: number }[] {
   const out: { url: string; width: number }[] = []
-  const re = /!\[[^\]]*\]\(([^)]+)\)\{width=(\d+)\}/g
-  let m: RegExpExecArray | null
-  while ((m = re.exec(src))) out.push({ url: m[1]!.trim(), width: Number(m[2]) })
-  const img = /<img\b[^>]*>/gi
-  let tag: RegExpExecArray | null
-  while ((tag = img.exec(src))) {
-    const url = /\ssrc\s*=\s*["']([^"']+)["']/i.exec(tag[0])?.[1]
-    const width = /\swidth\s*=\s*["']?(\d+)/i.exec(tag[0])?.[1]
-    if (url && width) out.push({ url, width: Number(width) })
-  }
+  mapImages(src, (token, { url, width }) => {
+    if (url && width && Number.isFinite(width)) out.push({ url, width })
+    return token
+  })
   return out
 }
 
@@ -1963,18 +1969,12 @@ export function indentList(src: string, at: number, outdent: boolean): string | 
 }
 
 export function withImageAlt(src: string, url: string, alt: string): string {
-  const safe = alt.replace(/[\[\]]/g, '').replace(/"/g, '')
-  if (/<img\b/i.test(src)) {
-    return src.replace(/<img\b[^>]*>/gi, (tag) => {
-      if (url && !tag.includes(url)) return tag
-      if (/\salt\s*=/i.test(tag)) return tag.replace(/\salt\s*=\s*["'][^"']*["']/i, ` alt="${safe}"`)
-      return tag.replace(/<img\b/i, `<img alt="${safe}"`)
-    })
-  }
-  return src.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (all, _alt: string, u: string) => {
-    const clean = u.trim()
-    if (url && clean !== url && !url.endsWith(clean) && !clean.endsWith(url)) return all
-    return `![${safe}](${clean})`
+  const caption = alt.replace(/[\r\n]+/g, ' ')
+  return mapImages(src, (token, info) => {
+    if (url && info.url !== url) return token
+    if (info.alt == null) return setImageAttr(token, 'alt', caption)
+    const safe = caption.replace(/[\\[\]|]/g, c => '\\' + c)
+    return `![${safe}` + token.slice(token.lastIndexOf('](', info.pathStart))
   })
 }
 

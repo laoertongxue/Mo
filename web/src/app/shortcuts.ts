@@ -1,3 +1,5 @@
+import { readCommands, recordCommand } from '../command-preferences'
+import { modalStack } from '../ui/modal'
 import { selection, editorState } from '../editor/session'
 import { proxy } from '../editor/instance'
 import { presentView, mindmapView } from '../library/sidebar'
@@ -23,7 +25,7 @@ import {
   focusInForeignField,
   hasEditorSelection,
 } from '../editor/focus'
-import { openNavigator, openCommandPalette } from './palette'
+import { baseCommands, openNavigator, openCommandPalette } from './palette'
 import { tidyDocument } from '../editor/writing-actions'
 import { runInline, handleFormatChord } from '../editor/formatting'
 import { saveAll, doSaveAs, doSave } from '../documents/save'
@@ -40,11 +42,29 @@ import { toggleSourceMode, toggleSplitPreview } from '../editor/source'
 import { openSettings } from '../settings/controller'
 import { runBlockCommand } from '../editor/paragraphs'
 import type { BlockCommand } from '../paragraph'
-import { shortcutLabel } from '../shortcuts'
+import { isMac, shortcutLabel } from '../shortcuts'
 
 export function wireShortcuts() {
+  // 捕获阶段先于编辑代理。只拦截用户明确分配的组合，忽略组字、弹窗和其他输入框。
+  document.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || !e.shiftKey || !(e.ctrlKey || e.metaKey) || !/^Key[A-Z]$/.test(e.code)) return
+    if (e.metaKey !== isMac() || e.ctrlKey !== !isMac() || e.getModifierState('AltGraph')) return
+    if (e.isComposing || e.keyCode === 229 || proxy.ime.isComposing || editorState.srcComposing) return
+    if (modalStack.length || modalLayerOpen() || textEntryFocused() || readOnly) return
+    const key = 'CmdOrCtrl+' + (e.altKey ? 'Alt+' : '') + 'Shift+' + e.code.slice(3)
+    const { keys } = readCommands(baseCommands)
+    const command = baseCommands.find(c => keys[c.id] === key)
+    if (!command) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    if (e.repeat) return
+    recordCommand(baseCommands, command.id)
+    command.run()
+  }, true)
   // F5 演示、F8 专注、F9 打字机、F11 全屏。
   document.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229 || modalStack.length || textEntryFocused()) return
+    if (modalLayerOpen() && !(e.key === 'F5' && presentView.visible)) return
     if (e.key === 'F5') {
       e.preventDefault()
       if (presentView.visible) closeModeViews()

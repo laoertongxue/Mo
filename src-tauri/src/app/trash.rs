@@ -243,6 +243,27 @@ fn free_restore_dest(original: &Path, name: &str, stamp: &str) -> PathBuf {
     }
 }
 
+// 检查空闲路径后，其他进程仍可能创建同名文件。两种写入方式都必须排他。
+fn restore_content(src: &Path, dest: &Path) -> std::io::Result<()> {
+    match fs::hard_link(src, dest) {
+        Ok(()) => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(e),
+        Err(_) => {}
+    }
+    // 跨卷或不支持硬链接时，只向自己创建的新文件写入。
+    let mut input = fs::File::open(src)?;
+    let permissions = input.metadata()?.permissions();
+    let mut output = fs::OpenOptions::new().write(true).create_new(true).open(dest)?;
+    let result = std::io::copy(&mut input, &mut output)
+        .and_then(|_| output.set_permissions(permissions))
+        .and_then(|_| output.sync_all());
+    if result.is_err() {
+        drop(output);
+        let _ = fs::remove_file(dest);
+    }
+    result
+}
+
 pub fn restore(id: &str) -> Result<String, String> {
     if !safe_id(id) {
         return Err("回收站条目编号不合法".to_string());
@@ -262,10 +283,15 @@ pub fn restore(id: &str) -> Result<String, String> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("创建目录失败：{e}"))?;
     }
-    if fs::rename(&src, &dest).is_err() {
-        fs::copy(&src, &dest).map_err(|e| format!("恢复失败：{e}"))?;
-        let _ = fs::remove_file(&src);
-    }
+    let dest = match restore_content(&src, &dest) {
+        Ok(()) => dest,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let next = free_restore_dest(Path::new(&entry.original_path), &entry.name, &restore_stamp());
+            restore_content(&src, &next).map_err(|e| format!("恢复失败：{e}"))?;
+            next
+        }
+        Err(e) => return Err(format!("恢复失败：{e}")),
+    };
     let _ = fs::remove_dir_all(&dir);
     Ok(dest.to_string_lossy().to_string())
 }
@@ -484,5 +510,32 @@ mod tests {
         assert!(list().is_empty(), "恢复后回收站条目应移除");
         crate::app::settings::clear_test_data_dir();
         let _ = fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod restore_product_tests {
+    use super::*;
+
+    #[test]
+    fn restore_preserves_file_created_after_destination_check() {
+        let root = std::env::temp_dir().join(format!("mo_restore_{}_{}", std::process::id(), now_ms()));
+        fs::create_dir(&root).unwrap();
+        let src = root.join("content");
+        let original = root.join("周记.md");
+        fs::write(&src, "旧稿").unwrap();
+        fs::write(&original, "新稿").unwrap();
+        let dest = free_restore_dest(&original, "周记.md", "123");
+        fs::write(&dest, "抢先创建").unwrap();
+        assert_eq!(
+            restore_content(&src, &dest).unwrap_err().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        let next = free_restore_dest(&original, "周记.md", "123");
+        restore_content(&src, &next).unwrap();
+        assert_eq!(fs::read_to_string(original).unwrap(), "新稿");
+        assert_eq!(fs::read_to_string(dest).unwrap(), "抢先创建");
+        assert_eq!(fs::read_to_string(next).unwrap(), "旧稿");
+        fs::remove_dir_all(root).unwrap();
     }
 }

@@ -1,3 +1,6 @@
+import { openModal } from '../ui/modal'
+import { writeDraft } from './drafts'
+import { queueDraft } from './lifecycle'
 import { docState, cur } from './session'
 import { renderStats, reportFailure, docChars, updateDocInfo } from '../app/status'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
@@ -50,10 +53,13 @@ export async function renameCurrentDoc(): Promise<void> {
     return
   }
   const current = t.path.split(/[\\/]/).pop() || '未命名.md'
+  const original = t.path
   const next = await askText('新文件名', current, '重命名')
   if (next == null) return
   const name = next.trim()
   if (!name || name === current) return
+  if (cur() !== t || t.path !== original) return renderStats('当前文稿已变化，已取消重命名')
+  if (t.unresolvedDraft) return renderStats('请先处理待恢复的草稿，再重命名')
   try {
     const p = await invoke<string>('rename_document', { tab: t.id, newName: name })
     const oldPath = t.path
@@ -71,8 +77,17 @@ export async function renameCurrentDoc(): Promise<void> {
     if (t.id === docState.curId) docState.docPath = p
     if (configState.prefs.recordRecent) sessionStorage.setItem('md-path', p)
     rememberReading(p, t.reading)
-    // 草稿键按路径 FNV：改名后旧键的草稿删掉（新路径由 Rust 迁移历史/标签/同步状态）。
-    if (oldPath && oldPath !== p) void invoke('delete_draft', { key: draftKeyForPath(oldPath) }).catch(() => undefined)
+    // 在新位置保护成功前保留旧键，失败时仍可从欢迎页恢复。
+    if (oldPath && oldPath !== p && t.dirty) {
+      const oldKey = draftKeyForPath(oldPath)
+      if (oldKey !== draftKeyForPath(p)) {
+        t.unresolvedDraft = draftKeyForPath(p)
+        if (await writeDraft(t)) {
+          void queueDraft(oldKey, () => invoke('delete_draft', { key: oldKey }))
+            .catch(e => reportFailure(`旧草稿未清理：${String(e)}`))
+        }
+      }
+    }
     updateTitle()
     renderTabBar()
     rememberRecent(p)
@@ -98,7 +113,7 @@ export function showWordCount(): void {
   const line = `${name} · ${chars.toLocaleString('zh-CN')} 字 · ${blocks} 块`
   renderStats(line)
   updateDocInfo()
-  document.getElementById('wordcount-pop')?.remove()
+  if (document.getElementById('wordcount-pop')) return
   const back = document.createElement('div')
   back.id = 'wordcount-pop'
   back.className = 'modal-back'
@@ -109,21 +124,26 @@ export function showWordCount(): void {
   const btn = document.createElement('button')
   btn.type = 'button'
   btn.textContent = '关闭'
-  btn.onclick = () => back.remove()
+  box.setAttribute('aria-label', '字数统计')
+  const close = () => { back.remove(); dispose() }
+  btn.onclick = close
   box.append(p, btn)
   back.appendChild(box)
   back.addEventListener('click', (e) => {
-    if (e.target === back) back.remove()
+    if (e.target === back) close()
   })
   document.body.appendChild(back)
+  const dispose = openModal(box, close, btn)
 }
 
 /** Ctrl+O：打开另一个文件（**新标签页**）。 */
 export async function doOpen() {
-  const path = await invoke<string | null>('pick_open_path')
-  if (!path) return
-  await openDoc(path, true)
-  updateWelcome(true)
+  try {
+    const path = await invoke<string | null>('pick_open_path')
+    if (path) await openPath(path)
+  } catch (e) {
+    reportFailure(`无法打开文件：${String(e).replace(/^Error:\s*/, '')}`, { label: '重新选择', run: doOpen })
+  }
 }
 
 /**

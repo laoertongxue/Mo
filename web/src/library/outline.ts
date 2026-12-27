@@ -32,8 +32,11 @@ export function syncOutlineVisibility() {
   outlinePanel.setOpen(visible)
   const button = document.querySelector<HTMLButtonElement>('#icon-outline')
   button?.setAttribute('aria-pressed', String(visible))
-  if (button)
-    button.title = (compactOutline.matches ? '快速跳转' : '大纲') + ' (' + shortcutLabel('CmdOrCtrl+Shift+O') + ')'
+  if (button) {
+    const label = compactOutline.matches ? '快速跳转' : '大纲'
+    button.setAttribute('aria-label', label)
+    button.title = label + ' (' + shortcutLabel('CmdOrCtrl+Shift+O') + ')'
+  }
 }
 compactOutline.addEventListener('change', () => {
   syncOutlineVisibility()

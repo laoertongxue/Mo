@@ -1292,12 +1292,13 @@ fn code_visible_chars(src: &str) -> u32 {
     } else {
         lines.len()
     };
+    let indent = src.bytes().take(3).take_while(|&b| b == b' ').count();
     let mut n = 0usize;
     for line in &lines[start.min(lines.len())..end] {
         let l = if fenced.is_none() {
             strip_indent_cols(line, 4)
         } else {
-            line
+            strip_fence_indent(line, indent)
         };
         n += l.chars().filter(|c| *c != '\r').count();
     }
@@ -1827,14 +1828,24 @@ fn is_raw_text_html_tag(name: &str) -> bool {
 
 /// `src[i..]` 以 `<script` / `<style` / `<textarea` / `<title` 开标签开始时，
 /// 返回其闭标签结束位置（这些元素的内容不是标签，不能被 `</div>` 等误闭）。
-fn skip_raw_text_element(src: &str, i: usize) -> Option<usize> {
+pub(super) fn skip_raw_text_element(src: &str, i: usize) -> Option<usize> {
     let t = parse_html_tag(src, i)?;
     if t.closing || t.self_closing || !is_raw_text_html_tag(t.name) {
         return None;
     }
     let needle = format!("</{}", t.name.to_ascii_lowercase());
-    let pos = find_ci(&src[t.end..], &needle)?;
-    find_tag_end(src, t.end + pos)
+    let mut from = t.end;
+    while let Some(pos) = find_ci(&src[from..], &needle) {
+        let start = from + pos;
+        from = start + needle.len();
+        if matches!(
+            src.as_bytes().get(from),
+            Some(b'>' | b'/' | b' ' | b'\t' | b'\r' | b'\n' | 12)
+        ) {
+            return find_tag_end(src, start);
+        }
+    }
+    None
 }
 
 /// 行首围栏开标记：`(围栏字符, 长度)`。前导缩进 ≤ 3 空格；反引号围栏 info 不能含反引号。
@@ -1865,7 +1876,7 @@ fn fence_opens(line: &str) -> Option<(u8, usize)> {
 }
 
 /// 行首是否是闭合围栏（同字符、长度不短于开围栏、后面只有空白）。
-fn fence_closes(line: &str, ch: u8, min_len: usize) -> bool {
+pub(super) fn fence_closes(line: &str, ch: u8, min_len: usize) -> bool {
     let b = line.as_bytes();
     let mut i = 0usize;
     while i < b.len() && b[i] == b' ' {
@@ -2839,42 +2850,44 @@ fn html_fixed_height(src: &str) -> f32 {
         .unwrap_or(0.0)
 }
 
-/// 围栏代码块的 `(语言, 内容)`（缩进代码/无闭合返回 None）。
-fn fenced_lang_body(src: &str) -> Option<(String, String)> {
-    let lines: Vec<&str> = src.lines().map(|l| l.trim_end_matches('\r')).collect();
-    let first = *lines.first()?;
-    let t = first.trim_start();
-    let ch = t.chars().next()?;
-    if ch != '`' && ch != '~' {
-        return None;
-    }
-    let run = t.chars().take_while(|c| *c == ch).count();
-    if run < 3 {
-        return None;
-    }
-    let info = t[run..].trim();
-    let lang = info
+fn strip_fence_indent(line: &str, indent: usize) -> &str {
+    let spaces = line.bytes().take(indent).take_while(|&b| b == b' ').count();
+    &line[spaces..]
+}
+
+/// 围栏代码块的 `(语言, 内容)`（缩进代码返回 None，未闭合保留末行正文）。
+pub(super) fn fenced_lang_body(src: &str) -> Option<(String, String)> {
+    let (first, body) = src.split_once('\n').unwrap_or((src, ""));
+    let (ch, run) = fence_opens(first)?;
+    let head = first.trim_start_matches(' ');
+    let indent = first.len() - head.len();
+    let lang = head[run..]
         .split_whitespace()
         .next()
         .unwrap_or("")
-        .trim_matches(|c| c == '{' || c == '}')
-        .to_ascii_lowercase();
-    // 与 `fence_state` 同口径：末行是闭合围栏才扣掉，否则整段都是内容。
-    let closed = lines.len() > 1
-        && fence_closes(
-            lines[lines.len() - 1],
-            if ch == '`' { b'`' } else { b'~' },
-            run,
-        );
-    let end = if closed { lines.len() - 1 } else { lines.len() };
-    let mut body = String::new();
-    for (n, line) in lines.iter().enumerate().take(end).skip(1) {
-        if n > 1 {
-            body.push('\n');
+        .split(',')
+        .next()
+        .unwrap_or("")
+        .trim_matches(['{', '}'])
+        .to_string();
+    let trimmed = body.trim_end_matches(['\r', '\n']);
+    let last = trimmed.rsplit('\n').next()?;
+    let content = if fence_closes(last, ch, run) {
+        &trimmed[..trimmed.len() - last.len()]
+    } else {
+        trimmed
+    };
+    let mut code = String::with_capacity(content.len());
+    for line in content.split_inclusive('\n') {
+        let line = strip_fence_indent(line, indent);
+        if let Some(text) = line.strip_suffix("\r\n") {
+            code.push_str(text);
+            code.push('\n');
+        } else {
+            code.push_str(line);
         }
-        body.push_str(line);
     }
-    Some((lang, body))
+    Some((lang, code))
 }
 
 /// 行间数学块源码：`$$ ... $$`（comrak 的 display math 块/单行段落）。
@@ -3165,7 +3178,7 @@ fn heavy_info(src: &str, kind: BlockKind) -> HeavyInfo {
             if body.trim().is_empty() {
                 return HeavyInfo::default();
             }
-            match lang.as_str() {
+            match lang.to_ascii_lowercase().as_str() {
                 "math" | "katex" => HeavyInfo {
                     kind: 1,
                     content_h: math_content_height(&body),
@@ -3326,25 +3339,10 @@ fn quote_flow_blocks(src: &str) -> Vec<FlowBlockMeta> {
 /// 前导缩进 ≤ 3 列才算围栏（4 列/制表符是缩进代码块，哪怕内容以 ```` ``` ```` 开头）；
 /// 末行是同字符、长度不短于开围栏且后面只有空白的围栏才算闭合。
 fn fence_state(src: &str) -> Option<bool> {
-    let first = src.lines().next()?;
-    if super::defs::indent_cols(first) > 3 {
-        return None;
-    }
-    let head = first.trim_start();
-    let ch = head.chars().next().filter(|&c| c == '`' || c == '~')?;
-    let open_len = head.chars().take_while(|&c| c == ch).count();
-    if open_len < 3 {
-        return None;
-    }
-    // 反引号围栏的 info string 不能含反引号（CommonMark）→ 不是围栏。
-    if ch == '`' && head[open_len..].contains('`') {
-        return None;
-    }
-    let last = src.trim_end_matches(['\r', '\n']).rsplit('\n').next()?;
-    let tail = last.trim_start();
-    let close_len = tail.chars().take_while(|&c| c == ch).count();
-    let closed = close_len >= open_len && tail[close_len..].trim_matches([' ', '\t']).is_empty();
-    Some(closed)
+    let (first, body) = src.split_once('\n').unwrap_or((src, ""));
+    let (ch, run) = fence_opens(first)?;
+    let last = body.trim_end_matches(['\r', '\n']).rsplit('\n').next()?;
+    Some(fence_closes(last, ch, run))
 }
 
 /// 节点结构签名：**只含语义，不含位置**。
@@ -5415,4 +5413,14 @@ fn main() {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn markdown_regression_fence_boundaries() {
+    assert_eq!(code_visible_chars("  ~~~\n  甲\n    ~~~"), 6);
+    assert_eq!(fence_state("~~~\n"), Some(false));
+    assert_eq!(fence_state("~~~\n    ~~~"), Some(false));
+    assert_eq!(fence_state("~~~\n   ~~~~\t"), Some(true));
+    assert!(fenced_lang_body("    ~~~mermaid\n    graph TD").is_none());
 }

@@ -2,6 +2,12 @@
 
 [返回首页](../README.md)
 
+## 版本与发布
+
+当前开发版本为 **0.5.0-beta.1**。应用版本同时记录在 package.json、package-lock.json、src-tauri/Cargo.toml、src-tauri/Cargo.lock 和 src-tauri/tauri.conf.json。推送版本标签前请确保五处一致。
+
+发布标签采用 v 加完整版本号。带连字符的预发布标签生成 GitHub Pre-release，保留稳定版的 Latest 指向。操作前将说明写入 `docs/releases/<标签>.md`。工作流校验六个安装包并生成 SHA256SUMS.txt，签名状态随构建结果写入发布页。仅推送 main 会触发 CI。
+
 ## 快速开始
 
 墨使用 Tauri 2、Rust、comrak 和系统 WebView。三个桌面平台共用同一套文档模型。
@@ -34,6 +40,8 @@ npm run tauri build    # 生成当前平台安装包
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust 单元测试
 npm run build                                           # 前端类型检查 + 构建
 npm test                                                # 前端单元测试（虚拟滚动、行内格式、分页/表格/拼写）
+npm run test:writing                                    # macOS 原生 WebKit 写作回归，使用临时文稿
+npm run test:markdown                                   # macOS Markdown 往返、保存及重开
 npm run test:browser                                    # 真 Chrome DOM E2E（需系统 Chrome/Chromium，可用 CHROME_PATH 指定）
 ```
 

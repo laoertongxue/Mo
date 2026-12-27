@@ -1,3 +1,4 @@
+import { caretBoundary } from '../caret-boundary'
 import { clearSpan } from './actions'
 import { selection, editorState } from './session'
 import { sourceOf } from './block-source'
@@ -35,7 +36,7 @@ export async function activateBlock(index: number, src: string, caret: number, f
   editorState.activeRaw = src
   editorState.activeNorm = normalizeSource(src)
   overlayState.paintBaseRaw = src
-  editorState.caretRaw = clampCaretOffset(editorState.activeRaw, editorState.v.metaAt(index)?.kind ?? 0, caret)
+  editorState.caretRaw = caretBoundary(src, clampCaretOffset(src, editorState.v.metaAt(index)?.kind ?? 0, caret))
   editorState.wholeDoc = false
   const t = cur()
   if (t) t.whole = false

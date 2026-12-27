@@ -1,3 +1,4 @@
+import { caretBoundary } from './caret-boundary.ts'
 import { alignSource, projectVisible, sourceOffsetToDomExact } from './caret-project.ts'
 import { revealProjection } from './inline-reveal.ts'
 
@@ -96,17 +97,17 @@ function domOffsetToNode(el: Element, domOff: number): DomPos | null {
 
 /** （节点，节点内偏移）→ DOM 偏移。 */
 function nodeToDomOffset(el: Element, node: Node, off: number): number {
-  if (node.nodeType === Node.ELEMENT_NODE) {
-    // 元素节点：off 是子节点序号 → 累加前面子节点的文本长度
-    let acc = 0
-    for (let i = 0; i < off && i < node.childNodes.length; i++) {
-      acc += node.childNodes[i].textContent?.length ?? 0
-    }
-    return acc
-  }
+  // 元素偏移是子节点序号。与 visibleText 共用同一组节点，排除排版换行，
+  // 并保留无 data-src 的内层元素之前已经出现的正文。
+  const element = node.nodeType === Node.ELEMENT_NODE
+  const next = element ? node.childNodes[off] : null
   let acc = 0
   for (const t of visibleTextNodes(el)) {
     if (t === node) return acc + off
+    if (element) {
+      if (next && (next === t || (next.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING))) break
+      if (!next && !node.contains(t) && (node.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING)) break
+    }
     acc += t.data.length
   }
   return acc
@@ -230,6 +231,7 @@ export function sourceToDom(
   src: string,
   offset: number,
 ): DomPos | null {
+  offset = caretBoundary(src, offset)
   let el: Element | null = deepest(root, offset)
   let targetOff = offset
   if (!el) {
@@ -368,7 +370,7 @@ export function domToSource(
       // 之后 activateBlock 的 clampCaretOffset 再夹进可见内容（空代码模板→闭围栏前）。
       if (dom === '' && (el.textContent ?? '').trim() === '' && !el.querySelector('img, svg, hr')) return r.e
       const proj = projectionFor(el, slice)
-      const domOff = Math.max(0, Math.min(nodeToDomOffset(el, node, off), dom.length))
+      const domOff = caretBoundary(dom, Math.max(0, Math.min(nodeToDomOffset(el, node, off), dom.length)))
       if (proj && proj.text === dom) {
         // 原始 HTML 块/实体/属性：按投影精确反查，避免 align 贪心在标签/属性字符里错配。
         if (domOff >= dom.length) return r.e

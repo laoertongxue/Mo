@@ -1,4 +1,4 @@
-/* 直接导出 PDF：data-printing 在屏幕媒体下也要生效，WKWebView 的 createPDF 不走 print。 */
+/* 导出使用独立的全文舞台。系统打印时隐藏应用控件和虚拟滚动层。 */
 @media all {
   @page {
     size: A4;
@@ -148,4 +148,24 @@
   html[data-printing='1'] #print-root .md-mermaid {
     break-inside: avoid;
   }
+}
+
+html[data-native-print='1'],
+html[data-native-print='1'] :is(body, #app, #workarea, #mainpane, #scroller, #spacer, #content) {
+  display: block !important;
+  position: static !important;
+  height: auto !important;
+  max-height: none !important;
+  width: 100% !important;
+  overflow: visible !important;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+html[data-native-print='1'] body > :not(#app),
+html[data-native-print='1'] #app > :not(#workarea),
+html[data-native-print='1'] #workarea > :not(#mainpane),
+html[data-native-print='1'] #mainpane > :not(#scroller),
+html[data-native-print='1'] #scroller > :not(#spacer),
+html[data-native-print='1'] #content > :not(#print-root) {
+  display: none !important;
 }

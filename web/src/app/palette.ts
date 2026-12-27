@@ -1,3 +1,5 @@
+import { orderedCommands } from '../command-preferences'
+import { lazyPanel } from '../ui/lazy-panel'
 import { cur, docState, tabs } from '../documents/session'
 import { editTail, editorState } from '../editor/session'
 import { invoke } from '@tauri-apps/api/core'
@@ -95,8 +97,8 @@ export async function openNavigator() {
   }
   if (cur() !== t || epoch !== paletteEpoch || t.rev !== rev) return
   if (!entries.length) return renderStats('还没有可跳转的段落')
-  commandPalette.setCommands(entries)
-  commandPalette.open('快速跳转', items.length ? '搜索章节标题' : '搜索段首文字')
+  commandPalette.get().setCommands(entries)
+  commandPalette.get().open('快速跳转', items.length ? '搜索章节标题' : '搜索段首文字')
 }
 
 export const baseCommands: CommandItem[] = [
@@ -208,9 +210,9 @@ export const baseCommands: CommandItem[] = [
   { id: 'reveal-in-finder', group: '文件', label: '在访达中显示', run: () => void revealInFinder() },
   { id: 'copy-path', group: '文件', label: '复制路径', run: () => void copyDocPath() },
   { id: 'rename', group: '文件', label: '重命名…', run: () => void renameCurrentDoc() },
-  { id: 'edit-tags', group: '文件', label: '编辑标签…', run: () => void openSettings('general') },
+  { id: 'edit-tags', group: '文件', label: '编辑标签…', run: () => void openSettings('tags') },
   { id: 'history', group: '文件', label: '版本历史', run: () => void openHistory() },
-  { id: 'trash', group: '文件', label: '回收站', run: () => trashPanel.show() },
+  { id: 'trash', group: '文件', label: '回收站', run: () => trashPanel.get().show() },
   { id: 'sync', group: '文件', label: '同步当前文档', run: () => void syncCurrent() },
   { id: 'sync-root', group: '文件', label: '同步指定文件夹…', run: () => void syncRoot() },
   { id: 'trash-file', group: '文件', label: '移入回收站', run: () => void trashCurrentFile() },
@@ -242,7 +244,7 @@ export const baseCommands: CommandItem[] = [
   })),
   { id: 'insert-image', group: '格式', label: '插入图片…', run: () => pickImage() },
   {
-    id: 'search',
+    id: 'find',
     group: '编辑',
     label: '查找 / 替换',
     hint: shortcutLabel('CmdOrCtrl+F'),
@@ -316,7 +318,7 @@ export const baseCommands: CommandItem[] = [
   { id: 'about', group: '帮助', label: '关于墨', run: () => void showAbout() },
 ]
 
-export const commandPalette = createCommandPalette(baseCommands)
+export const commandPalette = lazyPanel(() => createCommandPalette(baseCommands))
 
 function openSettingsCategory(category: string): void {
   void openSettings(category)
@@ -339,9 +341,9 @@ export function openRecentDocument(index: number): void {
 
 export function openCommandPalette(): void {
   const epoch = ++paletteEpoch
-  const title = commandPalette.el.querySelector('.command-title')
+  const title = commandPalette.get().el.querySelector('.command-title')
   if (title) title.textContent = `命令面板 · ${shortcutLabel('CmdOrCtrl+Shift+P')}`
-  const staticAndContext: CommandItem[] = [...baseCommands]
+  const staticAndContext = orderedCommands(baseCommands)
 
   for (const t of tabs) {
     staticAndContext.push({
@@ -353,14 +355,28 @@ export function openCommandPalette(): void {
     })
   }
 
-  for (const note of library.getNotes().slice(0, 40)) {
-    staticAndContext.push({
-      id: `note-${note.path}`,
-      group: '笔记库文件',
-      label: `文件：${note.title || pathLabel(note.path)}`,
-      hint: note.path,
-      run: () => openShelfDoc(note.path),
-    })
+  // 空查询只预览前 40 项。输入后再搜索书架其余笔记，避免打开面板时为全库创建命令。
+  const notes = library.getNotes()
+  const noteCommand = (note: typeof notes[number]): CommandItem => ({
+    id: `note-${note.path}`,
+    group: '笔记库文件',
+    label: `文件：${note.title || pathLabel(note.path)}`,
+    hint: note.path,
+    run: () => {
+      if (library.getNotes() === notes || library.findByPath(note.path)) openShelfDoc(note.path)
+      else renderStats('笔记库已更新，请重新搜索')
+    },
+  })
+  const previewCount = 40
+  staticAndContext.push(...notes.slice(0, previewCount).map(noteCommand))
+  const moreNotes = (query: string) => {
+    const matches: CommandItem[] = []
+    if (library.getNotes() !== notes) return matches
+    for (let i = previewCount; i < notes.length; i++) {
+      const note = notes[i]!
+      if (`笔记库文件 文件：${note.title} ${note.path}`.toLowerCase().includes(query)) matches.push(noteCommand(note))
+    }
+    return matches
   }
 
   if (configState.prefs.recordRecent) configState.settings.recent.slice(0, 12).forEach((path, index) => {
@@ -389,14 +405,15 @@ export function openCommandPalette(): void {
     })
   }
 
-  commandPalette.setCommands(staticAndContext)
-  commandPalette.open()
+  commandPalette.get().setCommands(staticAndContext, moreNotes)
+  commandPalette.get().open()
 
   const t = cur()
-  if (!t?.path) return
+  if (!t) return
+  const rev = t.rev
   void invoke<OutlineItem[]>('outline_document', { tab: t.id })
     .then((items) => {
-      if (!commandPalette.visible || epoch !== paletteEpoch || cur() !== t) return
+      if (!commandPalette.visible || epoch !== paletteEpoch || cur() !== t || t.rev !== rev) return
       const withOutline = [
         ...staticAndContext,
         ...items.map((item) => ({
@@ -404,10 +421,14 @@ export function openCommandPalette(): void {
           group: '当前文档',
           label: `跳转：${item.text}`,
           hint: `H${item.level}`,
-          run: () => void jumpTo(item.block, item.u16_start),
+          run: () => {
+            if (cur() !== t || t.rev !== rev) return
+            if (editorState.viewMode === 'source') revealSourceOffset(rawToNorm(sourceState.srcRaw, item.u16_start))
+            else void jumpTo(item.block, item.u16_start)
+          },
         })),
       ]
-      commandPalette.setCommands(withOutline)
+      commandPalette.get().setCommands(withOutline, moreNotes)
     })
     .catch(() => {
       /* 大纲失败不影响命令面板 */

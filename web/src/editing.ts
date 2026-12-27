@@ -1,9 +1,11 @@
+import { segmentProbe } from './caret-boundary.ts'
+
 /** 编辑层坐标用 UTF-16，移动时以用户看到的字素为单位。 */
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
 export function stepCaret(text: string, at: number, direction: -1 | 1): number {
   const offset = Math.max(0, Math.min(text.length, at))
-  const part = graphemes.segment(text).containing(direction < 0 ? offset - 1 : offset)
+  const part = graphemes.segment(text).containing(segmentProbe(text, direction < 0 ? offset - 1 : offset))
   if (!part) return offset
   return direction < 0 ? part.index : part.index + part.segment.length
 }
@@ -28,7 +30,7 @@ export function clickRange(src: string, at: number, clicks: number, start: numbe
   if (clicks < 2 || start >= end) return null
   if (clicks >= 3) return { start, end }
   const pos = Math.max(start, Math.min(end - 1, at))
-  const word = words.segment(src).containing(pos)
+  const word = words.segment(src).containing(segmentProbe(src, pos))
   if (!word) return null
   return { start: Math.max(start, word.index), end: Math.min(end, word.index + word.segment.length) }
 }

@@ -1,6 +1,7 @@
 /** 查找替换面板的回调。 */
 export type SearchPanelHandlers = {
   /** 查找框内容变了（已去抖）。 */
+  onInvalidate?: () => void
   onQuery: (q: string) => void
   onClose: () => void
   onPrev: () => void
@@ -26,12 +27,15 @@ export function createSearchPanel(h: SearchPanelHandlers) {
   const input = document.createElement('input')
   input.type = 'text'
   input.placeholder = '在本文查找'
+  input.setAttribute('aria-label', '在本文查找')
   input.className = 'panel-input'
   const count = document.createElement('span')
+  count.setAttribute('role', 'status')
   count.className = 'panel-count'
   const close = document.createElement('button')
   close.textContent = '×'
   close.className = 'panel-x'
+  close.setAttribute('aria-label', '关闭查找')
   close.onclick = () => h.onClose()
   bar.appendChild(input)
   bar.appendChild(count)
@@ -43,6 +47,7 @@ export function createSearchPanel(h: SearchPanelHandlers) {
   const replaceInput = document.createElement('input')
   replaceInput.type = 'text'
   replaceInput.placeholder = '替换为…（留空 = 删除）'
+  replaceInput.setAttribute('aria-label', '替换为（留空删除）')
   replaceInput.className = 'panel-input'
   const repBtn = document.createElement('button')
   repBtn.textContent = '替换'
@@ -74,7 +79,7 @@ export function createSearchPanel(h: SearchPanelHandlers) {
   let useRegex = false
   const flagBar = document.createElement('div')
   flagBar.className = 'panel-bar'
-  const flagButtons: { key: 'case' | 'word' | 're'; el: HTMLButtonElement }[] = []
+  const flagButtons: HTMLButtonElement[] = []
   for (const [key, label] of [
     ['case', '区分大小写'],
     ['word', '整词'],
@@ -91,14 +96,15 @@ export function createSearchPanel(h: SearchPanelHandlers) {
       if (key === 're') useRegex = !useRegex
       const on = key === 'case' ? caseSensitive : key === 'word' ? wholeWord : useRegex
       b.setAttribute('aria-pressed', on ? 'true' : 'false')
+      clearTimeout(timer)
       h.onQuery(input.value)
     }
     flagBar.appendChild(b)
-    flagButtons.push({ key, el: b })
+    flagButtons.push(b)
   }
 
   // 点按钮**不许抢焦点**：焦点留在查找框里，用户才能接着打字。
-  for (const b of [repBtn, repAllBtn, prevBtn, nextBtn]) {
+  for (const b of [repBtn, repAllBtn, prevBtn, nextBtn, ...flagButtons]) {
     b.addEventListener('mousedown', (e) => e.preventDefault())
   }
 
@@ -118,14 +124,17 @@ export function createSearchPanel(h: SearchPanelHandlers) {
   let timer = 0
   input.oninput = () => {
     clearTimeout(timer)
+    h.onInvalidate?.()
     timer = window.setTimeout(() => h.onQuery(input.value), 180)
   }
   const onKey = (e: KeyboardEvent) => {
+    if (e.isComposing || e.keyCode === 229) { e.stopPropagation(); return }
     if (e.key === 'Escape') h.onClose()
-    // Enter = 下一个命中（多数编辑器的习惯）
+    // Enter 向后，Shift+Enter 向前。
     if (e.key === 'Enter') {
       e.preventDefault()
-      h.onNext()
+      if (e.shiftKey) h.onPrev()
+      else h.onNext()
     }
     e.stopPropagation()
   }
@@ -135,16 +144,20 @@ export function createSearchPanel(h: SearchPanelHandlers) {
   /** 结果行（用来高亮当前命中）。 */
   const rows: HTMLElement[] = []
 
-  /** 高亮当前命中（-1 = 无），并把计数改成"第几/共几"。 */
+  let hitCount = 0
+  let current: HTMLElement | undefined
+
   function setCurrent(idx: number): void {
-    for (let i = 0; i < rows.length; i++) {
-      rows[i].classList.toggle('cur', i === idx)
+    current?.classList.remove('cur')
+    current?.removeAttribute('aria-current')
+    current = idx < hitCount ? rows[idx] : undefined
+    if (current) {
+      current.classList.add('cur')
+      current.setAttribute('aria-current', 'true')
+      current.scrollIntoView({ block: 'nearest' })
     }
-    if (rows.length === 0) {
-      count.textContent = ''
-      return
-    }
-    count.textContent = idx >= 0 ? `${idx + 1}/${rows.length}` : `${rows.length}`
+    // 截断提示也占一行，但不计入命中数。
+    count.textContent = current ? `${idx + 1}/${hitCount}` : hitCount ? String(hitCount) : ''
   }
 
   return {
@@ -162,12 +175,15 @@ export function createSearchPanel(h: SearchPanelHandlers) {
     },
     /** 填结果：每项是 {title, detail, onPick}。 */
     setResults(items: { title: string; detail: string; onPick: () => void }[], total: number): void {
+      clearTimeout(timer)
       list.textContent = ''
       rows.length = 0
+      hitCount = total
       for (const it of items) {
         const row = document.createElement('button')
         row.type = 'button'
         row.className = 'panel-row'
+        row.disabled = rows.length >= total
         const t = document.createElement('span')
         t.className = 'panel-row-title'
         t.textContent = it.title
@@ -181,11 +197,11 @@ export function createSearchPanel(h: SearchPanelHandlers) {
         rows.push(row)
       }
       setCurrent(-1)
-      if (total > 0) count.textContent = `${total}`
     },
     /** 高亮当前命中（-1 = 无），并把计数改成"第几/共几"。 */
     setCurrent,
     close(): void {
+      clearTimeout(timer)
       el.hidden = true
     },
     get visible(): boolean {

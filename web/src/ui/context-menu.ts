@@ -1,12 +1,13 @@
 /** 右键菜单项。 */
-export type ContextMenuItem = { label: string; hint?: string; onPick: () => void } | { sep: true }
+export type ContextMenuItem =
+  | { label: string; hint?: string; onPick: () => void }
+  | { label: string; children: ContextMenuItem[] }
+  | { sep: true }
 
 /**
  * 右键上下文菜单（段落命令 + 常用操作）。
  *
- * 按下菜单项时**不能**让焦点离开代理 textarea —— 焦点一丢，
- * 键盘输入就打到 body 上去了（用户会以为编辑器坏了）。
- * 所以这里在 mousedown 上 preventDefault。
+ * 分组在原菜单内切换。菜单接管方向键，执行命令或关闭时恢复编辑焦点。
  */
 export function createContextMenu(items: ContextMenuItem[]) {
   const el = document.createElement('div')
@@ -16,9 +17,28 @@ export function createContextMenu(items: ContextMenuItem[]) {
   el.setAttribute('aria-label', '上下文菜单')
   let returnFocus: HTMLElement | null = null
 
-  function fill(next: ContextMenuItem[]): void {
+  let anchorX = 0
+  let anchorY = 0
+  let back: (() => void) | undefined
+
+  function position(index = 0): void {
+    el.scrollTop = 0
+    el.style.left = '0px'
+    el.style.top = '0px'
+    el.style.left = Math.max(8, Math.min(anchorX, window.innerWidth - el.offsetWidth - 8)) + 'px'
+    el.style.top = Math.max(8, Math.min(anchorY, window.innerHeight - el.offsetHeight - 8)) + 'px'
+    const row = el.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')[index]
+    row?.focus({ preventScroll: true })
+    row?.scrollIntoView({ block: 'nearest' })
+  }
+
+  function fill(next: ContextMenuItem[], parent?: () => void, title = '上下文菜单'): void {
+    back = parent
+    el.setAttribute('aria-label', title)
+    const page: ContextMenuItem[] = parent ? [{ label: '返回', hint: '←', onPick: parent }, ...next] : next
+    let index = 0
     el.textContent = ''
-    for (const it of next) {
+    for (const it of page) {
       if ('sep' in it) {
         const s = document.createElement('div')
         s.className = 'ctx-sep'
@@ -33,24 +53,52 @@ export function createContextMenu(items: ContextMenuItem[]) {
       const label = document.createElement('span')
       label.textContent = it.label
       row.appendChild(label)
-      if (it.hint) {
+      const group = 'children' in it
+      const hintText = group ? '›' : it.hint
+      if (hintText) {
         const hint = document.createElement('span')
         hint.className = 'ctx-hint'
-        hint.textContent = it.hint
+        hint.textContent = hintText
         row.appendChild(hint)
       }
-      row.onclick = () => {
-        hide()
-        it.onPick()
+      const slot = index++
+      if (group) {
+        row.dataset.group = 'true'
+        row.onclick = () => {
+          fill(it.children, () => {
+            fill(next, parent, title)
+            position(slot)
+          }, it.label)
+          position(1)
+        }
+      } else if (parent && slot === 0) {
+        row.onclick = parent
+      } else {
+        row.onclick = () => {
+          hide()
+          it.onPick()
+        }
       }
       el.appendChild(row)
     }
   }
-  fill(items)
   el.addEventListener('mousedown', (e) => e.preventDefault())
   el.addEventListener('keydown', (e) => {
     const rows = [...el.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
     if (!rows.length) return
+    const active = document.activeElement as HTMLButtonElement | null
+    if (e.key === 'ArrowLeft' && back) {
+      e.preventDefault()
+      e.stopPropagation()
+      back()
+      return
+    }
+    if (e.key === 'ArrowRight' && active?.dataset.group && rows.includes(active)) {
+      e.preventDefault()
+      e.stopPropagation()
+      active.click()
+      return
+    }
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
@@ -66,6 +114,7 @@ export function createContextMenu(items: ContextMenuItem[]) {
     else if (e.key === 'Home') next = 0
     else next = rows.length - 1
     rows[next]?.focus({ preventScroll: true })
+    rows[next]?.scrollIntoView({ block: 'nearest' })
   })
 
   function hide(): void {
@@ -82,22 +131,21 @@ export function createContextMenu(items: ContextMenuItem[]) {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') hide()
   })
-  window.addEventListener('scroll', hide, true)
+  window.addEventListener('scroll', (event) => {
+    if (!el.hidden && !(event.target instanceof Node && el.contains(event.target))) hide()
+  }, true)
 
   return {
     el,
-    setItems: fill,
+    setItems(next: ContextMenuItem[]) { items = next },
     /** 在屏幕坐标 (x, y) 处弹出（越界时往里收）。 */
     show(x: number, y: number): void {
-      returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      if (el.hidden) returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      anchorX = x
+      anchorY = y
+      fill(items)
       el.hidden = false
-      el.style.left = '0px'
-      el.style.top = '0px'
-      const w = el.offsetWidth
-      const h = el.offsetHeight
-      el.style.left = `${Math.max(8, Math.min(x, window.innerWidth - w - 8))}px`
-      el.style.top = `${Math.max(8, Math.min(y, window.innerHeight - h - 8))}px`
-      el.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus({ preventScroll: true })
+      position()
     },
     hide,
     get visible(): boolean {

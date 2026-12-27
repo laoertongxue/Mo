@@ -18,7 +18,10 @@ export async function syncCurrent(t = cur()): Promise<void> {
   if (t.dirty && !(await saveTab(t, false))) return
   const rev = t.rev
   const path = t.path
-  if (editTail.has(t.id)) return
+  if (editTail.has(t.id)) {
+    renderStats('正在处理输入，请稍后重新同步')
+    return
+  }
   renderStats('正在同步到 S3…')
   try {
     const r = await invoke<SyncResult>('sync_document', { tab: t.id })
@@ -28,7 +31,29 @@ export async function syncCurrent(t = cur()): Promise<void> {
         renderStats('同步期间文档已变化，已保留本地内容，请重新同步')
         return
       }
-      await enqueueTabEdit(t.id, () => applyDocumentText(t, remote))
+      // 入队到执行之间仍可能发生编辑。只忽略本次下载自己的队尾。
+      let applied = false
+      const download = enqueueTabEdit(t.id, async () => {
+        let cancelled = false
+        const valid = () => {
+          const pending = editTail.get(t.id) !== ownTail
+          cancelled = !tabs.includes(t) || !canApplyDownload(t, rev, path, pending)
+          return !cancelled
+        }
+        if (!valid()) return
+        try {
+          await applyDocumentText(t, remote, undefined, valid)
+          applied = true
+        } catch (error) {
+          if (!cancelled) throw error
+        }
+      })
+      const ownTail = editTail.get(t.id)
+      await download
+      if (!applied || !tabs.includes(t) || t.path !== path || editTail.has(t.id)) {
+        renderStats('同步期间文档已变化，已保留本地内容，请重新同步')
+        return
+      }
       if (!(await saveTab(t, false, remote))) {
         renderStats('远端版本已进入编辑器，保存或同步记录尚未确认，请检查后再同步')
         return

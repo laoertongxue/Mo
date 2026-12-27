@@ -1,0 +1,44 @@
+#export-panel .settings-box {
+  max-height: 90vh;
+  overflow: auto;
+}
+#export-panel .export-options {
+  display: grid;
+  gap: 4px;
+  margin-top: 10px;
+}
+#export-panel .export-options button {
+  display: grid;
+  grid-template-columns: 6em 1fr;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 10px;
+  text-align: left;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+#export-panel .export-options button:is(:hover, :focus-visible) {
+  background: var(--code-bg);
+  border-color: var(--border);
+  color: var(--accent);
+}
+#export-panel .export-options span {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg-dim);
+}
+#export-panel .export-close {
+  display: block;
+  margin: 10px 0 0 auto;
+  padding: 5px 12px;
+  color: var(--fg);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}

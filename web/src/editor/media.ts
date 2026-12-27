@@ -1,9 +1,10 @@
+import { blobToDataUrl } from '../export-html'
 import { selection, editorState, enqueueTabEdit } from './session'
 import { blockMeta, eolOf } from './block-source'
 import { proxy } from './instance'
 import { configState } from '../settings/preferences'
 import { renderStats, reportFailure } from '../app/status'
-import { ensureWikiNotes } from './completion'
+import { ensureWikiNotes, invalidateWikiNotes } from './completion'
 import { openDoc } from '../documents/open'
 import { tid, cur, docState, tabs } from '../documents/session'
 import { markImageFail } from './images'
@@ -52,21 +53,45 @@ const imgBytes = new Map<string, Uint8Array<ArrayBuffer>>()
 export async function openWikilink(title: string): Promise<void> {
   const q = title.trim()
   if (!q) return
-  if (!configState.settings.notes_root) {
+  const root = configState.settings.notes_root
+  if (!root) {
     renderStats('还没有笔记库。选择一个文件夹后，才能打开双链。')
     return
   }
-  const notes = await ensureWikiNotes()
-  const lower = q.toLowerCase()
-  const hit =
-    notes.find((n) => n.title.toLowerCase() === lower) ||
-    notes.find((n) => (n.path.split(/[\\/]/).pop() || '').replace(/\.md$/i, '').toLowerCase() === lower) ||
-    notes.find((n) => n.title.toLowerCase().includes(lower))
-  if (!hit?.path) {
-    renderStats(`未找到笔记「${q}」`)
+  const retry = {
+    label: '重试',
+    run: () => {
+      if (root !== configState.settings.notes_root) return
+      invalidateWikiNotes(root)
+      return openWikilink(q)
+    },
+  }
+  let notes
+  try {
+    notes = await ensureWikiNotes(true)
+  } catch {
+    if (root === configState.settings.notes_root) reportFailure('无法读取笔记库，请检查文件夹权限', retry)
     return
   }
-  await openDoc(hit.path, true)
+  if (root !== configState.settings.notes_root) return
+  const lower = q.toLowerCase()
+  const titles = notes.filter(n => n.title.trim().toLowerCase() === lower)
+  const hits = titles.length ? titles : notes.filter(n =>
+    (n.path.split(/[\\/]/).pop() || '').replace(/\.md$/i, '').toLowerCase() === lower)
+  if (hits.length > 1) {
+    reportFailure(`有多篇同名笔记「${q}」，请在笔记库中选择`)
+    return
+  }
+  const hit = hits[0]
+  if (!hit?.path) {
+    reportFailure(`未找到笔记「${q}」，请检查双链标题`, retry)
+    return
+  }
+  try {
+    await openDoc(hit.path, true)
+  } catch {
+    if (root === configState.settings.notes_root) reportFailure(`无法打开「${q}」，请检查文件是否可用`, retry)
+  }
 }
 
 export async function resolveLocalImages(el: HTMLElement, index?: number): Promise<void> {
@@ -103,6 +128,16 @@ export async function resolveLocalImages(el: HTMLElement, index?: number): Promi
         imgBytes.set(key, bytes)
       }
       if (tab !== docState.curId || !img.isConnected) continue
+      // 发布包的 CSP 不允许 fetch(blob:)，导出时直接嵌入已读到的本地图片。
+      if (el.classList.contains('md-export-stage')) {
+        const ext = src.split('.').pop()?.toLowerCase() ?? ''
+        const mime: Record<string, string> = {
+          jpg: 'jpeg', jpeg: 'jpeg', png: 'png', gif: 'gif', webp: 'webp', avif: 'avif',
+          bmp: 'bmp', svg: 'svg+xml', tif: 'tiff', tiff: 'tiff', ico: 'x-icon',
+        }
+        img.src = await blobToDataUrl(new Blob([bytes], { type: 'image/' + (mime[ext] || 'png') }))
+        continue
+      }
       const url = URL.createObjectURL(new Blob([bytes]))
       img.dataset.blob = url
       img.src = url

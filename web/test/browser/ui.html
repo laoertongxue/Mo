@@ -82,6 +82,20 @@ async function main() {
     ok('stable outline reuses buttons', firstRow === dock.el.querySelector('.outline-row'))
     dock.setCurrent(1)
     ok('outline backwards clears previous', current().length === 1 && current()[0] === firstRow)
+    document.body.append(dock.el)
+    dock.setOpen(true)
+    dock.el.style.cssText = 'display:flex!important;position:fixed;top:10px;right:0;height:300px'
+    dock.setCurrent(5120)
+    const outlineList = dock.el.querySelector('.outline-list')
+    ok('long outline follows current chapter', outlineList.scrollTop > 0 && current()[0].tabIndex === 0)
+    current()[0].focus()
+    const outlineKey = key => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles:true }))
+    outlineKey('Home')
+    outlineKey('ArrowDown')
+    ok('outline navigation does not activate early', document.activeElement.textContent === '标题1' && current()[0].textContent === '标题1023')
+    outlineKey('End')
+    ok('outline End reaches last row', document.activeElement.textContent === '标题1027')
+    dock.el.remove()
     dock.setItems([{ level: 1, block: 0, text: '新稿' }])
     dock.setCurrent(0)
     ok('outline reset after document change', current()[0]?.textContent === '新稿')
@@ -301,7 +315,11 @@ async function main() {
   document.body.append(narrow)
   await frame()
   const group=welcome.querySelector('.welcome-actions')
-  ok('short window keeps all three actions intact',group.clientHeight>=group.scrollHeight-1 && group.clientHeight>110 && group.children.length===3)
+  ok('short window keeps all four actions intact', group.clientHeight >= group.scrollHeight - 1 &&
+    group.clientHeight >= 176 && [...group.children].map(b => b.dataset.welcome).join() === 'new,open,sample,folder')
+  ok('minimal welcome header', welcome.querySelector('h1').textContent === '墨' &&
+    welcome.querySelector('header p').textContent === '墨落纸上，文现眼前。' &&
+    !welcome.querySelector('svg, .welcome-mark, .welcome-tip, .welcome-side'))
   narrow.remove()
 
   // ---- DOM 级布局回归：任务列表、状态栏空槽、dock ----
@@ -445,12 +463,96 @@ async function main() {
   ok('context menu Esc closes + restores focus', !ctx.visible && document.activeElement === ctxTrigger)
   ctx.el.remove(); ctxTrigger.remove()
 
-  // 搜索命中行是按钮
-  const sp = createSearchPanel({ onQuery() {}, onClose() {}, onPrev() {}, onNext() {}, onReplace() {}, onReplaceAll() {} })
-  document.body.appendChild(sp.el)
-  sp.setResults([{ title: '命中', detail: '行 1', onPick() {} }], 1)
-  ok('search result rows are buttons', document.querySelector('#search-panel .panel-row')?.tagName === 'BUTTON')
-  sp.el.remove()
+  // 命令面板与快速跳转共用列表，异步追加大纲不能改变 Enter 的目标。
+  {
+    const { createCommandPalette } = await import('/src/ui/command-palette.ts')
+    const key = (el, key, shiftKey = false) =>
+      el.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }))
+    let ran = ''
+    const items = ['甲', '乙', '丙'].map(id => ({ id, label: id, group: '命令', run: () => { ran = id } }))
+    const palette = createCommandPalette(items.slice(0, 2))
+    document.body.appendChild(palette.el)
+    trigger.focus()
+    palette.open()
+    const input = palette.el.querySelector('input')
+    const selected = () => document.getElementById(input.getAttribute('aria-activedescendant'))
+    ok('palette combobox controls list', input.role === 'combobox' &&
+      document.getElementById(input.getAttribute('aria-controls'))?.role === 'listbox' &&
+      input.getAttribute('aria-expanded') === 'true' && selected()?.textContent === '甲')
+    const first = selected()
+    key(input, 'ArrowDown')
+    ok('arrows update existing options', first.getAttribute('aria-selected') === 'false' &&
+      selected()?.textContent === '乙' && palette.el.querySelectorAll('[aria-selected=true]').length === 1)
+    palette.setCommands([items[2], ...items.slice(0, 2)])
+    ok('palette refresh keeps selection and typing focus', selected()?.textContent === '乙' &&
+      !key(input, 'Tab') && !key(input, 'Tab', true) && document.activeElement === input)
+    key(input, 'Enter')
+    ok('Enter runs preserved command and returns focus', ran === '乙' && !palette.visible &&
+      input.getAttribute('aria-expanded') === 'false' && document.activeElement === trigger)
+    palette.open('快速跳转')
+    input.value = '不存在'
+    input.dispatchEvent(new Event('input'))
+    key(input, 'ArrowDown')
+    key(input, 'Enter')
+    ok('empty navigation has no stale target', palette.visible && !input.hasAttribute('aria-activedescendant') &&
+      palette.el.getAttribute('aria-label') === '快速跳转')
+    input.value = '甲'
+    input.dispatchEvent(new Event('input'))
+    ok('new filter selects first match', selected()?.textContent === '甲')
+    key(input, 'Escape')
+    ok('palette Escape restores trigger', !palette.visible && document.activeElement === trigger)
+    palette.open()
+    const outside = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    palette.el.dispatchEvent(outside)
+    ok('backdrop preserves restored focus', outside.defaultPrevented && !palette.visible && document.activeElement === trigger)
+    palette.open()
+    const option = palette.el.querySelector('.command-row')
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    option.dispatchEvent(down)
+    option.click()
+    ok('pointer runs clicked option and returns focus', down.defaultPrevented && ran === '丙' &&
+      !palette.visible && document.activeElement === trigger)
+    palette.el.remove()
+  }
+
+  // 查找结果、方向和关闭后的延迟查询。
+  {
+    let queries = 0
+    const steps = []
+    const sp = createSearchPanel({
+      onQuery() { queries++ }, onClose() { sp.close() }, onPrev() { steps.push(-1) },
+      onNext() { steps.push(1) }, onReplace() {}, onReplaceAll() {},
+    })
+    document.body.appendChild(sp.el)
+    sp.open()
+    const list = sp.el.querySelector('.panel-list')
+    // 用真实面板高度和足够的命中触发溢出，避免依赖临时内联高度。
+    const total = 80
+    sp.setResults(Array.from({ length: total + 1 }, (_, i) => ({
+      title: i === total ? '还有更多' : '命中', detail: String(i), onPick() {},
+    })), total)
+    ok('search result rows are buttons', list.firstChild.tagName === 'BUTTON')
+    sp.setCurrent(total - 1)
+    ok('current hit visible without stealing focus', list.scrollTop > 0 &&
+      list.children[total - 1].getBoundingClientRect().bottom <= list.getBoundingClientRect().bottom + 1 &&
+      document.activeElement === sp.input)
+    ok('overflow notice excluded from count', list.lastChild.disabled && sp.el.querySelector('[role=status]').textContent === `${total}/${total}`)
+    sp.setCurrent(0)
+    ok('wrapped result has unique current state', list.scrollTop === 0 &&
+      list.querySelectorAll('[aria-current=true]').length === 1 && list.firstChild.classList.contains('cur'))
+    for (const shiftKey of [false, true]) sp.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey }))
+    sp.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true }))
+    ok('search Enter directions and IME guard', steps.join() === '1,-1')
+    sp.input.dispatchEvent(new Event('input'))
+    const flag = sp.el.querySelector('[aria-pressed]')
+    ok('search flag keeps typing focus', !flag.dispatchEvent(new MouseEvent('mousedown', { cancelable: true })))
+    flag.click()
+    sp.input.dispatchEvent(new Event('input'))
+    sp.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await sleep(220)
+    ok('close cancels pending search', !sp.visible && queries === 1)
+    sp.el.remove()
+  }
 
   // 上传面板：中文状态、失败重试、关闭
   let retriedId = ''
@@ -479,6 +581,15 @@ async function main() {
   renderTabs(tabHost, many, 't11', () => {}, () => {})
   await frame()
   ok('current overflowing tab scrolls into view', tabHost.scrollLeft > 0, `scrollLeft=${tabHost.scrollLeft}`)
+  const original = tabHost.querySelector('.cur')
+  const mainTab = original.querySelector('.tab-main')
+  mainTab.focus()
+  renderTabs(tabHost, many.map(t => ({...t,dirty:true})), 't11', () => {}, () => {})
+  ok('autosave status preserves focused tab', original === tabHost.querySelector('.cur') &&
+    document.activeElement === mainTab && mainTab.getAttribute('aria-label').includes('未保存'))
+  renderTabs(tabHost, many, 't11', () => {}, () => {})
+  ok('saved tab removes only the dirty dot', mainTab === tabHost.querySelector('.cur .tab-main') &&
+    !mainTab.querySelector('.tab-dot') && !mainTab.getAttribute('aria-label').includes('未保存'))
   tabHost.remove()
 
   // 打印分页选择器命中真实类名

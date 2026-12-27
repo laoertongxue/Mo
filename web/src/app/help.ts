@@ -1,3 +1,6 @@
+import { availableChords, canPromote, readCommands, storeCommands } from '../command-preferences'
+import { openModal } from '../ui/modal'
+import { shortcutLabel } from '../shortcuts'
 import { proxy } from '../editor/instance'
 import type { CommandItem } from '../ui'
 import { invoke } from '@tauri-apps/api/core'
@@ -22,18 +25,25 @@ function showNote(title: string, body: HTMLElement): void {
   back.className = 'modal-back'
   const box = document.createElement('div')
   box.className = 'modal-box'
-  const h = document.createElement('p')
+  box.classList.add('tool-help')
+  box.setAttribute('aria-label', title)
+  const h = document.createElement('h2')
   h.textContent = title
   const close = document.createElement('button')
   close.type = 'button'
   close.textContent = '关闭'
-  close.onclick = () => back.remove()
+  const dismiss = () => {
+    back.remove()
+    dispose()
+  }
+  close.onclick = dismiss
   box.append(h, body, close)
   back.appendChild(box)
   back.addEventListener('click', (e) => {
-    if (e.target === back) back.remove()
+    if (e.target === back) dismiss()
   })
   document.body.appendChild(back)
+  const dispose = openModal(box, dismiss, body.querySelector('input') ?? close)
 }
 
 export async function showAbout(): Promise<void> {
@@ -45,10 +55,10 @@ export async function showAbout(): Promise<void> {
   }
   const body = document.createElement('div')
   const p = document.createElement('p')
-  p.textContent = `墨 ${ver} 是免费的所见即所得 Markdown 编辑器。文件仍是 Markdown。长文只排版屏幕上的块。可以导出 HTML、PDF、Word 和 PNG。发行签名情况请查看对应版本的发布说明。`
+  p.textContent = `墨 Mo ${ver} · 为中文写作设计的开源 Markdown 编辑器。文稿保存在本地，可在正文、源码和分栏视图间切换，并导出 PDF、Word、HTML 和 PNG。${ver.includes('-') ? '当前为预发布版，试用前请备份重要文稿。' : ''}`
   const a = document.createElement('button')
   a.type = 'button'
-  a.textContent = '打开 Releases'
+  a.textContent = '查看版本说明与下载'
   a.onclick = () => void openUrl('https://github.com/laoertongxue/Mo/releases')
   body.append(p, a)
   showNote('关于墨', body)
@@ -56,17 +66,135 @@ export async function showAbout(): Promise<void> {
 
 export function showShortcuts(baseCommands: CommandItem[]): void {
   const body = document.createElement('div')
-  // 快捷键表与命令面板/原生菜单同源（baseCommands 的 id/label/hint），不再手写 8 条。
-  const seen = new Set<string>()
-  for (const c of baseCommands) {
-    if (!c.hint) continue
-    const key = `${c.label}|${c.hint}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    const p = document.createElement('p')
-    p.textContent = `${c.label}  ${c.hint}`
-    body.appendChild(p)
+  const field = document.createElement('input')
+  field.type = 'search'
+  field.placeholder = '搜索操作或按键'
+  field.setAttribute('aria-label', field.placeholder)
+  const list = document.createElement('div')
+  list.className = 'shortcut-list'
+  list.tabIndex = 0
+  list.setAttribute('aria-label', '快捷键列表')
+  const prefs = readCommands(baseCommands)
+  const chords = availableChords(baseCommands)
+  const feedback = document.createElement('span')
+  feedback.role = 'status'
+  feedback.textContent = '☆ 置顶常用命令，点击键位可添加快捷键'
+  const clear = document.createElement('button')
+  clear.type = 'button'
+  clear.textContent = '清空最近'
+  clear.disabled = !prefs.recent.length
+  clear.onclick = () => {
+    if (!storeCommands({ ...prefs, recent: [] })) {
+      feedback.textContent = '无法保存偏好'
+      return
+    }
+    prefs.recent = []
+    clear.disabled = true
+    feedback.textContent = '已清空最近使用的命令'
   }
+  const line = document.createElement('div')
+  line.className = 'shortcut-options'
+  line.append(feedback, clear)
+  const groups = new Map<string, HTMLElement>()
+  const rows: { row: HTMLElement; text: string; id?: string }[] = []
+  function add(group: string, label: string, hint: string, id?: string) {
+    let section = groups.get(group)
+    if (!section) {
+      section = document.createElement('section')
+      const heading = document.createElement('h3')
+      heading.textContent = group
+      section.append(heading)
+      groups.set(group, section)
+      list.append(section)
+    }
+    const row = document.createElement('div')
+    const key = document.createElement('kbd')
+    key.textContent = hint
+    if (id && canPromote(id)) {
+      const pin = document.createElement('button')
+      pin.type = 'button'
+      pin.className = 'shortcut-pin'
+      pin.setAttribute('aria-label', '常用命令 · ' + label)
+      const paintPin = () => {
+        const pinned = prefs.pinned.includes(id)
+        pin.textContent = pinned ? '★' : '☆'
+        pin.setAttribute('aria-pressed', String(pinned))
+        pin.title = pinned ? '取消置顶' : '在命令面板置顶'
+      }
+      paintPin()
+      pin.onclick = () => {
+        const pinned = prefs.pinned.includes(id) ? prefs.pinned.filter(x => x !== id) : [...prefs.pinned, id]
+        if (pinned.length > 5) { feedback.textContent = '最多置顶 5 项，请先取消一项'; return }
+        if (!storeCommands({ ...prefs, pinned })) { feedback.textContent = '无法保存偏好'; return }
+        prefs.pinned = pinned
+        paintPin()
+        feedback.textContent = pinned.includes(id) ? '已在命令面板置顶' : '已取消置顶'
+      }
+      const assign = document.createElement('button')
+      assign.type = 'button'
+      assign.className = 'shortcut-assign'
+      assign.setAttribute('aria-label', '自定义快捷键 · ' + label)
+      const paintKey = () => {
+        assign.textContent = prefs.keys[id] ? shortcutLabel(prefs.keys[id]!) : hint || '添加'
+        assign.title = hint ? '原快捷键 ' + hint + ' 仍可用' : '添加快捷键'
+      }
+      paintKey()
+      assign.onclick = () => {
+        const select = document.createElement('select')
+        select.setAttribute('aria-label', '选择附加快捷键 · ' + label)
+        select.add(new Option(hint ? '默认 ' + hint : '未设置', ''))
+        const used = new Set(Object.values(prefs.keys))
+        for (const chord of chords) {
+          const option = new Option(shortcutLabel(chord), chord)
+          option.disabled = used.has(chord) && chord !== prefs.keys[id]
+          select.add(option)
+        }
+        select.value = prefs.keys[id] ?? ''
+        const finish = () => select.replaceWith(assign)
+        select.onblur = finish
+        select.onchange = () => {
+          const keys = { ...prefs.keys }
+          if (select.value) keys[id] = select.value
+          else delete keys[id]
+          if (storeCommands({ ...prefs, keys })) {
+            prefs.keys = keys
+            paintKey()
+            feedback.textContent = select.value ? '已添加，默认键位保留' : '已恢复默认'
+          } else feedback.textContent = '无法保存偏好'
+          finish()
+          assign.focus()
+        }
+        assign.replaceWith(select)
+        select.focus()
+      }
+      row.append(pin, label, assign)
+    } else row.append(label, key)
+    section.append(row)
+    rows.push({ row, id, text: [group, label, hint].join(' ').toLowerCase() })
+  }
+  // 系统剪贴板命令不通过命令面板执行。
+  for (const [label, key] of [['撤销','Z'], ['重做','Shift+Z'], ['剪切','X'], ['复制','C'], ['粘贴','V'], ['全选','A']] as const) {
+    add('编辑', label, shortcutLabel('CmdOrCtrl+' + key))
+  }
+  for (const c of baseCommands) {
+    if (c.hint || canPromote(c.id)) add(c.group, c.label, c.hint ?? '', c.id)
+  }
+  const empty = document.createElement('p')
+  empty.textContent = '没有匹配的快捷键'
+  empty.hidden = true
+  empty.setAttribute('role', 'status')
+  list.append(empty)
+  field.oninput = () => {
+    const query = field.value.trim().toLowerCase()
+    for (const { row, text, id } of rows) {
+      const custom = id && prefs.keys[id] ? shortcutLabel(prefs.keys[id]!).toLowerCase() : ''
+      row.hidden = !text.includes(query) && !custom.includes(query)
+    }
+    for (const section of groups.values()) section.hidden = !section.querySelector('div:not([hidden])')
+    empty.hidden = rows.some(({ row }) => !row.hidden)
+    list.scrollTop = 0
+  }
+  body.append(field, line, list)
   showNote('快捷键', body)
 }
 

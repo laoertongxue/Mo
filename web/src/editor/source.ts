@@ -1,5 +1,6 @@
-import { beginEmptyEdit, syncWholeSelection, activateBlock, editingSource, revealSourceOffset } from './actions'
+import { beginEmptyEdit, clearSpan, drawSpan, syncWholeSelection, activateBlock, editingSource, revealSourceOffset } from './actions'
 import {
+  selection,
   srcModeOn,
   setSourceVisible,
   takeMergeSeed,
@@ -22,12 +23,12 @@ import { syncSrcButtons } from '../app/layout'
 import { slashMenu, wikilinkMenu } from './completion'
 
 /** 源码模式：差分对着上一笔已确认的全文，成功后才改 srcRaw 和待保存。 */
-export async function commitSource(tab: string, value: string, reason: BurstReason = 'input') {
+export async function commitSource(tab: string, value: string, reason: BurstReason = 'input', caretAfter?: number) {
   const t = tabs.find((x) => x.id === tab)
   if (!t) return
   const baseRaw = t.fullRaw
   const baseNorm = normalizeSource(baseRaw)
-  const d = diff(baseNorm, value)
+  const d = diff(baseNorm, value, caretAfter)
   if (!d || isNoopEdit(baseNorm, d)) return
   const text = d.text.replace(/\n/g, eolOf(baseRaw))
   const start = normToRaw(baseRaw, d.start)
@@ -69,11 +70,37 @@ export const sourceState = {
 }
 /** 源码窗是否打开（纯源码或分栏左侧）。兼容旧判断。 */
 
-async function loadSourcePane(): Promise<void> {
+let viewVersion = 0
+let requestedView = 0
+
+// 两种编辑面共享的是原文 UTF-16 范围。代理框只持有一块，textarea 又把 CRLF 折为 LF。
+function bodyRange() {
+  const offset = (i: number) => i < 0 ? 0 : editorState.v.metaAt(i)?.u16_start ?? 0
+  const span = selection.spanSel
+  if (span) {
+    const anchor = offset(span.aBlock) + span.aRaw
+    const focus = offset(span.fBlock) + span.fRaw
+    return { pos: Math.min(anchor, focus), end: Math.max(anchor, focus),
+      direction: anchor > focus ? 'backward' as const : 'forward' as const }
+  }
+  const base = offset(editorState.activeBlock)
+  const ta = proxy.ta
+  if (ta.selectionStart !== ta.selectionEnd && ta.value === editorState.activeNorm) {
+    return {
+      pos: base + normToRaw(editorState.activeRaw, ta.selectionStart),
+      end: base + normToRaw(editorState.activeRaw, ta.selectionEnd),
+      direction: ta.selectionDirection,
+    }
+  }
+  const pos = base + editorState.caretRaw
+  return { pos, end: pos, direction: 'none' as const }
+}
+
+async function loadSourcePane(version: number): Promise<void> {
   const tab = tid()
   await editTail.get(tab)
   const raw = await invoke<string>('get_document_text', { tab })
-  if (docState.curId !== tab || !srcModeOn) return
+  if (version !== viewVersion || docState.curId !== tab || !srcModeOn) return
   sourceState.srcRaw = raw
   sourceState.srcNorm = normalizeSource(sourceState.srcRaw)
   const t = tabs.find((x) => x.id === tab)
@@ -82,42 +109,71 @@ async function loadSourcePane(): Promise<void> {
     t.whole = false
   }
   editorState.wholeDoc = false
+  if (editorState.viewMode === 'source') clearSpan()
   syncWholeSelection()
   srcMode.value = sourceState.srcNorm
 }
 
-async function leaveSourceOnlyState(): Promise<void> {
+async function leaveSourceOnlyState(version: number): Promise<void> {
   const tab = tid()
   const meta = await invoke<DocMeta>('doc_meta', { tab })
-  if (tab !== docState.curId) return
+  if (version !== viewVersion || tab !== docState.curId) return
   const t = cur()
   if (t) t.blocks = meta.blocks
   statusState.docCharsCache = -1
   if (meta.blocks.length === 0) {
     editorState.v.setBlocks([])
     await editorState.v.whenSettled()
+    if (version !== viewVersion || tab !== docState.curId) return
     beginEmptyEdit()
     return
   }
-  // 回到源码光标所在块，而不是把 activeBlock 留成 -1（否则打字全丢进代理框）。
-  const rawOff = normToRaw(sourceState.srcRaw, srcMode.selectionStart ?? 0)
-  let index = 0
-  for (let i = 0; i < meta.blocks.length; i++) {
-    if ((meta.blocks[i]?.u16_start ?? 0) <= rawOff) index = i
-    else break
+  const left = normToRaw(sourceState.srcRaw, srcMode.selectionStart)
+  const right = normToRaw(sourceState.srcRaw, srcMode.selectionEnd)
+  const direction = srcMode.selectionDirection
+  const backward = direction === 'backward'
+  const locate = (at: number) => {
+    let lo = 0, hi = meta.blocks.length
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >>> 1
+      if (meta.blocks[mid].u16_start <= at) lo = mid
+      else hi = mid
+    }
+    return { block: lo, raw: Math.max(0, at - meta.blocks[lo].u16_start) }
   }
-  const start = meta.blocks[index]?.u16_start ?? 0
-  scroller.scrollTop = scroller.scrollTop || 0 // no-op; keep scroll from previous view
+  const anchor = locate(backward ? right : left)
+  const focus = locate(backward ? left : right)
+  const index = focus.block
   editorState.v.setBlocks(meta.blocks)
   await editorState.v.scrollToBlock(index)
-  if (tab !== docState.curId) return
+  if (version !== viewVersion || tab !== docState.curId) return
   const src = await invoke<string | null>('get_block_source', { tab, index })
-  if (tab !== docState.curId) return
-  if (src !== null) await activateBlock(index, src, Math.max(0, Math.min(src.length, rawOff - start)))
-  else beginEmptyEdit()
+  if (version !== viewVersion || tab !== docState.curId) return
+  if (src === null) return beginEmptyEdit()
+  await activateBlock(index, src, Math.min(src.length, focus.raw))
+  if (version !== viewVersion || tab !== docState.curId || left === right || editorState.viewMode !== 'wysiwyg') return
+  if (left === 0 && right === sourceState.srcRaw.length) {
+    // 全文选区包含段间空行及文件末尾换行，不能压缩成首尾两块的可见范围。
+    editorState.wholeDoc = true
+    editorState.activeBlock = -1
+    editorState.activeRaw = sourceState.srcRaw
+    editorState.activeNorm = sourceState.srcNorm
+    editorState.caretRaw = backward ? left : right
+    if (t) t.whole = true
+    proxy.setValue(sourceState.srcNorm, 0)
+    proxy.ta.setSelectionRange(0, sourceState.srcNorm.length, direction)
+    syncWholeSelection()
+  } else if (anchor.block === focus.block) {
+    const base = meta.blocks[index].u16_start
+    proxy.ta.setSelectionRange(rawToNorm(src, left - base), rawToNorm(src, right - base), direction)
+  } else {
+    selection.spanSel = { aBlock: anchor.block, aRaw: anchor.raw, fBlock: focus.block, fRaw: focus.raw }
+  }
+  void drawSpan()
 }
 
 export async function setViewMode(mode: ViewMode): Promise<void> {
+  const request = ++requestedView
   const prev = editorState.viewMode
   if (mode === prev) {
     syncSrcButtons()
@@ -126,11 +182,17 @@ export async function setViewMode(mode: ViewMode): Promise<void> {
   if (proxy.ime.isComposing || editorState.srcComposing) return
   const tab = docState.curId
   const fromSource = editingSource() || (editorState.viewMode === 'split' && editorState.splitLastSource)
-  await editTail.get(tab)
-  if (tab !== docState.curId || prev !== editorState.viewMode) return
-  const pos = fromSource
-    ? normToRaw(sourceState.srcRaw, srcMode.selectionStart)
-    : (editorState.v.metaAt(editorState.activeBlock)?.u16_start ?? 0) + editorState.caretRaw
+  do {
+    await editTail.get(tab)
+    if (request !== requestedView || tab !== docState.curId || prev !== editorState.viewMode ||
+        proxy.ime.isComposing || editorState.srcComposing) return
+  } while (editTail.has(tab))
+  const version = ++viewVersion
+  const { pos, end, direction } = fromSource ? {
+    pos: normToRaw(sourceState.srcRaw, srcMode.selectionStart),
+    end: normToRaw(sourceState.srcRaw, srcMode.selectionEnd),
+    direction: srcMode.selectionDirection,
+  } : bodyRange()
   const percent = scroller.scrollTop / Math.max(1, scroller.scrollHeight - scroller.clientHeight)
   editorState.viewMode = mode
   setSourceVisible(mode !== 'wysiwyg')
@@ -139,33 +201,40 @@ export async function setViewMode(mode: ViewMode): Promise<void> {
   wikilinkMenu.hide()
 
   if (srcModeOn) {
-    await loadSourcePane()
-    if (tab !== docState.curId || mode !== editorState.viewMode) return
+    await loadSourcePane(version)
+    if (version !== viewVersion || tab !== docState.curId || mode !== editorState.viewMode) return
     const at = rawToNorm(sourceState.srcRaw, pos)
-    srcMode.setSelectionRange(at, at)
+    if (mode === 'source') revealSourceOffset(at)
+    srcMode.setSelectionRange(at, rawToNorm(sourceState.srcRaw, end), direction)
     if (!fromSource) srcMode.scrollTop = percent * Math.max(0, srcMode.scrollHeight - srcMode.clientHeight)
   }
   if (mode === 'source') {
-    revealSourceOffset(rawToNorm(sourceState.srcRaw, pos))
     updateDocInfo()
     return
   }
 
   if (mode === 'split') {
-    if (prev === 'source') await leaveSourceOnlyState()
+    if (prev === 'source') {
+      await leaveSourceOnlyState(version)
+      if (version !== viewVersion || tab !== docState.curId || mode !== editorState.viewMode) return
+      srcMode.focus({ preventScroll: true })
+      editorState.splitLastSource = true
+    }
     updateDocInfo()
     requestAnimationFrame(() => editorState.v?.update())
     return
   }
 
   // wysiwyg
-  if (fromSource) await leaveSourceOnlyState()
+  if (fromSource) await leaveSourceOnlyState(version)
   else if (prev === 'split') {
     // 分栏里可能改过源码：块表已由 applyEdit 更新，只需清掉源码窗焦点态
     statusState.docCharsCache = -1
   }
+  if (version !== viewVersion || tab !== docState.curId) return
   updateDocInfo()
   requestAnimationFrame(() => {
+    if (version !== viewVersion || tab !== docState.curId) return
     editorState.v?.update()
     proxy.ta.focus({ preventScroll: true })
   })

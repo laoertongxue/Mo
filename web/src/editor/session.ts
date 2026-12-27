@@ -3,7 +3,11 @@ import type { Virtualizer } from '../virtual'
 
 export type ViewMode = 'wysiwyg' | 'source' | 'split'
 
+type HistoryVisit = { id: string; pending: boolean }
+
 class EditorState {
+  historyVisit?: HistoryVisit
+  dispatchVisit?: HistoryVisit | null
   viewMode: ViewMode = 'wysiwyg'
   srcComposing = false
   splitLastSource = false
@@ -33,7 +37,19 @@ export let editInflight = 0
 export function enqueueTabEdit(tab: string, job: () => Promise<void>): Promise<void> {
   const prev = editTail.get(tab) ?? Promise.resolve()
   editInflight++
-  const run = prev.then(job, job).finally(() => {
+  // 入队时固定本次访问。即使甲→乙→甲，旧队列也不能消费新访问的首笔。
+  const visit = editorState.historyVisit
+  const dispatch = () => {
+    const previous = editorState.dispatchVisit
+    editorState.dispatchVisit = visit?.id === tab ? visit : null
+    try {
+      // commitInput / commitSource 均在第一次 await 前取标记，不跨 IPC 持有上下文。
+      return job()
+    } finally {
+      editorState.dispatchVisit = previous
+    }
+  }
+  const run = prev.then(dispatch, dispatch).finally(() => {
     editInflight = Math.max(0, editInflight - 1)
   })
   // 已结束的队列不再标记为在途。较早的任务不能移除后续输入。
@@ -52,16 +68,19 @@ export function enqueueTabEdit(tab: string, job: () => Promise<void>): Promise<v
  * `merge=false` 断旧链 + 本次单字作为新链首帧，后续 `c`+`d`+`e` 仍并成一帧 `cde`。
  * 只有目标标签还有未闭合的合并链时才 seed（新标签/刚 IME 确认/刚撤销后没有链，不必特殊处理）。
  */
-let mergeSeedNext = false
 export const mergeOpenTabs = new Set<string>()
 export function takeMergeSeed(): boolean {
-  const v = mergeSeedNext
-  mergeSeedNext = false
-  return v
+  const visit = editorState.dispatchVisit === undefined ? editorState.historyVisit : editorState.dispatchVisit
+  if (!visit?.pending) return false
+  visit.pending = false
+  // 到本笔执行时，切走前的输入才保证已经落地。
+  const { id } = visit
+  const mergeSeedNext = mergeOpenTabs.has(id)
+  return mergeSeedNext
 }
 
 export function seedTabHistory(id: string) {
-  mergeSeedNext = mergeOpenTabs.has(id)
+  editorState.historyVisit = { id, pending: true }
 }
 
 export const selection = {

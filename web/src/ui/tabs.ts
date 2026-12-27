@@ -15,24 +15,29 @@ export function renderTabs(
   onClose: (id: string) => void,
 ): void {
   const hadFocus = host.contains(document.activeElement)
-  host.textContent = ''
+  const existing = new Map([...host.querySelectorAll<HTMLElement>('.tab')].map(el => [el.dataset.tab, el]))
+  const previousId = host.querySelector<HTMLElement>('.tab.cur')?.dataset.tab
   tabs.forEach((t, idx) => {
-    const el = document.createElement('div')
+    const el = existing.get(t.id) ?? document.createElement('div')
+    existing.delete(t.id)
     el.className = 'tab' + (t.id === curId ? ' cur' : '')
     el.dataset.tab = t.id
     el.title = t.title + (t.dirty ? ' · 有未保存的修改' : '')
 
-    const main = document.createElement('button')
+    const main = el.querySelector<HTMLButtonElement>('.tab-main') ?? document.createElement('button')
     main.type = 'button'
     main.className = 'tab-main'
     main.setAttribute('role', 'tab')
     main.setAttribute('aria-selected', t.id === curId ? 'true' : 'false')
     main.tabIndex = t.id === curId ? 0 : -1
-    const name = document.createElement('span')
+    main.setAttribute('aria-label', el.title)
+    const name = main.querySelector<HTMLElement>('.tab-name') ?? document.createElement('span')
     name.className = 'tab-name'
-    name.textContent = t.title
-    main.appendChild(name)
-    if (t.dirty) {
+    if (name.textContent !== t.title) name.textContent = t.title
+    if (!name.parentElement) main.appendChild(name)
+    const existingDot = main.querySelector('.tab-dot')
+    if (!t.dirty) existingDot?.remove()
+    if (t.dirty && !existingDot) {
       const dot = document.createElement('span')
       dot.className = 'tab-dot'
       dot.title = '有未保存的修改'
@@ -60,7 +65,7 @@ export function renderTabs(
       }
     }
 
-    const x = document.createElement('button')
+    const x = el.querySelector<HTMLButtonElement>('.tab-x') ?? document.createElement('button')
     x.type = 'button'
     x.className = 'tab-x'
     x.textContent = '×'
@@ -71,15 +76,15 @@ export function renderTabs(
       e.stopPropagation()
       onClose(t.id)
     }
-    el.appendChild(main)
-    el.appendChild(x)
-    host.appendChild(el)
+    if (!main.parentElement) el.append(main, x)
+    if (host.children[idx] !== el) host.insertBefore(el, host.children[idx] ?? null)
   })
+  for (const el of existing.values()) el.remove()
   // 标签会横向溢出且滚动条被隐藏：重绘后把当前标签滚进可视区，键盘切换才看得见。
   const curTab = host.querySelector<HTMLElement>('.tab.cur') ?? host.querySelector<HTMLElement>('.tab')
   curTab?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
   // 键盘/点击切换后标签 DOM 会重绘：把焦点交还当前标签，避免掉回 body。
-  if (hadFocus) {
+  if (hadFocus && (previousId !== curId || !host.contains(document.activeElement))) {
     curTab?.querySelector<HTMLElement>('.tab-main')?.focus({ preventScroll: true })
   }
 }

@@ -1,3 +1,5 @@
+import { library } from '/src/library/sidebar.ts'
+import { trashCurrentFile } from '/src/documents/history.ts'
 import { connectActions, requireActions } from '/src/app/connect.ts'
 import * as actions from '/src/editor/actions.ts'
 import { selection, editorState } from '/src/editor/session.ts'
@@ -15,7 +17,7 @@ import { handleEnter } from '/src/editor/keyboard.ts'
 import { runInline } from '/src/editor/formatting.ts'
 import { setViewMode } from '/src/editor/source.ts'
 import { tidyDocument, insertDiagram, editDiagram, changeTextSize } from '/src/editor/writing-actions.ts'
-import { openNavigator, commandPalette } from '/src/app/palette.ts'
+import { baseCommands, openNavigator, commandPalette } from '/src/app/palette.ts'
 import { showCard, phonePreview } from '/src/export/preview.ts'
 import { applySlashCommand } from '/src/editor/completion.ts'
 import { diagrams } from '/src/writing.ts'
@@ -27,6 +29,14 @@ import { closeTab, gotoTab } from '/src/documents/tabs.ts'
 import { configState } from '/src/settings/preferences.ts'
 import { toggleSidebar } from '/src/app/sidebar.ts'
 import { openSettings, settingsPanel } from '/src/settings/controller.ts'
+import { historyPanel, trashPanel, openHistory } from '/src/documents/history.ts'
+import { fillWelcomeRecent } from '/src/documents/recent.ts'
+import { searchState, searchPanel, openSearch, closeSearchPanel } from '/src/editor/search.ts'
+import { ctxMenu, showEditorContextMenu } from '/src/editor/context-menu.ts'
+import { uploadPanel } from '/src/sync/uploads.ts'
+import { readingPanel } from '/src/settings/reading-panel.ts'
+import { preparePrintStage, exportDocumentPng, openExport, exportPanel } from '/src/export/document.ts'
+import { stageDocumentHtml } from '/src/export-html.ts'
 import { renderDiagrams } from '/src/render-diagram.ts'
 import { saveTab } from '/src/documents/save.ts'
 
@@ -46,6 +56,8 @@ export async function runWritingTests(testDocument, pagedDocument) {
     const t = cur(),
       tab = t.id
     if (t.path !== testDocument) throw Error('bad path')
+    ck(document.activeElement === proxy.ta && editorState.activeBlock === 0,
+      'nonempty startup accepts IME input without an extra click')
     const read = () => invoke('get_document_text', { tab })
     const seed = '中文ABC,测试中文\n\n第二段文本\n\n```js\n中文A,中文\n```\n\n[中文ABC](https://demo.test)\n\n最后段'
     const activate = async (i = 0, pos = 0) => {
@@ -58,7 +70,285 @@ export async function runWritingTests(testDocument, pagedDocument) {
       await editorState.v.whenSettled()
       await activate()
     }
+    // 只读状态、Esc 和当前标签切换都不应提前构造低频面板。
+    const lazyPanels = [settingsPanel, readingPanel, searchPanel, exportPanel, historyPanel,
+      trashPanel, uploadPanel, commandPalette, ctxMenu]
+    const cold = () => lazyPanels.every(panel => !panel.visible && !panel.current)
+    ck(cold(), 'cold start leaves nine panels unallocated')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await gotoTab(tab)
+    ck(cold() && !modalLayerOpen(), 'passive panel checks and tab refresh stay lazy')
+    const escapePanel = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await openSearch()
+    ck(searchPanel.visible && document.activeElement === searchPanel.get().input, 'first search focuses field')
+    const field = searchPanel.get().input
+    field.value = '原生'
+    const pendingQuery = openSearch()
+    field.value = '新关键词'
+    field.dispatchEvent(new Event('input'))
+    await pendingQuery
+    ck(!searchState.searchBind && !searchState.searchHits.length, 'discard stale query during debounce')
+    field.value = '原生'
+    const closingQuery = openSearch()
+    closeSearchPanel()
+    await closingQuery
+    ck(!searchState.searchBind && !searchState.searchHits.length, 'discard query after closing search')
+    field.value = ''
+    await openExport()
+    ck(exportPanel.visible, 'first export opens dialog')
+    ck([...exportPanel.get().el.querySelectorAll('.export-options strong')].map(el => el.textContent).join() ===
+      '导出 HTML,导出 PDF,导出 PNG,导出 Word', 'four export formats share one picker')
+    escapePanel()
+    ck(!exportPanel.visible && !settingsPanel.current, 'escape closes export without creating settings')
+    await openHistory()
+    ck(historyPanel.visible, 'first history opens dialog')
+    historyPanel.get().close()
+    trashPanel.get().show()
+    ck(trashPanel.visible, 'first trash opens dialog')
+    trashPanel.get().close()
+    uploadPanel.get().setTasks([{ name: '本地验证', state: 'queued', progress: 0 }])
+    ck(uploadPanel.visible && uploadPanel.get().el.innerText.includes('本地验证'), 'first upload status shows local queue')
+    uploadPanel.get().setTasks([])
+    showEditorContextMenu(100, 100, editorState.v.nodeAt(0))
+    ck(ctxMenu.visible, 'first context menu opens')
+    ctxMenu.get().hide()
+    readingPanel.get().show()
+    ck(readingPanel.visible, 'reading popover can still mount')
+    readingPanel.get().close()
+    await openSettings('appearance')
+    ck(settingsPanel.visible && modalLayerOpen(), 'settings first use blocks editor shortcuts')
+    const settingsSearch = settingsPanel.get().el.querySelector('.settings-search')
+    settingsSearch.value = '自动保存'
+    settingsSearch.dispatchEvent(new Event('input'))
+    const settingsHit = settingsPanel.get().el.querySelector('.settings-result')
+    settingsHit?.click()
+    ck(settingsHit?.textContent.includes('自动保存') && document.activeElement.tagName === 'SELECT', 'settings search jumps to autosave')
+    settingsPanel.get().requestClose()
+    await openNavigator()
+    ck(commandPalette.visible, 'first quick navigation opens')
+    commandPalette.get().close()
+    ck(lazyPanels.every(slot => slot.current && slot.current === slot.get() &&
+      document.querySelectorAll('#' + slot.get().el.id).length === 1 && !slot.visible),
+      'all nine panels close and reuse exactly one mounted instance')
+    await wait(120)
+    {
+      const menu = document.querySelector('#more-menu')
+      const trigger = document.querySelector('#icon-more')
+      const sendKey = (el, key, isComposing = false) =>
+        el.dispatchEvent(new KeyboardEvent('keydown', { key, isComposing, cancelable: true, bubbles: true }))
+      const ids = new Set(baseCommands.map(c => c.id))
+      ck(ids.size === baseCommands.length && [...menu.querySelectorAll('[data-cmd]')].every(b => ids.has(b.dataset.cmd)), 'all More tools have unique palette commands')
+      trigger.focus()
+      sendKey(trigger, 'ArrowUp')
+      await wait(80)
+      ck(document.activeElement === menu.lastElementChild, 'More opens at last command with ArrowUp')
+      sendKey(document.activeElement, 'Escape')
+      ck(menu.hidden && document.activeElement === trigger && trigger.getAttribute('aria-expanded') === 'false', 'More Escape restores trigger')
+      trigger.click()
+      menu.querySelector('[data-cmd="find"]').click()
+      await wait(60)
+      ck(menu.hidden && searchPanel.visible && document.activeElement === searchPanel.get().input, 'More opens find without late focus theft')
+      closeSearchPanel()
+      const originalNotes = library.getNotes()
+      library.setNotes(Array.from({ length: 65 }, (_, i) => ({
+        title: '临时笔记' + i, path: '/temporary/note' + i + '.md', preview: '', modified_ms: 0, tags: [], starred: false,
+      })))
+      trigger.click()
+      menu.querySelector('[data-cmd="command-palette"]').click()
+      ck(commandPalette.visible && menu.hidden, 'More opens command palette')
+      const paletteInput = commandPalette.get().el.querySelector('input')
+      paletteInput.value = '临时笔记64'
+      paletteInput.dispatchEvent(new Event('input'))
+      await wait(90)
+      ck(commandPalette.get().el.querySelector('.active')?.textContent.includes('临时笔记64'), 'palette finds note beyond first forty after outline refresh')
+      commandPalette.get().close()
+      library.setNotes(originalNotes)
+      baseCommands.find(c => c.id === 'shortcuts').run()
+      const help = document.querySelector('.tool-help')
+      const filter = help.querySelector('input')
+      const list = help.querySelector('.shortcut-list')
+      ck(document.activeElement === filter && list.scrollHeight > list.clientHeight &&
+        help.getBoundingClientRect().bottom <= innerHeight, 'shortcut help fits viewport and scrolls')
+      const shortcutStore = 'mo-command-prefs-v1'
+      const prior = localStorage.getItem(shortcutStore)
+      const findAssign = list.querySelector('[aria-label="自定义快捷键 · 查找 / 替换"]')
+      findAssign.parentElement.querySelector('.shortcut-pin').click()
+      findAssign.click()
+      const picker = list.querySelector('select')
+      picker.value = 'CmdOrCtrl+Shift+U'
+      picker.dispatchEvent(new Event('change'))
+      ck(JSON.parse(localStorage.getItem(shortcutStore)).keys.find === 'CmdOrCtrl+Shift+U', 'custom binding persists')
+      filter.value = '撤销'
+      filter.dispatchEvent(new Event('input'))
+      ck(list.querySelectorAll('section > div:not([hidden])').length === 1, 'filter native undo shortcut')
+      sendKey(filter, 'Escape', true)
+      ck(help.isConnected, 'composing Escape does not dismiss shortcut help')
+      sendKey(filter, 'Escape')
+      ck(!help.isConnected && !modalLayerOpen(), 'shortcut help closes cleanly')
+      proxy.ta.focus()
+      proxy.ta.dispatchEvent(new KeyboardEvent('keydown', {key:'U', code:'KeyU', shiftKey:true, metaKey:true, bubbles:true, cancelable:true}))
+      ck(searchPanel.visible && JSON.parse(localStorage.getItem(shortcutStore)).recent.includes('find'), 'custom shortcut dispatch and recent command')
+      closeSearchPanel()
+      baseCommands.find(c => c.id === 'command-palette').run()
+      ck(commandPalette.get().el.querySelector('.command-group').textContent === '常用' &&
+        commandPalette.get().el.querySelector('.active').textContent.includes('查找'), 'pinned action comes first without duplicates')
+      commandPalette.get().close()
+      if (prior == null) localStorage.removeItem(shortcutStore)
+      else localStorage.setItem(shortcutStore, prior)
+      baseCommands.find(c => c.id === 'edit-tags').run()
+      await wait(120)
+      const tagInput = document.querySelector('.settings-tag-input')
+      ck(!!tagInput && document.activeElement === tagInput, 'edit tags focuses tag field')
+      tagInput.value = 'zhong'
+      sendKey(tagInput, 'Enter', true)
+      ck(tagInput.isConnected && tagInput.value === 'zhong', 'tag composition does not create premature chip')
+      settingsPanel.get().requestClose()
+      const removal = trashCurrentFile()
+      const originalPath = t.path
+      try {
+        t.path = originalPath + '.renamed'
+        document.querySelector('.modal-back .modal-actions button:last-child').click()
+        await removal
+      } finally {
+        t.path = originalPath
+      }
+      ck(cur() === t && !!(await read()) && !modalLayerOpen(), 'trash dialog rejects a renamed target')
+      proxy.ta.focus()
+    }
+    // 图表仍在正文的预挂载区，但要等滚近才加载。用实际窗口高度选块，兼容不同屏幕。
+    const scroller = document.querySelector('#scroller')
+    const column = document.querySelector('#content')
+    const mainpane = document.querySelector('#mainpane')
+    ck(getComputedStyle(scroller).backgroundColor === 'rgba(0, 0, 0, 0)' &&
+      getComputedStyle(mainpane).backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+      getComputedStyle(scroller).overflowY === 'auto', 'one opaque editor background and native scrolling')
+    const wrapSource = '春天的河岸'.repeat(36) + '\n\n末行'
+    await reset(wrapSource)
+    const originalWidth = column.clientWidth
+    const outsideHeight = editorState.v.nodeAt(0).offsetHeight
+    const sized = () => editorState.v.blockFrame(0).height === editorState.v.nodeAt(0).offsetHeight &&
+      editorState.v.blockFrame(1).top === editorState.v.nodeAt(0).offsetHeight
+    try {
+      scroller.style.maxWidth = Math.floor(originalWidth * 0.65) + 'px'
+      for (let n = 0; n < 50 && !(sized() && editorState.v.nodeAt(0).offsetHeight > outsideHeight); n++) await wait(40)
+      ck(sized() && column.clientWidth < originalWidth && editorState.v.nodeAt(0).offsetHeight > outsideHeight,
+        'live narrow column reflows following paragraph')
+    } finally { scroller.style.removeProperty('max-width') }
+    for (let n = 0; n < 50 && !(sized() && column.clientWidth === originalWidth); n++) await wait(40)
+    ck(sized() && column.clientWidth === originalWidth && (await read()) === wrapSource, 'restore column without text changes')
+    const topbar = document.getElementById('topbar')
+    const shelfHead = document.getElementById('shelf-head')
+    ck(document.documentElement.dataset.platform === 'macos' &&
+      getComputedStyle(topbar).height === '50px' && getComputedStyle(shelfHead).paddingTop === '40px',
+      'macOS native title and shelf use final geometry')
+    ck([topbar, shelfHead].every(el => getComputedStyle(el).transitionProperty === 'none'),
+      'macOS launch geometry never transitions')
+    const rows = Array.from({ length: 100 }, (_, i) => '第' + i + '段 · 江面')
+    await reset(rows.join('\n\n'))
+    const edge = scroller.getBoundingClientRect().bottom
+    const index = rows.findIndex((_, i) => editorState.v.nodeAt(i)?.getBoundingClientRect().top > edge + 450)
+    if (index < 0) throw Error('no overscan candidate')
+    rows[index] = diagrams[0].text.trim()
+    const withDiagram = rows.join('\n\n')
+    await reset(withDiagram)
+    await wait(650)
+    const graphBlock = () => editorState.v.nodeAt(index)
+    const pendingGraph = () => graphBlock()?.querySelector('.md-mermaid-pending')
+    ck(pendingGraph()?.getBoundingClientRect().top > edge + 200 && !graphBlock()?.querySelector('svg'),
+      'offscreen Mermaid mounted without rendering')
+    const prep = await preparePrintStage()
+    try {
+      document.documentElement.dataset.nativePrint = '1'
+      try {
+        ck(prep.stage.offsetHeight > innerHeight && !!prep.stage.querySelector('.blk')?.offsetHeight &&
+          !document.querySelector('#docbar').offsetHeight, 'native print stage has visible content without app chrome')
+      } finally { delete document.documentElement.dataset.nativePrint }
+      const html = await stageDocumentHtml(prep.stage, '图表', 'A4', 'normal')
+      ck(!!prep.stage.querySelector('.md-mermaid svg') && html.includes('<svg') && html.includes('收到需求'),
+        'offscreen diagram in print stage and standalone HTML')
+    } finally { prep.cleanup() }
+    ck(!!pendingGraph() && (await read()) === withDiagram, 'export preserves pending editor and source')
+    await editorState.v.scrollToBlock(index)
+    for (let n = 0; n < 100 && !graphBlock()?.querySelector('.md-mermaid svg'); n++) await wait(50)
+    const svg = graphBlock()?.querySelector('.md-mermaid svg')
+    ck(!!svg && (await read()) === withDiagram, 'scroll to diagram renders original source')
+    const zoomGraph = graphBlock()?.querySelector('.diagram-zoom')
+    zoomGraph?.click()
+    ck(zoomGraph?.getAttribute('aria-pressed') === 'true' && editorState.viewMode === 'wysiwyg', 'zoom preview without switching view')
+    zoomGraph?.click()
+    ck(zoomGraph?.getAttribute('aria-pressed') === 'false' && (await read()) === withDiagram, 'restore diagram width preserves source')
+    svg?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+    const atChart = () => editorState.viewMode === 'split' && srcMode.value.slice(srcMode.selectionStart).startsWith('flowchart')
+    for (let n = 0; n < 50 && !atChart(); n++) await wait(40)
+    ck(atChart(), 'click lazy SVG enters split source at diagram')
+    const nodeStart = srcMode.value.indexOf('收到需求')
+    srcMode.setRangeText('收到新稿', nodeStart, nodeStart + 4, 'end')
+    srcMode.dispatchEvent(new InputEvent('input', { bubbles: true, data: '收到新稿', inputType: 'insertText' }))
+    await editorState.lastEdit
+    await editorState.v.scrollToBlock(index)
+    const updated = () => graphBlock()?.querySelector('.md-mermaid svg')?.textContent.includes('收到新稿')
+    for (let n = 0; n < 100 && !updated(); n++) await wait(50)
+    ck(updated() && (await read()) === withDiagram.replace('收到需求', '收到新稿'), 'edited diagram replaces old preview')
+    await doUndo()
+    ck((await read()) === withDiagram, 'undo diagram edit restores exact document')
+    await setViewMode('wysiwyg')
+    await reset(diagrams[0].text.trim())
+    const png = await exportDocumentPng()
+    ck(png.length > 1000 && png[0] === 137 && png[1] === 80, 'diagram PNG export', png.length)
     await reset()
+    {
+      const tableDoc = '| 甲 | 乙 |\n|---|---|\n| 一 | 二 |\n| 三 | 四 |'
+      await reset(tableDoc)
+      const cell = editorState.v.nodeAt(0).querySelector('tbody td')
+      showEditorContextMenu(110, 120, cell)
+      const menu = ctxMenu.get().el
+      const pickTool = name => [...menu.querySelectorAll('button')].find(b => b.firstElementChild?.textContent === name)
+      ck(!!pickTool('删除此列') && !!pickTool('向右合并') && !!pickTool('本列居中'), 'table actions match clicked cell')
+      menu.querySelector('button').dispatchEvent(new KeyboardEvent('keydown', {key:'End', bubbles:true}))
+      await wait(50)
+      ck(ctxMenu.visible && document.activeElement === menu.lastElementChild, 'context menu keyboard scroll stays open')
+      pickTool('下方加一行')?.click()
+      await editorState.lastEdit
+      ck((await read()) === tableDoc.replace('| 三', '|  |  |\n| 三'), 'insert table row immediately below target', await read())
+      await doUndo()
+      ck((await read()) === tableDoc, 'one undo restores table')
+      const picture = '![图](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==)'
+      await reset(picture + ' ' + picture)
+      const images = editorState.v.nodeAt(0).querySelectorAll('img')
+      if (images[1]) showEditorContextMenu(140, 120, images[1])
+      ck(!!pickTool('自定义宽度…') && !!pickTool('修改图片路径…') && !!pickTool('编辑图注…'), 'image tools reachable')
+      pickTool('宽度 240 px')?.click()
+      await editorState.lastEdit
+      const resized = '<img src="' + picture.slice(picture.indexOf('(') + 1, -1) + '" alt="图" width="240">'
+      ck((await read()) === picture + ' ' + resized, 'second duplicate image resized alone', await read())
+      await doUndo()
+      ck((await read()) === picture + ' ' + picture, 'one undo restores both markdown images')
+      ctxMenu.get().hide()
+      // 只代替系统选文件，后续使用真机 Tauri 写入、文稿更新、磁盘字节回读和撤销。
+      const click = HTMLInputElement.prototype.click
+      const bytes = Uint8Array.from(atob(picture.split(',')[1].slice(0,-1)), c => c.charCodeAt(0))
+      try {
+        HTMLInputElement.prototype.click = function () {
+          if (this.type !== 'file') return click.call(this)
+          Object.defineProperty(this, 'files', { value: [new File([bytes], '验证.gif', {type:'image/gif'})] })
+          this.dispatchEvent(new Event('change'))
+        }
+        const second = editorState.v.nodeAt(0).querySelectorAll('img')[1]
+        showEditorContextMenu(140, 120, second)
+        pickTool('替换图片…').click()
+        for (let i = 0; i < 60 && (await read()) === picture + ' ' + picture; i++) await wait(30)
+      } finally { HTMLInputElement.prototype.click = click }
+      const replaced = await read()
+      const rel = replaced.slice(picture.length + 1).match(/^!\[图\]\((.+\.gif)\)$/)?.[1]
+      ck(!!rel && replaced.startsWith(picture + ' '), 'real replacement targets second image only', replaced)
+      if (rel) {
+        const saved = new Uint8Array(await invoke('read_doc_image', {tab, src:rel}))
+        ck(saved.length === bytes.length && bytes.every((v,i) => v === saved[i]), 'replacement image bytes round trip')
+        await doUndo()
+        ck((await read()) === picture + ' ' + picture, 'replacement undo restores exact markdown')
+      }
+      await reset()
+    }
     const snapshot = { tab, key: 'roundtrip-native', path: testDocument, title: '中文快照' }
     await invoke('write_draft', snapshot)
     const draft = await invoke('read_draft', { key: snapshot.key })
@@ -120,11 +410,11 @@ export async function runWritingTests(testDocument, pagedDocument) {
     ck((await read()) === seed, 'tidy undo', await read())
     await openNavigator()
     ck(
-      commandPalette.visible && commandPalette.el.querySelectorAll('.command-row').length >= 4,
+      commandPalette.visible && commandPalette.get().el.querySelectorAll('.command-row').length >= 4,
       'jump no headings',
-      commandPalette.el.innerText,
+      commandPalette.get().el.innerText,
     )
-    commandPalette.close()
+    commandPalette.get().close()
     await activate(0, 2)
     selection.spanSel = { aBlock: 0, aRaw: 0, fBlock: 0, fRaw: 2 }
     await showCard()
@@ -162,6 +452,79 @@ export async function runWritingTests(testDocument, pagedDocument) {
     ck((await read()).startsWith('[中文](https://demo.test/q%28a%29)'), 'smart paste', await read())
     await doUndo()
     ck((await read()) === seed, 'paste undo')
+    // 同字相邻时，光标决定本次插入所属位置。确认、回声和撤销还原均核对 Rust 真文稿。
+    {
+      const {caretBoundary} = await import('/src/caret-boundary.ts')
+      const {stepCaret} = await import('/src/editing.ts')
+      const raw = '中文𠮷👩‍💻雨é后。'
+      const edges = [0,1,2,4,9,10,12,13,14]
+      await reset(raw)
+      for (const [i, at] of edges.entries()) {
+        await activate(0,at)
+        ck(caretBoundary(raw, at) === at && proxy.ta.selectionStart === at &&
+          stepCaret(raw, at, 1) === (edges[i+1] ?? raw.length) &&
+          stepCaret(raw, at, -1) === (edges[i-1] ?? 0), 'WebKit grapheme boundary ' + at)
+      }
+      for (const mode of ['wysiwyg','source','split']) {
+        await setViewMode('wysiwyg')
+        await reset('春江潮水。')
+        await activate(0,4)
+        if(mode !== 'wysiwyg') await setViewMode(mode)
+        const field = mode === 'wysiwyg' ? proxy.ta : srcMode
+        field.focus()
+        const event = (type,data='') => field.dispatchEvent(new CompositionEvent(type,{data,bubbles:true}))
+        field.setSelectionRange(1,3,'backward')
+        event('compositionstart','江潮')
+        event('compositionupdate','ni')
+        field.setRangeText('',1,3,'end')
+        event('compositionend')
+        await editorState.lastEdit
+        ck((await read()) === '春江潮水。' && field.value === '春江潮水。' && field.selectionStart === 1 &&
+          field.selectionEnd === 3 && field.selectionDirection === 'backward', mode+' cancel preserves reverse selection')
+        field.setSelectionRange(4,4)
+        event('compositionstart')
+        field.setRangeText('。',4,4,'end')
+        event('compositionend','。')
+        await Promise.resolve()
+        field.dispatchEvent(new InputEvent('input',{data:'。',inputType:'insertFromComposition',bubbles:true}))
+        await editorState.lastEdit
+        ck((await read()) === '春江潮水。。' && field.selectionStart === 5, mode+' repeated punctuation insertion point')
+        await doUndo()
+        ck((await read()) === '春江潮水。' && field.selectionStart === 4,mode+' repeated punctuation undo position')
+        await doRedo()
+        ck((await read()) === '春江潮水。。' && field.selectionStart === 5,mode+' repeated punctuation redo position')
+      }
+      await setViewMode('wysiwyg')
+    }
+    // 一次性连续送入多笔，故意不等 IPC，确保差分捕获各笔当时的光标。
+    {
+      const burst = Array.from({ length: 48 }, (_, i) => ['春', '。', '👩‍💻', '江', '江', '𠮷', 'é', '雨后'][i % 8])
+      await reset('甲。\n\n末段不动')
+      await activate(0,1)
+      const field = proxy.ta
+      for (const text of burst) {
+        field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+        field.dispatchEvent(new CompositionEvent('compositionupdate', { bubbles: true, data: 'pin' }))
+        field.setRangeText(text,field.selectionStart,field.selectionEnd,'end')
+        field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: text }))
+        field.dispatchEvent(new InputEvent('input', {bubbles:true, data:text, inputType:'insertFromComposition'}))
+      }
+      await editorState.lastEdit
+      const expected = i => '甲' + burst.slice(0,i).join('') + '。\n\n末段不动'
+      ck((await read()) === expected(burst.length) && field.selectionStart === 1+burst.join('').length,
+        '48 queued confirmations preserve order, suffix and caret')
+      let undoOK = true, redoOK = true
+      for (let i=burst.length-1;i>=0;i--) {
+        await doUndo()
+        if ((await read()) !== expected(i)) undoOK = false
+      }
+      for (let i=1;i<=burst.length;i++) {
+        await doRedo()
+        if ((await read()) !== expected(i)) redoOK = false
+      }
+      ck(undoOK, '48 queued undo steps each restore one committed string')
+      ck(redoOK, '48 queued redo steps each restore one committed string')
+    }
     await reset('ABC\n\nDEF')
     await activate(0, 3)
     function type(s) {
@@ -227,8 +590,8 @@ export async function runWritingTests(testDocument, pagedDocument) {
     ck((await read()).includes('(第二)段'), 'surround selection', await read())
     await reset('# 章一\n\ntext\n\n## 章二\n\nmore')
     await openNavigator()
-    ck(commandPalette.el.querySelectorAll('.command-row').length === 2, 'headings only', commandPalette.el.innerText)
-    commandPalette.el.querySelectorAll('.command-row')[1]?.click()
+    ck(commandPalette.get().el.querySelectorAll('.command-row').length === 2, 'headings only', commandPalette.get().el.innerText)
+    commandPalette.get().el.querySelectorAll('.command-row')[1]?.click()
     await wait(200)
     ck(editorState.activeBlock === 2, 'heading jump', editorState.activeBlock)
     await reset('甲\n\n乙')
@@ -252,11 +615,14 @@ export async function runWritingTests(testDocument, pagedDocument) {
     await reset('已有\n\n' + diagrams[0].text + '\n\n结束')
     await activate(0, 2)
     const chartSource = await read()
+    const wasPending = !!editorState.v.nodeAt(1)?.querySelector('code.language-mermaid')
     proxy.ta.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
     for (const data of ['s', 'so', 'sou', 'soug', 'sougou']) {
       proxy.ta.dispatchEvent(new CompositionEvent('compositionupdate', { data, bubbles: true }))
       await wait(45)
     }
+    await wait(250)
+    ck(!wasPending || !editorState.v.nodeAt(1)?.querySelector('.md-mermaid svg'), 'no new diagram during paused preedit')
     ck((await read()) === chartSource, 'preedit near diagram leaves source untouched')
     proxy.ta.dispatchEvent(new CompositionEvent('compositionend', { data: '', bubbles: true }))
     const chartReady = () => !!editorState.v.nodeAt(1)?.querySelector('.md-mermaid svg')
@@ -418,6 +784,19 @@ export async function runWritingTests(testDocument, pagedDocument) {
       'tab selection reset',
     )
     ck(caretEl.getBoundingClientRect().height > 0 && document.activeElement === ta, 'empty tab caret')
+    const draftCheckKey = 'untitled-uiReview'
+    await invoke('write_draft', { tab: tid(), key: draftCheckKey, path: '', title: '丢弃验证' })
+    await fillWelcomeRecent()
+    const discard = () => document.querySelector('#welcome-recent .welcome-recent-del[aria-label*="丢弃验证"]')
+    discard()?.click()
+    ck(document.activeElement?.textContent === '取消', 'draft removal defaults to cancel')
+    escapePanel()
+    await wait(60)
+    ck(!!discard() && !!(await invoke('read_draft', { key: draftCheckKey })) && !modalLayerOpen(), 'escape preserves draft')
+    discard()?.click()
+    document.querySelector('.modal-back .modal-actions button:last-child')?.click()
+    for (let i = 0; i < 40 && discard(); i++) await wait(25)
+    ck(!discard() && !(await invoke('read_draft', { key: draftCheckKey })), 'confirmed removal retires draft')
     await closeTab(tid())
     await gotoTab(tab)
     await reset('文档')
@@ -527,7 +906,7 @@ export async function runWritingTests(testDocument, pagedDocument) {
         ),
       'export settings geometry',
     )
-    settingsPanel.requestClose()
+    settingsPanel.get().requestClose()
     await wait(80)
     toggleZenMode(true)
     documentAlert(t, 'save', '测试保存失败', async () => {}, async () => {})

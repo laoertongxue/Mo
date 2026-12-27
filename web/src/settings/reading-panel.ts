@@ -1,3 +1,4 @@
+import { lazyPanel } from '../ui/lazy-panel'
 import { openSettings } from '../app/actions'
 import {
   READING_DOCK_KEY,
@@ -24,7 +25,7 @@ let readingDockPreferred = false
 let readingDockWidth = 332
 export let readingDocked = false
 
-export const readingPanel = createReadingPopover({
+export const readingPanel = lazyPanel(() => createReadingPopover({
   getReading: () => cur()?.reading ?? readingDefaults(),
   getDefaults: readingDefaults,
   getLabel: docLabel,
@@ -47,7 +48,7 @@ export const readingPanel = createReadingPopover({
   isDocked: () => readingDocked,
   onToggleDock: () => toggleReadingDock(),
   onClose: () => closeReadingPanel(),
-})
+}))
 
 function readingButton(): HTMLButtonElement | null {
   return document.querySelector<HTMLButtonElement>('#icon-reading')
@@ -59,12 +60,12 @@ export function positionReadingPanel(): void {
   const topbar = document.querySelector<HTMLElement>('#topbar')
   const top = (btn?.getBoundingClientRect().bottom ?? topbar?.getBoundingClientRect().bottom ?? 48) + 8
   const right = btn ? Math.max(12, Math.round(window.innerWidth - btn.getBoundingClientRect().right)) : 16
-  readingPanel.el.style.top = `${Math.round(top)}px`
-  readingPanel.el.style.right = `${right}px`
+  readingPanel.get().el.style.top = `${Math.round(top)}px`
+  readingPanel.get().el.style.right = `${right}px`
 }
 
 function readingDockEl(): HTMLElement {
-  return readingPanel.el
+  return readingPanel.get().el
 }
 
 function ensureReadingDockHandle(): void {
@@ -107,7 +108,7 @@ export function applyReadingDock(docked: boolean, persist = true): void {
     localStorage.setItem(READING_DOCK_KEY, docked ? '1' : '0')
   }
   document.documentElement.dataset.readingDock = docked ? '1' : '0'
-  const el = readingPanel.el
+  const el = readingPanel.get().el
   el.style.setProperty('--reading-dock-w', `${Math.round(readingDockWidth)}px`)
   el.style.top = ''
   el.style.right = ''
@@ -120,7 +121,7 @@ export function applyReadingDock(docked: boolean, persist = true): void {
     el.classList.remove('docked')
     document.body.appendChild(el)
   }
-  readingPanel.refresh()
+  readingPanel.current?.refresh()
   if (!docked && readingPanel.visible) positionReadingPanel()
   requestAnimationFrame(() => {
     editorState.v?.relayout()
@@ -134,7 +135,7 @@ function toggleReadingDock(): boolean {
 }
 
 export function closeReadingPanel(): void {
-  readingPanel.close()
+  readingPanel.current?.close()
   const btn = readingButton()
   btn?.classList.remove('active')
   btn?.setAttribute('aria-expanded', 'false')

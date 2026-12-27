@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="墨 Mo 是一款为中文写作设计的本地优先 Markdown 编辑器，支持所见即所得、源码与分栏视图，可导出 PDF、Word、HTML 和 PNG。" />
     <title>墨</title>
   </head>
   <body>
@@ -67,6 +68,8 @@
                   <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/></svg>
                 </button>
                 <div id="more-menu" class="menu" hidden role="menu">
+                  <button type="button" data-cmd="command-palette" role="menuitem">命令面板…<kbd data-accel="CmdOrCtrl+Shift+P">Ctrl+Shift+P</kbd></button>
+                  <button type="button" data-cmd="find" role="menuitem">查找与替换…<kbd data-accel="CmdOrCtrl+F">Ctrl+F</kbd></button>
                   <button type="button" data-cmd="navigate" role="menuitem">快速跳转<kbd data-accel="CmdOrCtrl+J">Ctrl+J</kbd></button>
                   <button type="button" data-cmd="tidy" role="menuitem">整理全文中文排版<kbd data-accel="CmdOrCtrl+Shift+T">Ctrl+Shift+T</kbd></button>
                   <div class="menu-sep"></div>
@@ -86,32 +89,25 @@
             </div>
           </div>
 
-          <div id="welcome" hidden>
-            <div class="welcome-brand">
-              <div class="welcome-mark" aria-hidden="true">墨</div>
-              <h1>墨</h1>
-              <p>落墨成文，所见即所得。</p>
+          <section id="welcome" data-tauri-drag-region aria-labelledby="welcome-title" hidden>
+            <div class="welcome-sheet">
+              <header class="welcome-brand" data-tauri-drag-region>
+                <h1 id="welcome-title">墨</h1>
+                <p>墨落纸上，文现眼前。</p>
+              </header>
+              <div class="welcome-actions">
+                <button type="button" data-welcome="new">
+                  <span>新建文档</span><kbd data-accel="CmdOrCtrl+N">⌘N</kbd>
+                </button>
+                <button type="button" data-welcome="open">
+                  <span>打开文件</span><kbd data-accel="CmdOrCtrl+O">⌘O</kbd>
+                </button>
+                <button type="button" data-welcome="sample" title="插入可编辑的示例文稿">写出第一段</button>
+                <button type="button" data-welcome="folder">选择笔记库文件夹</button>
+              </div>
+              <div id="welcome-recent" class="welcome-recent"></div>
             </div>
-            <div class="welcome-actions">
-              <button type="button" data-welcome="new">
-                <span>新建文档</span><kbd data-accel="CmdOrCtrl+N">⌘N</kbd>
-              </button>
-              <button type="button" data-welcome="open">
-                <span>打开文件</span><kbd data-accel="CmdOrCtrl+O">⌘O</kbd>
-              </button>
-              <button type="button" data-welcome="sample">
-                <span>写出第一段</span>
-              </button>
-            </div>
-            <button type="button" class="welcome-folder" data-welcome="folder">选择笔记库文件夹</button>
-            <ul class="welcome-notes">
-              <li>选中文字就能改格式，粘贴网址可添加链接。</li>
-              <li>光标走进加粗、高亮或链接时才看见标记。</li>
-              <li>行首输入 / 插入表格或图表。更多菜单可快速跳转和预览手机排版。</li>
-            </ul>
-            <div id="welcome-recent" class="welcome-recent"></div>
-            <p class="welcome-side">墨落纸上，文现眼前。</p>
-          </div>
+          </section>
 
           <div id="scroller">
             <div id="spacer">

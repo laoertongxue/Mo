@@ -193,12 +193,23 @@ function unitWidth(c: number): number {
 export function diff(
   oldS: string,
   newS: string,
+  caretAfter?: number,
 ): { start: number; end: number; text: string } | null {
   if (oldS === newS) return null
   const min = Math.min(oldS.length, newS.length)
   let p = 0
   while (p < min && oldS[p] === newS[p]) p++
   p = snapPair(newS, p)
+  // 连续相同字符可产生多个等价差分。优先保留光标右侧未编辑的完整后缀，
+  // 否则「甲|。」再打「。」会被判成在第二个句号之后输入。
+  if (caretAfter !== undefined && Number.isInteger(caretAfter) && caretAfter >= 0 && caretAfter <= newS.length) {
+    const oldEnd = oldS.length - (newS.length - caretAfter)
+    if (oldEnd >= 0 && snapPair(newS, caretAfter) === caretAfter && snapPair(oldS, oldEnd) === oldEnd &&
+        newS.slice(caretAfter) === oldS.slice(oldEnd)) {
+      const start = snapPair(newS, Math.min(p, caretAfter, oldEnd))
+      return { start, end: oldEnd, text: newS.slice(start, caretAfter) }
+    }
+  }
   let s = 0
   while (
     s < oldS.length - p &&

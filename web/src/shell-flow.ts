@@ -37,17 +37,29 @@ export function prepareSettingsForSave<
 
 /** 语义化版本比较：仅接受 x.y.z（可带 -pre）；无法解析返回 0。返回 -1/0/1。 */
 export function compareSemver(a: string, b: string): number {
-  const parse = (v: string): number[] | null => {
-    const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(v.trim())
-    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null
-  }
+  const parse = (v: string) => /^v?(\d+)\.(\d+)\.(\d+)(?:-([\w-]+(?:\.[\w-]+)*))?(?:\+[\w.-]+)?$/.exec(v.trim())
   const pa = parse(a)
   const pb = parse(b)
   if (!pa || !pb) return 0
-  for (let i = 0; i < 3; i++) {
-    if (pa[i]! !== pb[i]!) return pa[i]! > pb[i]! ? 1 : -1
+  for (let i = 1; i <= 3; i++) {
+    const diff = Number(pa[i]) - Number(pb[i])
+    if (diff) return Math.sign(diff)
   }
-  return 0
+  // 同一核心版本的正式版应能升级覆盖预发布版。
+  if (!pa[4] || !pb[4]) return Number(!pa[4]) - Number(!pb[4])
+  const left = pa[4].split('.')
+  const right = pb[4].split('.')
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    const x = left[i]!
+    const y = right[i]!
+    if (x === y) continue
+    const xn = /^\d+$/.test(x)
+    const yn = /^\d+$/.test(y)
+    if (xn !== yn) return xn ? -1 : 1
+    if (xn && yn) return Math.sign(Number(x) - Number(y))
+    return x < y ? -1 : 1
+  }
+  return Math.sign(left.length - right.length)
 }
 
 /**

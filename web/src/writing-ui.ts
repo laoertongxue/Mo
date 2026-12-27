@@ -112,7 +112,10 @@ export function selectionBar(
     btn.onclick = () => run(cmd)
     bar.append(btn)
   }
-  for (const { cmd, label, accel } of items) button(cmd, label, accel)
+  // 删除线、清除格式仍可通过右键文字格式和快捷键使用。
+  for (const { cmd, label, accel } of items) {
+    if (cmd !== 'strike' && cmd !== 'clear-format') button(cmd, label, accel)
+  }
   button('card', '导出选中内容为摘录卡')
   bar.onmousedown = (e) => e.preventDefault()
   document.body.append(bar)

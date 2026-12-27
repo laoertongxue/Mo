@@ -66,7 +66,7 @@ export function rememberReading(path: string, r: ReadingView): void {
   saveReadingViews()
 }
 
-export function applyReading(r: ReadingView): void {
+export function applyReading(r: ReadingView, relayout = true): void {
   document.documentElement.style.setProperty('--md-font-size', `${r.fontSize}px`)
   document.documentElement.style.setProperty('--md-col-w', `${r.colWidth}px`)
   document.documentElement.style.setProperty('--md-line-h', `calc(var(--md-font-size) * ${r.lineHeight || 1.8})`)
@@ -74,7 +74,7 @@ export function applyReading(r: ReadingView): void {
   if (r.fontFamily) document.documentElement.style.setProperty('--md-body-font', r.fontFamily)
   else document.documentElement.style.removeProperty('--md-body-font')
   layoutState.lastColWidth = r.colWidth
-  relayoutSoon(80)
+  if (relayout) relayoutSoon(80)
 }
 
 /** 当前文档在设置面板里的标题。 */

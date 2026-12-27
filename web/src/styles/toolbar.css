@@ -33,8 +33,14 @@
   white-space: nowrap;
   font-family: var(--md-font);
   font-size: 12.5px;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
+  padding-left: 5px;
   letter-spacing: 0.01em;
+}
+
+/* 窄窗下 docbar 左内边距由 20px 减至 14px，路径仍对齐首个标签文字。 */
+@media (max-width: 900px) {
+  #crumb { padding-left: 11px; }
 }
 
 .docbar-actions {
@@ -56,12 +62,6 @@ html[data-sidebar='1'] #icon-sidebar {
   stroke-width: 1.7;
   stroke-linecap: round;
   stroke-linejoin: round;
-}
-
-#icon-source[aria-pressed='true'] {
-  color: var(--fg);
-  background: var(--paper);
-  box-shadow: inset 0 0 0 1px var(--border);
 }
 
 .tabs {
@@ -130,7 +130,7 @@ html[data-mode='detailed'] .save-state {
 }
 
 .tab.cur {
-  background: var(--tab-active);
+  background: var(--accent-soft);
   color: var(--fg);
   font-weight: 600;
   box-shadow: none;
@@ -146,28 +146,8 @@ html[data-mode='detailed'] .save-state {
   height: 5px;
   border-radius: 50%;
   background: var(--accent);
-  opacity: 0.8;
-  flex: none;
-}
-
-.tab-x {
-  opacity: 0;
-  font-size: 13px;
-  line-height: 1;
-  padding: 0 1px;
-}
-
-.tab:hover .tab-x {
-  opacity: 0.7;
-}
-
-.tab.cur .tab-x {
-  opacity: 0.38;
-}
-
-.tab-x:hover {
   opacity: 1;
-  color: var(--accent);
+  flex: none;
 }
 
 .tab-add {

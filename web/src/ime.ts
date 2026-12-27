@@ -51,8 +51,17 @@ export class ImeGuard {
   }
   /** 组字起点（compositionstart 时的 selectionStart）。 */
   private composeAt = 0
+  private selectionEnd = 0
+  private direction: HTMLTextAreaElement['selectionDirection'] = 'none'
+  private delayedText = ''
   /** 同一轮 compositionend 后浏览器常再冒泡 input，避免重复提交。 */
   private confirmedValue: string | null = null
+
+  private confirm() {
+    this.opt.onCommit(this.ta.value, this.ta.selectionStart ?? 0, 'ime-confirm')
+    // 同段选区替换会在回调里同步重写代理框，回声读取的是回写后的值。
+    this.confirmedValue = this.ta.value
+  }
 
   constructor(
     private ta: HTMLTextAreaElement,
@@ -65,7 +74,10 @@ export class ImeGuard {
       this.preedit = ''
       this.hasMarkedUpdate = false
       this.confirmedValue = null
+      this.delayedText = ''
       this.composeAt = this.ta.selectionStart ?? 0
+      this.selectionEnd = ta.selectionEnd ?? this.composeAt
+      this.direction = ta.selectionDirection
       this.opt.onComposing?.(true)
       // 部分输入法首键不发 compositionupdate，立刻补一帧。
       const text = (e as CompositionEvent).data ?? ''
@@ -79,19 +91,29 @@ export class ImeGuard {
       this.showPreedit(text)
     })
 
-    ta.addEventListener('compositionend', () => {
+    ta.addEventListener('compositionend', (e) => {
       if (!this.composing) return
       this.composing = false
-      // 先提交：上层把确认字画成 pending，再关组字态——中间不闪空。
-      this.confirmedValue = this.ta.value
-      // Esc 取消和延迟上屏的空确认不应启动编辑、清空选区或截断重做历史。
-      const changed = this.confirmedValue !== this.beforeComposition
+      const base = this.beforeComposition
+      // 取消时部分输入机会先删掉选区或留下拼音。只回滚原选区内的临时改动。
+      if (e.data === '') {
+        const text = this.replacementText(base, ta.value)
+        if (ta.value === base || text === '' || (text === this.preedit && this.hasMarkedUpdate)) {
+          if (ta.value !== base) ta.value = base
+          if (ta.selectionStart !== this.composeAt || ta.selectionEnd !== this.selectionEnd ||
+              ta.selectionDirection !== this.direction) {
+            ta.setSelectionRange(this.composeAt, this.selectionEnd, this.direction)
+          }
+        }
+      }
       this.beforeComposition = ''
-      if (changed) this.opt.onCommit(this.ta.value, this.ta.selectionStart ?? 0, 'ime-confirm')
+      // 先提交再关组字态。取消和延迟上屏的空确认不能清空选区或截断重做历史。
+      if (ta.value !== base) this.confirm()
+      else {
+        this.confirmedValue = base
+        this.delayedText = e.data ?? ''
+      }
       this.opt.onComposing?.(false)
-      queueMicrotask(() => {
-        this.confirmedValue = null
-      })
     })
 
     ta.addEventListener('input', (event) => {
@@ -103,17 +125,25 @@ export class ImeGuard {
         if (!this.hasMarkedUpdate && e.inputType === 'insertCompositionText' && e.data != null) this.showPreedit(e.data)
         return
       }
-      // 同一轮 input 可能已经包含确认之后的下一键，只忽略内容相同的回声。
-      const duplicate = this.confirmedValue === this.ta.value
-      this.confirmedValue = null
-      if (duplicate) return
+      if (event.isComposing && event.inputType !== 'insertFromComposition') return
+      // 回声可能跨微任务甚至连续到达。值一变立即放行，避免吞掉下一键。
+      if (this.confirmedValue === ta.value) return
       // 部分 WebView 在 compositionend 之后才写入选词。单字确认仍须独立撤销。
-      const committed = (event as InputEvent).inputType === 'insertFromComposition'
-      this.opt.onCommit(this.ta.value, this.ta.selectionStart ?? 0, committed ? 'ime-confirm' : 'input')
+      const committed = event.inputType === 'insertFromComposition' ||
+        (event.inputType === 'insertText' && this.delayedText !== '' && this.confirmedValue !== null &&
+          this.replacementText(this.confirmedValue, ta.value) === this.delayedText)
+      this.delayedText = ''
+      this.confirmedValue = null
+      if (committed) this.confirm()
+      else this.opt.onCommit(ta.value, ta.selectionStart ?? 0, 'input')
     })
 
     // 回车先交给系统 IME 选词，只拦截其派生的文本换行。
     ta.addEventListener('beforeinput', e => {
+      if (!this.composing && this.confirmedValue !== null && this.confirmedValue !== ta.value) {
+        this.confirmedValue = null
+        this.delayedText = ''
+      }
       if (this.composing && (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph')) {
         e.preventDefault()
       }
@@ -128,6 +158,14 @@ export class ImeGuard {
     return this.composeAt
   }
 
+  /** 按组字前选区取完整替换串，保留与原文相同的首尾。 */
+  replacementText(base: string, value: string): string | null {
+    const suffix = base.slice(this.selectionEnd)
+    if (value.length < this.composeAt + suffix.length ||
+        !value.startsWith(base.slice(0, this.composeAt)) || !value.endsWith(suffix)) return null
+    return value.slice(this.composeAt, value.length - suffix.length)
+  }
+
   /**
    * 把外部算出来的值写回 textarea。
    *
@@ -136,7 +174,11 @@ export class ImeGuard {
    */
   writeBack(value: string): boolean {
     if (this.composing) return false
-    if (this.ta.value !== value) this.ta.value = value
+    if (this.ta.value !== value) {
+      this.confirmedValue = null
+      this.delayedText = ''
+      this.ta.value = value
+    }
     return true
   }
 }

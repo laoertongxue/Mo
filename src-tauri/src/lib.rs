@@ -447,6 +447,9 @@ fn trash_file(
     state: tauri::State<AppState>,
 ) -> Result<app::trash::TrashEntry, String> {
     let key = require_grant(&state, &path)?;
+    if let Some(session) = lock(&state.docs).values().find(|s| s.path == key) {
+        session.verify_disk()?;
+    }
     app::trash::trash_path(&key)
 }
 
@@ -514,6 +517,7 @@ fn get_viewport(
 ///
 /// 偏移是全局的而不是块内的，这样"删掉块间空白把两块合并"也能表达。
 /// 撤销栈在 Rust 侧（字节偏移），见 `doc/edit.rs`。
+#[expect(clippy::too_many_arguments, reason = "Tauri 按参数名接收已有的编辑命令，保留前端调用协议")]
 #[tauri::command]
 fn edit(
     tab: String,
@@ -522,9 +526,22 @@ fn edit(
     text: String,
     merge: Option<bool>,
     merge_seed: Option<bool>,
+    snapshot_source: Option<String>,
+    placeholder: Option<bool>,
     state: tauri::State<AppState>,
 ) -> Result<EditOut, String> {
     ensure_writable(&state)?;
+    if let Some(before) = snapshot_source {
+        return with_doc(&state, &tab, |s| {
+            if start != 0
+                || before.encode_utf16().count() != end as usize
+                || s.editor.doc.text() != before
+            {
+                return Err("文稿已经变化，已取消整篇替换".to_string());
+            }
+            Ok(s.editor.restore_snapshot(&text))
+        })?;
+    }
     // CORE-13：连续单字符输入/删除可合并成一帧撤销；旧调用不传 merge → 默认 false（逐次）。
     // 第四轮：merge_seed=true 表示「断旧链 + 本次作新合并链首帧」（切标签回来第一笔）；
     // 与 merge 同时为真时 seed 优先（前端不会这样传）。多字/换行/选区替换形状由 Editor 内部判为不开启链。
@@ -536,7 +553,11 @@ fn edit(
         MergeMode::Off
     };
     with_doc(&state, &tab, |s| {
-        s.editor.edit_with_mode(start, end, &text, mode)
+        if placeholder == Some(true) {
+            s.editor.edit_placeholder(start, end, &text)
+        } else {
+            s.editor.edit_with_mode(start, end, &text, mode)
+        }
     })
 }
 
@@ -601,9 +622,14 @@ fn save_document(
 ) -> Result<SaveOut, String> {
     let path = with_doc(&state, &tab, |s| Ok::<String, String>(s.path.clone()))??;
     if !path.is_empty() {
-        let _ = history::snapshot_before_save(&path, "save");
+        with_doc(&state, &tab, |s| s.verify_disk())??;
+        history::snapshot_before_save(&path, "save")
+            .map_err(|e| format!("保存前未能保护原版本，已停止写入，请另存为：{e}"))?;
     }
     with_doc(&state, &tab, |s| {
+        if s.path != path {
+            return Err("文稿路径已变化，已停止保存".to_string());
+        }
         let scrubbed = s.save()?;
         if let Some(remote) = downloaded {
             app::s3_sync::confirm_download(&s.path, &remote)?;
@@ -655,9 +681,13 @@ async fn save_document_as(
         }
     }
     if Path::new(&key).exists() {
-        let _ = history::snapshot_before_save(&key, "save-as");
+        history::snapshot_before_save(&key, "save-as")
+            .map_err(|e| format!("目标版本未能保护，请另选新文件：{e}"))?;
     }
     let out = with_doc(&state, &tab, |s| {
+        if s.path != current {
+            return Err("另存期间文稿路径已变化，已停止保存".to_string());
+        }
         let scrubbed = s.save_as(&key)?;
         Ok::<SaveOut, String>(SaveOut {
             path: s.path.clone(),
@@ -779,6 +809,7 @@ fn rename_document(
     if old_path.is_empty() {
         return Err("请先保存文档再重命名".to_string());
     }
+    with_doc(&state, &tab, |s| s.verify_disk())??;
     let old_key = require_grant(&state, &old_path)?;
     let parent = Path::new(&old_key)
         .parent()
@@ -837,6 +868,22 @@ fn read_doc_image(
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+// 原生对话框的文件名字段不能包含父目录，尤其在 macOS 会直接显示完整路径。
+fn export_dialog(
+    app: &tauri::AppHandle,
+    name: &str,
+) -> tauri_plugin_dialog::FileDialogBuilder<tauri::Wry> {
+    let path = Path::new(name);
+    let mut dialog = app.dialog().file();
+    if let Some(dir) = path
+        .parent()
+        .filter(|dir| dir.is_absolute() && dir.is_dir())
+    {
+        dialog = dialog.set_directory(dir);
+    }
+    dialog.set_file_name(path.file_name().unwrap_or_default().to_string_lossy())
+}
+
 /// 导出 HTML：对话框由这里弹出，写到用户选中的路径。
 #[tauri::command]
 async fn export_html_file(
@@ -853,11 +900,8 @@ async fn export_html_file(
             app::export::export_html(&s.editor, &s.title())
         })?,
     };
-    let Some(file) = app
-        .dialog()
-        .file()
+    let Some(file) = export_dialog(&app, &default_name)
         .add_filter("HTML", &["html"])
-        .set_file_name(default_name)
         .blocking_save_file()
     else {
         return Ok(None);
@@ -874,11 +918,8 @@ async fn export_png_file(
     default_name: String,
     bytes: Vec<u8>,
 ) -> Result<Option<String>, String> {
-    let Some(file) = app
-        .dialog()
-        .file()
+    let Some(file) = export_dialog(&app, &default_name)
         .add_filter("PNG", &["png"])
-        .set_file_name(default_name)
         .blocking_save_file()
     else {
         return Ok(None);
@@ -889,7 +930,7 @@ async fn export_png_file(
 }
 
 /// PDF 页面参数（英寸）：解析前端 `stageDocumentHtml` 写进 HTML 的 `@page{size:…;margin:…}`。
-/// Windows WebView2 直出用；macOS 的 WKWebView createPDF 仍固定 A4（见 README）。
+/// Windows 通过 WebView2 直接生成 PDF。
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PdfPageSpec {
     width_in: f64,
@@ -971,11 +1012,8 @@ async fn export_pdf_file(
 ) -> Result<Option<String>, String> {
     let _ = with_doc(&state, &tab, |s| s.path.clone())?;
     let page = parse_pdf_page_spec(&html);
-    let Some(file) = app
-        .dialog()
-        .file()
+    let Some(file) = export_dialog(&app, &default_name)
         .add_filter("PDF", &["pdf"])
-        .set_file_name(default_name)
         .blocking_save_file()
     else {
         return Ok(None);
@@ -1068,71 +1106,103 @@ async fn export_pdf_file(
     Ok(Some(out_str))
 }
 
-/// macOS：把当前已经摆好的打印页交给 WKWebView 写成 PDF 文件。
+#[cfg(target_os = "macos")]
+type PrintResult = std::sync::mpsc::Sender<Result<bool, String>>;
+
+#[cfg(target_os = "macos")]
+objc2::define_class!(
+    #[unsafe(super(objc2::runtime::NSObject))]
+    struct MoPrintDelegate;
+
+    impl MoPrintDelegate {
+        // AppKit 在完成或取消时调用一次；类对象作为 delegate 在进程内一直有效。
+        #[unsafe(method(printOperationDidRun:success:contextInfo:))]
+        fn finished(
+            _operation: &objc2_app_kit::NSPrintOperation,
+            success: objc2::runtime::Bool,
+            context: *mut std::ffi::c_void,
+        ) {
+            // SAFETY: 仅接收下方本次打印移交的 Box，回调时收回所有权。
+            let tx = unsafe { Box::from_raw(context.cast::<PrintResult>()) };
+            let _ = tx.send(Ok(success.as_bool()));
+        }
+    }
+);
+
+/// WKWebView 内嵌框架的 window.print 可能静默返回。主视图切换到打印布局后，
+/// 通过系统面板预览、打印或存储为 PDF。主线程返回前前端必须保留完整打印内容。
 #[cfg(target_os = "macos")]
 #[tauri::command]
 async fn export_pdf_file(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     tab: String,
-    default_name: String,
-    html: String,
-) -> Result<Option<String>, String> {
-    let _ = html;
-    let _ = with_doc(&state, &tab, |s| s.path.clone())?;
-    let Some(file) = app
-        .dialog()
-        .file()
-        .add_filter("PDF", &["pdf"])
-        .set_file_name(default_name)
-        .blocking_save_file()
-    else {
-        return Ok(None);
+    paper: String,
+    margin: String,
+) -> Result<bool, String> {
+    use objc2::rc::Retained;
+    use objc2::runtime::NSObjectProtocol;
+    use objc2::ClassType;
+    use objc2_app_kit::{NSPrintInfo, NSPrintingPaginationMode};
+    use objc2_foundation::{NSCopying, NSSize};
+    use objc2_web_kit::WKWebView;
+    with_doc(&state, &tab, |_| ())?;
+    let size = match paper.as_str() {
+        "A4" => NSSize::new(210.0 * 72.0 / 25.4, 297.0 * 72.0 / 25.4),
+        "Letter" => NSSize::new(612.0, 792.0),
+        _ => return Err("不支持的纸张".into()),
     };
-    let out = file.into_path().map_err(|e| e.to_string())?;
-    let (tx, rx) = std::sync::mpsc::channel::<Result<Vec<u8>, String>>();
-    let window = app
-        .get_webview_window("main")
-        .ok_or_else(|| "找不到主窗口".to_string())?;
+    let inset = match margin.as_str() {
+        "12mm" => 12.0,
+        "16mm" => 16.0,
+        "20mm" => 20.0,
+        "24mm" => 24.0,
+        _ => return Err("不支持的页边距".into()),
+    } * 72.0
+        / 25.4;
+    let window = app.get_webview_window("main").ok_or("找不到主窗口")?;
+    let (tx, rx) = std::sync::mpsc::channel::<Result<bool, String>>();
     window
         .with_webview(move |webview| {
-            use block2::RcBlock;
-            use objc2::rc::Retained;
-            use objc2_foundation::{NSData, NSError};
-            use objc2_web_kit::WKWebView;
-            let tx = tx.clone();
+            // SAFETY: with_webview 在主线程提供当前窗口的 WKWebView，调用前检查系统可用性。
             unsafe {
-                let Some(view) = Retained::<WKWebView>::retain(webview.inner().cast()) else {
-                    let _ = tx.send(Err("找不到页面视图".into()));
+                let Some(view) =
+                    Retained::<WKWebView>::retain(webview.inner().cast()).filter(|view| {
+                        view.respondsToSelector(objc2::sel!(printOperationWithPrintInfo:))
+                    })
+                else {
+                    let _ = tx.send(Err("当前系统不支持 WebKit 打印".into()));
                     return;
                 };
-                let block = RcBlock::new(move |data: *mut NSData, err: *mut NSError| {
-                    if data.is_null() {
-                        let msg = if err.is_null() {
-                            "没有生成 PDF".to_string()
-                        } else {
-                            format!("生成 PDF 失败：{}", *err)
-                        };
-                        let _ = tx.send(Err(msg));
-                        return;
-                    }
-                    let bytes = (&*data).to_vec();
-                    let _ = tx.send(Ok(bytes));
-                });
-                // 回调晚于这个闭包返回，块必须活到完成。
-                let block: &'static _ = Box::leak(Box::new(block));
-                view.createPDFWithConfiguration_completionHandler(None, block);
+                let Some(owner) = view.window() else {
+                    let _ = tx.send(Err("打印窗口已关闭".into()));
+                    return;
+                };
+                let info = NSPrintInfo::sharedPrintInfo().copy();
+                info.setPaperSize(size);
+                info.setTopMargin(inset);
+                info.setBottomMargin(inset);
+                info.setLeftMargin(inset);
+                info.setRightMargin(inset);
+                info.setHorizontalPagination(NSPrintingPaginationMode::Fit);
+                info.setVerticallyCentered(false);
+                let operation = view.printOperationWithPrintInfo(&info);
+                operation.setShowsPrintPanel(true);
+                operation.setCanSpawnSeparateThread(true);
+                // 同步 runOperation 会阻塞 WebKit 在主线程绘制打印页，导致空白 PDF。
+                operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo(
+                    &owner,
+                    Some(MoPrintDelegate::class().as_ref()),
+                    Some(objc2::sel!(printOperationDidRun:success:contextInfo:)),
+                    Box::into_raw(Box::new(tx)).cast(),
+                );
             }
         })
         .map_err(|e| e.to_string())?;
-    let bytes = tauri::async_runtime::spawn_blocking(move || {
-        rx.recv_timeout(std::time::Duration::from_secs(120))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|_| "导出 PDF 超时".to_string())??;
-    app::atomic::atomic_write(&out, &bytes)?;
-    Ok(Some(out.to_string_lossy().into_owned()))
+    tauri::async_runtime::spawn_blocking(move || rx.recv())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|_| "打印面板已关闭".to_string())?
 }
 
 /// Linux：有无头浏览器就写成 PDF 文件；没有则告诉前端改走打印。
@@ -1145,11 +1215,8 @@ async fn export_pdf_file(
     default_name: String,
     html: String,
 ) -> Result<Option<String>, String> {
-    let Some(file) = app
-        .dialog()
-        .file()
+    let Some(file) = export_dialog(&app, &default_name)
         .add_filter("PDF", &["pdf"])
-        .set_file_name(default_name)
         .blocking_save_file()
     else {
         return Ok(None);
@@ -1267,11 +1334,8 @@ async fn export_docx_file(
         (s.editor.doc.copy_text(), dir)
     })?;
     let bytes = app::docx::export_docx(&text, &dir);
-    let Some(file) = app
-        .dialog()
-        .file()
+    let Some(file) = export_dialog(&app, &default_name)
         .add_filter("Word", &["docx"])
-        .set_file_name(default_name)
         .blocking_save_file()
     else {
         return Ok(None);
@@ -1371,11 +1435,8 @@ async fn export_png_pages(
     if pages.is_empty() {
         return Err("没有可以保存的图片".into());
     }
-    let Some(file) = app
-        .dialog()
-        .file()
+    let Some(file) = export_dialog(&app, &default_name)
         .add_filter("PNG", &["png"])
-        .set_file_name(default_name)
         .blocking_save_file()
     else {
         return Ok(None);
@@ -1415,6 +1476,27 @@ fn snapshot_draft(
         Ok(s.editor.doc.copy_text())
     })??;
     app::drafts::write_draft(key, path, title, &text)
+}
+
+/// 未选择恢复就开始写新稿时，旧稿先独立保留。无论重试多少次，都不覆盖已恢复的副本。
+#[tauri::command]
+fn preserve_draft(key: String) -> Result<(), String> {
+    if let Some((text, meta)) = app::drafts::read_draft(&key)? {
+        let name = format!(
+            "untitled-backup-{}-{}",
+            std::process::id(),
+            backup_timestamp()
+        );
+        app::drafts::write_draft(&name, "", &format!("{}（上次未恢复）", meta.title), &text)?;
+    }
+    Ok(())
+}
+
+fn backup_timestamp() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
 }
 
 #[tauri::command]
@@ -2145,6 +2227,7 @@ pub fn run() {
             save_image,
             write_draft,
             read_draft,
+            preserve_draft,
             list_untitled_drafts,
             delete_draft,
             search_notes,

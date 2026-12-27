@@ -129,6 +129,12 @@ function wrapEmphasis(
     const after = e < src.length ? src[e] : undefined
     return isPunct(last) && !!after && !isSpace(after) && !isPunct(after)
   }
+  // 链接、代码等定界符不能像普通引号一样移出强调范围。
+  const body = src.slice(a, b)
+  if ((badOpen() || badClose()) && /[`*~]|\[[^\n]*\]|\$[^\n]+\$|<[^>]+>/.test(body)) {
+    const offset = tag.length + 2
+    return replaced(a, b, `<${tag}>${body}</${tag}>`, offset, offset + body.length)
+  }
   while (s < e && badOpen() && isPunct(src[s])) {
     strippedLead += src[s]
     s++
@@ -165,13 +171,19 @@ function toggleEmphasis(src: string, a: number, b: number, open: '**' | '~~', ta
   const { a: ta, b: tb } = trimWs(src, a, b)
   if (ta >= tb) return unchanged(src, a, b)
   const inner = src.slice(ta, tb)
-  // 1) 选区本身含标记：去掉
-  if (inner.startsWith(open) && inner.endsWith(open) && inner.length >= open.length * 2) {
-    const text = inner.slice(open.length, inner.length - open.length)
+  // 代码中的星号是字面量。跨两个独立粗体时，保留两端各自的定界符。
+  const marks = maskCode(inner)
+  const whole = marks.startsWith(open) && marks.endsWith(open) && marks.length >= open.length * 2
+  if (whole && !marks.slice(2, -2).includes(open)) {
+    const text = inner.slice(open.length, -open.length)
     return replaced(ta, tb, text, 0, text.length)
   }
-  // 2) 选区紧贴标记内侧：去掉标记
   if (flanked(src, ta, tb, open, open)) {
+    if (marks.includes(open)) {
+      return unwrapTag(src, ta - 2, tb + 2, tag)
+        ?? wrapEmphasis(src, ta - 2, tb + 2, open, tag)
+        ?? unchanged(src, a, b)
+    }
     return replaced(ta - open.length, tb + open.length, inner, 0, inner.length)
   }
   // 3) 已是 HTML 标签包着：解包（允许再按一次取消）
@@ -197,7 +209,7 @@ function toggleItalic(src: string, a: number, b: number): InlineResult {
     return replaced(ta - 3, tb + 3, `**${inner}**`, 2, 2 + inner.length)
   }
   const whole = inner.startsWith('*') && inner.endsWith('*') && !inner.startsWith('**') && !inner.endsWith('**') && inner.length >= 2
-  if (whole) {
+  if (whole && !maskCode(inner.slice(1, -1)).includes('*')) {
     const text = inner.slice(1, -1)
     return replaced(ta, tb, text, 0, text.length)
   }
@@ -237,31 +249,31 @@ function toggleCode(src: string, a: number, b: number): InlineResult {
   const { a: ta, b: tb } = trimWs(src, a, b)
   if (ta >= tb) return unchanged(src, a, b)
   const inner = src.slice(ta, tb)
-  // 选区内含反引号围栏 → 去掉（支持单/多反引号围栏）
-  const fenceAt = (s: number, e: number): { len: number; pad: boolean } | null => {
-    let n = 0
-    while (s + n < e && src[s + n] === '`') n++
-    if (n === 0) return null
-    let m = 0
-    while (e - 1 - m >= s + n && src[e - 1 - m] === '`') m++
-    const pad = s + n < e - m && src[s + n] === ' ' && src[e - 1 - m] === ' ' && n === m ? true : false
-    return { len: Math.min(n, m), pad }
+  // 先检查选区外的完整围栏，避免把内容中的两个独立代码段当作一对。
+  const containsFence = (text: string, width: number) => {
+    for (const run of text.matchAll(/`+/g)) if (run[0].length === width) return true
+    return false
   }
-  if (inner.startsWith('`') && inner.endsWith('`') && inner.length >= 2) {
-    const f = fenceAt(ta, tb)
-    if (f) {
-      let text = inner.slice(f.len, inner.length - f.len)
-      if (f.pad && text.startsWith(' ') && text.endsWith(' ')) text = text.slice(1, -1)
+  for (const pad of [0, 1]) {
+    if (pad && (src[ta - 1] !== ' ' || src[tb] !== ' ')) continue
+    let left = ta - pad
+    let right = tb + pad
+    while (src[left - 1] === '`') left--
+    while (src[right] === '`') right++
+    const width = ta - pad - left
+    if (width && width === right - tb - pad && !containsFence(inner, width)) {
+      return replaced(left, right, inner, 0, inner.length)
+    }
+  }
+  const width = inner.match(/^`+/)?.[0].length ?? 0
+  if (width && inner.length > 2 * width && inner.endsWith('`'.repeat(width)) && inner.at(-width - 1) !== '`') {
+    let text = inner.slice(width, -width)
+    if (!containsFence(text, width)) {
+      if (text.startsWith(' ') && text.endsWith(' ') && text.trim()) text = text.slice(1, -1)
       return replaced(ta, tb, text, 0, text.length)
     }
   }
   if (tagAround(src, ta, tb, '<code>', '</code>')) return replaced(ta - 6, tb + 7, inner, 0, inner.length)
-  // 选区内紧贴单个反引号（不是多反引号围栏的一部分）→ 去掉
-  if (ta >= 1 && tb + 1 <= src.length && src[ta - 1] === '`' && src[tb] === '`') {
-    const beforeRun = ta >= 2 && src[ta - 2] === '`'
-    const afterRun = tb + 1 < src.length && src[tb + 1] === '`'
-    if (!beforeRun && !afterRun) return replaced(ta - 1, tb + 1, inner, 0, inner.length)
-  }
   // 新包：围栏长度取内容中最长反引号串 +1；首尾是反引号时两侧补空格（CommonMark 会剥掉一层）。
   let maxRun = 0
   for (const m of inner.matchAll(/`+/g)) maxRun = Math.max(maxRun, m[0].length)
@@ -272,8 +284,34 @@ function toggleCode(src: string, a: number, b: number): InlineResult {
   return replaced(ta, tb, text, off, off + inner.length)
 }
 
+// 以等长占位保留 UTF-16 偏移。按长度索引下一组反引号，避免未闭合时反复扫描。
+function maskCode(src: string): string {
+  if (!src.includes('`')) return src
+  const runs = Array.from(src.matchAll(/`+/g))
+  const next = new Map<number, number>()
+  const ends: (number | undefined)[] = []
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const width = runs[i]![0].length
+    ends[i] = next.get(width)
+    next.set(width, i)
+  }
+  const parts: string[] = []
+  let from = 0
+  for (let i = 0; i < runs.length; i++) {
+    const end = ends[i]
+    if (end === undefined) continue
+    const start = runs[i]!.index!
+    const to = runs[end]!.index! + runs[end]![0].length
+    parts.push(src.slice(from, start), 'x'.repeat(to - start))
+    from = to
+    i = end
+  }
+  return parts.join('') + src.slice(from)
+}
+
 function escapeLinkText(s: string): string {
-  return s.replace(/([\\\[\]])/g, '\\$1').replace(/\n/g, ' ')
+  const masked = maskCode(s)
+  return s.replace(/[\\[\]]/g, (ch, i) => masked[i] === ch ? '\\' + ch : ch).replace(/\n/g, ' ')
 }
 
 function applyLink(src: string, a: number, b: number): InlineResult {
@@ -293,7 +331,7 @@ function applyLink(src: string, a: number, b: number): InlineResult {
     if (/[\s<>]/.test(inner) || /[()]/.test(inner)) {
       const dest = `<${inner.replace(/</g, '\\<').replace(/>/g, '\\>')}>`
       const text = `[](${dest})`
-      return replaced(a, b, text, 3, 3 + inner.length)
+      return replaced(a, b, text, 4, 2 + dest.length)
     }
     const text = `[](${inner})`
     return replaced(a, b, text, 3, 3 + inner.length)
@@ -310,15 +348,17 @@ function linkCovering(
   b: number,
 ): { start: number; end: number; urlStart: number; urlEnd: number } | null {
   // 支持链接文字里的转义括号与目标里的成对括号（简单一层嵌套）。
-  const re = /\[((?:\\.|[^\]\\])*)\]\(((?:[^()\\]|\\.|\([^()]*\))*)\)/g
+  const re = /\[((?:\\.|[^\]\\])*)\]\((<(?:\\.|[^<>\\\r\n])*>|(?:[^()\\]|\\.|\([^()]*\))*)\)/g
   let m: RegExpExecArray | null
-  while ((m = re.exec(src))) {
+  const masked = maskCode(src)
+  while ((m = re.exec(masked))) {
     const start = m.index
     const end = start + m[0].length
     if (b < start || a > end) continue
     if (a >= start && b <= end) {
       const urlStart = start + 1 + m[1]!.length + 2
-      return { start, end, urlStart, urlEnd: end - 1 }
+      const inset = m[2]!.startsWith('<') && m[2]!.endsWith('>') ? 1 : 0
+      return { start, end, urlStart: urlStart + inset, urlEnd: end - 1 - inset }
     }
   }
   return null

@@ -1,0 +1,40 @@
+#content .blk .md-mermaid:has(> .diagram-zoom) {
+  overflow-x: auto;
+  max-width: 100%;
+}
+#content .blk .diagram-zoom {
+  position: sticky;
+  left: 0;
+  display: block;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--fg-dim);
+  font: 12px/1.4 var(--md-font, sans-serif);
+  cursor: pointer;
+}
+#content .blk .diagram-zoom:is(:hover, :focus-visible, [aria-pressed='true']) {
+  color: var(--accent);
+  border-color: currentColor;
+}
+#content .blk .md-mermaid.diagram-expanded > svg {
+  width: 180% !important;
+  max-width: none !important;
+  height: auto;
+}
+#content .blk .md-mermaid-error-msg {
+  overflow-wrap: anywhere;
+}
+#content .blk[data-index] :is(.md-mermaid, .md-mermaid-error)::after {
+  content: '点击图表编辑源码';
+  visibility: hidden;
+  display: block;
+  text-align: center;
+  color: var(--fg-dim);
+  font: 12px/1.6 var(--md-font, sans-serif);
+}
+
+#content .blk[data-index] :is(.md-mermaid:hover, .md-mermaid:focus-within, .md-mermaid-error)::after {
+  visibility: visible;
+}

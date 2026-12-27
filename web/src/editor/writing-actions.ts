@@ -43,6 +43,7 @@ async function writingEdit(plan: (raw: string) => TextChange | null, label: stri
   })
   try {
     await editorState.lastEdit
+    return true
   } catch (e) {
     reportFailure(label + '失败 · ' + String(e))
   }
@@ -89,6 +90,8 @@ export function insertDiagram(text: string) {
   // 追加到当前块后，避免把列表、表格或代码块从中间拆开。
   const index = editingSource() ? -1 : editorState.activeBlock
   const sourceAt = srcMode.selectionStart
+  const tab = tid()
+  let inserted = -1
   return writingEdit((raw) => {
     let at = index
     if (index < 0) {
@@ -98,15 +101,32 @@ export function insertDiagram(text: string) {
     if (at >= 0 && editorState.v.metaAt(at)?.kind === KIND.CODE && !editorState.v.metaAt(at + 1)) {
       const last = raw.slice(editorState.v.metaAt(at)!.u16_start).trimEnd()
       const fence = /^\s*(`{3,}|~{3,})/.exec(last)?.[1]
-      if (fence && (!last.includes('\n') || !last.split('\n').at(-1)?.trim().startsWith(fence))) {
+      const closing = /^ {0,3}(`{3,}|~{3,})$/.exec(last.split('\n').at(-1) ?? '')?.[1]
+      if (fence && (!last.includes('\n') || !closing?.startsWith(fence))) {
         renderStats('请先闭合当前代码围栏')
         return null
       }
     }
     const start = editorState.v.metaAt(at + 1)?.u16_start ?? raw.length
     const prefix = start && !/\n\s*\n$/.test(raw.slice(0, start)) ? '\n\n' : ''
+    inserted = start + prefix.replace(/\n/g, eolOf(raw)).length
     return { start, end: start, text: (prefix + text + '\n\n').replace(/\n/g, eolOf(raw)) }
-  }, '已插入图表')
+  }, '已插入图表').then(async ok => {
+    if (!ok || inserted < 0 || tab !== docState.curId || editTail.has(tab)) return
+    if (srcModeOn) {
+      const at = rawToNorm(sourceState.srcRaw, inserted)
+      const line = sourceState.srcNorm.indexOf('\n', at)
+      revealSourceOffset(line < 0 ? at : line + 1)
+    }
+    if (editorState.viewMode === 'source') return
+    let lo = 0, hi = editorState.v.metaCount()
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (editorState.v.metaAt(mid)!.u16_start < inserted) lo = mid + 1
+      else hi = mid
+    }
+    if (editorState.v.metaAt(lo)?.u16_start === inserted) await editorState.v.ensureBlockVisible(lo)
+  })
 }
 
 // 指针点图表时直接打开对应的源码位置，保留右侧实时渲染和原有撤销历史。
@@ -115,13 +135,19 @@ export async function editDiagram(index: number) {
   if (readOnly || editorState.srcComposing || proxy.ime.isComposing) return
   await editTail.get(tab)
   if (tab !== docState.curId) return
+  const errorLine = Number(editorState.v.nodeAt(index)?.querySelector<HTMLElement>('.md-mermaid-error')?.dataset.errorLine) || 1
   const start = blockMeta(tab, index)?.u16_start
   if (start === undefined) return
   if (editorState.viewMode !== 'split') await setViewMode('split')
   if (tab !== docState.curId || editorState.viewMode !== 'split') return
   const at = rawToNorm(sourceState.srcRaw, start)
   const line = sourceState.srcNorm.indexOf('\n', at)
-  const pos = line >= 0 ? line + 1 : at
+  let pos = line >= 0 ? line + 1 : at
+  for (let n = 1; n < errorLine; n++) {
+    const next = sourceState.srcNorm.indexOf('\n', pos)
+    if (next < 0) break
+    pos = next + 1
+  }
   revealSourceOffset(pos)
   renderStats('左侧修改图表源码，右侧实时预览')
 }
