@@ -1,6 +1,8 @@
 import { content } from '../app/dom'
 import { mutateBlock } from './tables'
-import { withImageWidth, imageWidths } from '../markup-edit'
+import { imageWidths } from '../markup-edit'
+import { imageWidthChange } from './markdown-compatibility'
+import { trackWidthDrag } from './width-drag'
 import { tid } from '../documents/session'
 import { invoke } from '@tauri-apps/api/core'
 import type { SavedImage } from '../app/types'
@@ -31,30 +33,17 @@ export function selectImage(img: HTMLImageElement): void {
     content.appendChild(handle)
     handle.addEventListener('pointerdown', (e) => {
       if (!selectedImg || readOnly) return
-      e.preventDefault()
-      e.stopPropagation()
       const target = selectedImg
-      const originalWidth = target.style.width
-      const startX = e.clientX
-      const startW = target.getBoundingClientRect().width
-      const move = (ev: PointerEvent) => {
-        target.style.width = `${Math.min(1600, Math.max(32, Math.round(startW + ev.clientX - startX)))}px`
-      }
-      const up = (ev: PointerEvent) => {
-        window.removeEventListener('pointermove', move)
-        window.removeEventListener('pointerup', up)
-        const w = Math.min(1600, Math.max(32, Math.round(startW + ev.clientX - startX)))
-        target.style.width = originalWidth
-        if (Math.abs(w - startW) < 4) return
+      const tab = tid()
+      trackWidthDrag(e, target, 32, 1600, w => {
+        if (readOnly || tab !== tid() || selectedImg !== target) return
         const host = target.closest('.blk') as HTMLElement | null
         const index = Number(host?.dataset.index)
         const url = target.dataset.rel || target.getAttribute('src') || ''
         if (!Number.isFinite(index) || !url) return
         const occurrence = imageOccurrence(target, url)
-        void mutateBlock(index, (src) => editImage(src, url, occurrence, (token) => withImageWidth(token, '', w)))
-      }
-      window.addEventListener('pointermove', move)
-      window.addEventListener('pointerup', up)
+        void mutateBlock(index, src => imageWidthChange(src, url, occurrence, w), undefined, tab, target)
+      })
     })
   }
   const ir = img.getBoundingClientRect()

@@ -38,6 +38,8 @@ import { readingPanel } from '/src/settings/reading-panel.ts'
 import { preparePrintStage, exportDocumentPng, openExport, exportPanel } from '/src/export/document.ts'
 import { stageDocumentHtml } from '/src/export-html.ts'
 import { renderDiagrams } from '/src/render-diagram.ts'
+import { reopenClosedTab } from '/src/app/desktop.ts'
+import { navigationKeys } from '/src/shortcuts.ts'
 import { saveTab } from '/src/documents/save.ts'
 
 export async function runWritingTests(testDocument, pagedDocument) {
@@ -50,12 +52,24 @@ export async function runWritingTests(testDocument, pagedDocument) {
   connectActions()
   ck(typeof originalEdit === 'function' && actions.applyEdit === originalEdit, 'startup action bindings')
   const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  const until = async selector => {
+    for (let i = 0; i < 90; i++) {
+      const found = document.querySelector(selector)
+      if (found) return found
+      await wait(20)
+    }
+    throw Error('未找到控件 ' + selector + ' ' + results.filter(r => r.startsWith('FAIL')).join(';'))
+  }
   try {
     while (!welcomeState.shellReady || !cur()?.path) await wait(100)
     await wait(400)
     const t = cur(),
       tab = t.id
     if (t.path !== testDocument) throw Error('bad path')
+    ck(document.documentElement.dataset.sidebar === '0' && !configState.prefs.showOutline &&
+      !document.getElementById('sidebar').getBoundingClientRect().width &&
+      document.getElementById('docbar').getBoundingClientRect().bottom <= document.getElementById('topbar').getBoundingClientRect().bottom,
+      'new profile gets single toolbar without docks')
     ck(document.activeElement === proxy.ta && editorState.activeBlock === 0,
       'nonempty startup accepts IME input without an extra click')
     const read = () => invoke('get_document_text', { tab })
@@ -117,6 +131,34 @@ export async function runWritingTests(testDocument, pagedDocument) {
     readingPanel.get().close()
     await openSettings('appearance')
     ck(settingsPanel.visible && modalLayerOpen(), 'settings first use blocks editor shortcuts')
+    const popup = settingsPanel.get().el
+    const popupRect = popup.getBoundingClientRect()
+    ck(popupRect.left >= 10 && popupRect.top >= 40 && Math.abs(popupRect.left*2 + popupRect.width-innerWidth) < 2 &&
+       document.getElementById('app').inert && document.querySelectorAll('.settings-backdrop').length === 1,
+       'settings is a centered modal above the inert editor')
+    const foot = popup.querySelector('.settings-page-foot')
+    for (const category of popup.querySelectorAll('.settings-nav-item')) {
+      category.click()
+      const pane = popup.querySelector('.settings-content')
+      const top = foot.getBoundingClientRect().top
+      pane.scrollTop = pane.scrollHeight
+      ck(pane.scrollWidth <= pane.clientWidth + 1 && top === foot.getBoundingClientRect().top &&
+        foot.getBoundingClientRect().bottom <= popupRect.bottom && pane.getBoundingClientRect().bottom <= top + 1,
+        'fixed modal actions and no horizontal clipping ' + category.dataset.category,
+        [pane.scrollWidth,pane.clientWidth,top])
+    }
+    popup.querySelector('.settings-nav-item[data-category="appearance"]').click()
+    const paperRoot = document.documentElement
+    const origPaper = paperRoot.dataset.paper
+    const paperValue = localStorage.getItem('md-paper')
+    for (const id of ['warm','dark','light','system']) {
+      const button = settingsPanel.get().el.querySelector('.paper-options button[data-paper="'+id+'"]')
+      button.click()
+      const expected = id === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : id
+      ck(button.getAttribute('aria-pressed') === 'true' && paperRoot.dataset.paper === expected &&
+        localStorage.getItem('md-paper') === paperValue, 'paper preview before save '+id)
+    }
+    settingsPanel.get().el.querySelector('.paper-options button[data-paper="warm"]').click()
     const settingsSearch = settingsPanel.get().el.querySelector('.settings-search')
     settingsSearch.value = '自动保存'
     settingsSearch.dispatchEvent(new Event('input'))
@@ -124,6 +166,8 @@ export async function runWritingTests(testDocument, pagedDocument) {
     settingsHit?.click()
     ck(settingsHit?.textContent.includes('自动保存') && document.activeElement.tagName === 'SELECT', 'settings search jumps to autosave')
     settingsPanel.get().requestClose()
+    ck(paperRoot.dataset.paper === origPaper && localStorage.getItem('md-paper') === paperValue,
+      'closing settings restores original paper')
     await openNavigator()
     ck(commandPalette.visible, 'first quick navigation opens')
     commandPalette.get().close()
@@ -169,6 +213,19 @@ export async function runWritingTests(testDocument, pagedDocument) {
       const list = help.querySelector('.shortcut-list')
       ck(document.activeElement === filter && list.scrollHeight > list.clientHeight &&
         help.getBoundingClientRect().bottom <= innerHeight, 'shortcut help fits viewport and scrolls')
+      const profile = help.querySelector('[aria-label="导航快捷键方案"]')
+      ck(profile?.value === 'mo', 'default navigation shortcuts')
+      const chooseProfile = async key => {
+        profile.value = key
+        profile.dispatchEvent(new Event('change'))
+        for (let i = 0; profile.disabled && i < 80; i++) await wait(25)
+        ck(document.activeElement === profile && !profile.disabled && localStorage.getItem('mo-typora-shortcuts') === (key === 'typora' ? '1' : '0'),
+          'shortcut profile persists ' + key)
+      }
+      await chooseProfile('typora')
+      ck(navigationKeys['quick-open'] === 'CmdOrCtrl+Shift+O' && navigationKeys['scroll-selection'] === 'CmdOrCtrl+J',
+        'Typora navigation updates native and web shortcuts')
+      await chooseProfile('mo')
       const shortcutStore = 'mo-command-prefs-v1'
       const prior = localStorage.getItem(shortcutStore)
       const findAssign = list.querySelector('[aria-label="自定义快捷键 · 查找 / 替换"]')
@@ -312,13 +369,46 @@ export async function runWritingTests(testDocument, pagedDocument) {
       ck((await read()) === tableDoc.replace('| 三', '|  |  |\n| 三'), 'insert table row immediately below target', await read())
       await doUndo()
       ck((await read()) === tableDoc, 'one undo restores table')
+      const chooseRewrite = async (name, accept) => {
+        const dialog = await until('.modal-back .modal-actions')
+        const confirm = dialog.lastElementChild
+        ck(confirm.textContent.includes(name) && document.activeElement === dialog.firstElementChild, 'rewrite notice defaults to cancel '+name)
+        ;(accept ? confirm : dialog.firstElementChild).click()
+        await editorState.lastEdit
+        await wait(60)
+      }
+      for (const accept of [false,true]) {
+        const first = editorState.v.nodeAt(0).querySelector('tbody td')
+        showEditorContextMenu(110,120,first)
+        pickTool('向右合并').click()
+        await chooseRewrite('合并', accept)
+        ck(accept ? (await read()).includes('colspan="2"') : (await read()) === tableDoc, 'merge decision '+accept, await read())
+      }
+      await doUndo()
+      ck((await read()) === tableDoc, 'merge undo restores original markdown')
+      for (const approve of [false, true]) {
+        const grip = await until('#content .blk .col-resize')
+        grip.dispatchEvent(new PointerEvent('pointerdown', {pointerId:12,button:0,clientX:80,bubbles:true}))
+        window.dispatchEvent(new PointerEvent('pointermove', {pointerId:12,clientX:120}))
+        window.dispatchEvent(new PointerEvent('pointerup', {pointerId:12,clientX:120}))
+        await chooseRewrite('写入列宽', approve)
+        const raw = await read()
+        ck(approve ? raw.startsWith(tableDoc) && raw.includes('<!-- mo-cols:') : raw === tableDoc,
+          'column width write decision ' + approve, raw)
+      }
+      await doUndo()
+      ck((await read()) === tableDoc, 'column width undo restores exact markdown')
       const picture = '![图](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==)'
       await reset(picture + ' ' + picture)
       const images = editorState.v.nodeAt(0).querySelectorAll('img')
       if (images[1]) showEditorContextMenu(140, 120, images[1])
       ck(!!pickTool('自定义宽度…') && !!pickTool('修改图片路径…') && !!pickTool('编辑图注…'), 'image tools reachable')
       pickTool('宽度 240 px')?.click()
-      await editorState.lastEdit
+      await chooseRewrite('设置宽度', false)
+      ck((await read()) === picture + ' ' + picture, 'cancel conversion preserves both images')
+      showEditorContextMenu(140, 120, images[1])
+      pickTool('宽度 240 px')?.click()
+      await chooseRewrite('设置宽度', true)
       const resized = '<img src="' + picture.slice(picture.indexOf('(') + 1, -1) + '" alt="图" width="240">'
       ck((await read()) === picture + ' ' + resized, 'second duplicate image resized alone', await read())
       await doUndo()
@@ -404,10 +494,43 @@ export async function runWritingTests(testDocument, pagedDocument) {
     handle.dispatchEvent(new MouseEvent('dblclick'))
     await setViewMode('wysiwyg')
     await wait(150)
-    await tidyDocument()
+    proxy.ta.focus()
+    const reopen = new KeyboardEvent('keydown', { key: 'T', code: 'KeyT', shiftKey: true, metaKey: true, bubbles: true, cancelable: true })
+    proxy.ta.dispatchEvent(reopen)
+    await wait(80)
+    ck(reopen.defaultPrevented && !document.querySelector('.writing-tidy') && (await read()) === seed, 'reopen key cannot rewrite Chinese prose')
+    const cancelled = tidyDocument()
+    const cancel = await until('.writing-tidy [data-action="cancel"]')
+    ck((await read()) === seed, 'tidy preview leaves markdown untouched')
+    cancel.click()
+    await cancelled
+    ck((await read()) === seed, 'cancel tidy preview')
+    const applying = tidyDocument()
+    const confirm = await until('.writing-tidy [data-action="apply"]')
+    confirm.click()
+    await applying
     ck((await read()) === seed.replace('中文ABC,测试中文', '中文 ABC，测试中文'), 'tidy', await read())
     await doUndo()
     ck((await read()) === seed, 'tidy undo', await read())
+    const mixed = '第1章,出发!\r\n\r\n第二段Mo正文,示例。 `第1章` [链接2](https://example.org/a) $A中文$\r\n\r\n最后3行。'
+    await reset(mixed)
+    await setViewMode('source')
+    const end = srcMode.value.indexOf('最后')
+    srcMode.setSelectionRange(0, end, 'backward')
+    const ranged = tidyDocument()
+    const opts = await until('.writing-tidy select')
+    ck(opts.value === 'selection', 'reverse range defaults to selection')
+    const tidyRows = document.querySelectorAll('.tidy-lines input')
+    ck(tidyRows.length === 2, 'preview filters changes by selection', tidyRows.length)
+    tidyRows[0]?.click()
+    document.querySelector('.writing-tidy [data-action="apply"]').click()
+    await ranged
+    ck((await read()) === mixed.replace('第二段Mo正文,示例', '第二段 Mo 正文，示例'), 'partial tidy preserves links math code and CRLF', await read())
+    await doUndo()
+    ck((await read()) === mixed, 'partial tidy one undo')
+    await setViewMode('wysiwyg')
+    await reset()
+
     await openNavigator()
     ck(
       commandPalette.visible && commandPalette.get().el.querySelectorAll('.command-row').length >= 4,
@@ -885,6 +1008,80 @@ export async function runWritingTests(testDocument, pagedDocument) {
     key('Backspace')
     await editorState.lastEdit
     ck((await read()) === '春江潮水', 'backspace merges split paragraphs', await read())
+    {
+      // 同一轮按键之间故意不等 IPC。既查 Rust 原文，也查下一键实际使用的代理框与光标。
+      const checkJoin = async (label, expected, at) => {
+        await editorState.lastEdit
+        const text = await read()
+        const first = expected.split(/\r?\n\r?\n/)[0]
+        ck(text === expected && editorState.activeBlock === 0 && ta.value === first &&
+          ta.selectionStart === at && ta.selectionEnd === at && !selection.spanSel, label,
+          { text, block: editorState.activeBlock, value: ta.value, start: ta.selectionStart, end: ta.selectionEnd })
+      }
+      const left = '中A👩🏽‍💻', right = 'e\u0301乙', tail = '\r\n\r\n第三段'
+      const original = left + '\r\n\r\n' + right + tail
+      for (const name of ['Delete', 'Backspace']) {
+        const back = name === 'Backspace'
+        await reset(original)
+        await activate(back ? 1 : 0, back ? 0 : left.length)
+        key(name)
+        key(name)
+        const result = (back ? '中A' + right : left + '乙') + tail
+        const at = back ? 2 : left.length
+        await checkJoin(name + ' twice joins then deletes one grapheme', result, at)
+        await doUndo()
+        ck((await read()) === left + right + tail, name + ' undo only the adjacent grapheme', await read())
+        await doUndo()
+        ck((await read()) === original, name + ' undo restores CRLF separator', await read())
+        await doRedo()
+        await doRedo()
+        await checkJoin(name + ' redo preserves third paragraph', result, at)
+      }
+      await reset('甲\n\n乙\n\n尾段')
+      await activate(1, 0)
+      key('Backspace')
+      type('X')
+      type('Y')
+      await checkJoin('type immediately after paragraph join', '甲XY乙\n\n尾段', 3)
+      await doUndo()
+      await checkJoin('undo typed burst keeps paragraph join', '甲乙\n\n尾段', 1)
+      key('z', { metaKey: true })
+      type('新')
+      await editorState.lastEdit
+      ck((await read()) === '甲\n\n新乙\n\n尾段' && editorState.activeBlock === 1 && ta.selectionStart === 1,
+        'type at restored paragraph after queued undo', await read())
+      await reset('甲A\n\n中间\n\nB乙')
+      await activate(0, 1)
+      selection.spanSel = { aBlock: 2, aRaw: 1, fBlock: 0, fRaw: 1 }
+      type('🇨🇳')
+      type('X')
+      await checkJoin('reverse range input without keydown and next key', '甲🇨🇳X乙', '甲🇨🇳X'.length)
+      await doUndo()
+      await doUndo()
+      ck((await read()) === '甲A\n\n中间\n\nB乙', 'undo reverse range replacement', await read())
+      await reset('甲A\n\n🇨🇳乙')
+      await activate(0, 2)
+      key('ArrowRight', { shiftKey: true })
+      await navTail
+      ck(selection.spanSel?.fRaw === '🇨🇳'.length, 'extend over flag as one grapheme', selection.spanSel)
+      key('ArrowLeft', { shiftKey: true })
+      await navTail
+      await checkJoin('reverse shift returns to visible anchor', '甲A\n\n🇨🇳乙', 2)
+      for (const confirm of [false, true]) {
+        await reset('前😀\n\n乙\n\n尾')
+        await activate(1, 0)
+        key('Backspace')
+        ta.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+        ta.setRangeText('xin', 0, 0, 'end')
+        ta.dispatchEvent(new CompositionEvent('compositionupdate', { bubbles: true, data: 'xin' }))
+        await editorState.lastEdit
+        ck(ta.value === 'xin乙' && (await read()) === '前😀乙\n\n尾', 'join preserves marked text', ta.value)
+        if (confirm) ta.setRangeText('新', 0, 3, 'end')
+        ta.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: confirm ? '新' : '' }))
+        await checkJoin(confirm ? 'commit after join' : 'cancel after join',
+          confirm ? '前😀新乙\n\n尾' : '前😀乙\n\n尾', confirm ? 4 : 3)
+      }
+    }
     await reset('中文正文')
     await activate(0, 3)
     selection.spanSel = { aBlock: 0, aRaw: 1, fBlock: 0, fRaw: 3 }
@@ -936,7 +1133,9 @@ export async function runWritingTests(testDocument, pagedDocument) {
     if (cur() !== t || t.path !== testDocument) throw Error('test document changed')
     if (!(await saveTab(t, false))) throw Error('save failed')
     await closeTab(tab)
-    await openDoc(t.path, true)
+    await reopenClosedTab()
+    ck(cur()?.path === testDocument,'reopen closed tab reads saved file')
+    if (cur()?.path !== testDocument) await openDoc(t.path, true)
     ck((await invoke('get_document_text', { tab: tid() })) === seed, 'save close reopen')
     await invoke('debug_grant_path', { path: pagedDocument })
     const opened = await openDoc(pagedDocument, true)

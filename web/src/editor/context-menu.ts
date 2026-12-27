@@ -1,13 +1,13 @@
 import { lazyPanel } from '../ui/lazy-panel'
 import { createContextMenu, type ContextMenuItem, askText } from '../ui'
 import { editImage, changeImagePath, resetImageWidth } from './image-tools'
+import { imageWidthChange } from './markdown-compatibility'
 import { alignColumns, insertTableRow } from './table-tools'
 import { tid } from '../documents/session'
 import { replaceImageFile, imageOccurrence, copyImagePath } from './images'
-import { mutateBlock, tableState, paintCellRange } from './tables'
+import { mutateBlock, tableState } from './tables'
 import {
   withImageAlt,
-  withImageWidth,
   isTable,
   isHtmlTable,
   tableAlign,
@@ -53,7 +53,11 @@ export function showEditorContextMenu(x: number, y: number, target: HTMLElement)
     if (!readOnly && url && occurrence >= 0) {
       const update = (edit: (token: string) => string) =>
         !readOnly && tab === tid() && img.isConnected && mutateBlock(index, (src) => editImage(src, url, occurrence, edit), undefined, tab)
-      const resize = (width: number) => void update((token) => withImageWidth(token, '', width))
+      const current = Math.round(img.getBoundingClientRect().width)
+      const resize = (width: number) => {
+        if (readOnly || tab !== tid() || !img.isConnected || width === current) return
+        void mutateBlock(index, src => imageWidthChange(src, url, occurrence, width), undefined, tab, img)
+      }
       items.push({ label: '替换图片…', onPick: () => replaceImageFile(index, url, occurrence) })
       items.push({
         label: img.alt ? '编辑图注…' : '写图注…',
@@ -65,7 +69,6 @@ export function showEditorContextMenu(x: number, y: number, target: HTMLElement)
       for (const width of [240, 480, 720]) {
         items.push({ label: `宽度 ${width} px`, onPick: () => resize(width) })
       }
-      const current = Math.round(img.getBoundingClientRect().width)
       items.push({
         label: '自定义宽度…', hint: `${current} px`,
         onPick: async () => {
@@ -113,6 +116,19 @@ export function showEditorContextMenu(x: number, y: number, target: HTMLElement)
       const blkEl = table.closest('.blk') as HTMLElement | null
       const domTables = blkEl ? Array.from(blkEl.querySelectorAll('table')) : []
       const tableIndex = Math.max(0, domTables.indexOf(table))
+      const tab = tid()
+      const merge = (range: { r0: number; c0: number; r1: number; c1: number }) => {
+        if (range.r0 === range.r1 && range.c0 === range.c1) return
+        const top = Math.min(range.r0, range.r1)
+        const left = Math.min(range.c0, range.c1)
+        void mutateBlock(
+          index,
+          (src) => ({ text: tableMerge(src, range.r0, range.c0, range.r1, range.c1, tableIndex), notice: 'merge' }),
+          (next) => tableCellStart(next, top, left, tableIndex),
+          tab,
+          table,
+        )
+      }
       let clickedRow = -1
       let clickedCol = -1
       if (cellInTable) {
@@ -169,11 +185,9 @@ export function showEditorContextMenu(x: number, y: number, target: HTMLElement)
             })
           }
           if (!selected || (rangeHere.r0 === rangeHere.r1 && rangeHere.c0 === rangeHere.c1)) {
-            const merge = (r: number, c: number) => void mutateBlock(index,
-              (src) => tableMerge(src, clickedRow, clickedCol, r, c, tableIndex),
-              (next) => tableCellStart(next, clickedRow, clickedCol, tableIndex))
-            if (cellInTable?.nextElementSibling) tableItems.push({ label: '向右合并', hint: '转 HTML', onPick: () => merge(clickedRow, clickedCol + 1) })
-            if (table.rows[clickedRow + 1]?.cells[clickedCol]) tableItems.push({ label: '向下合并', hint: '转 HTML', onPick: () => merge(clickedRow + 1, clickedCol) })
+            const adjacent = (r1: number, c1: number) => merge({ r0: clickedRow, c0: clickedCol, r1, c1 })
+            if (cellInTable?.nextElementSibling) tableItems.push({ label: '向右合并', hint: '转 HTML', onPick: () => adjacent(clickedRow, clickedCol + 1) })
+            if (table.rows[clickedRow + 1]?.cells[clickedCol]) tableItems.push({ label: '向下合并', hint: '转 HTML', onPick: () => adjacent(clickedRow + 1, clickedCol) })
           }
         }
         if (clickedRow > 0) tableItems.push({
@@ -221,19 +235,9 @@ export function showEditorContextMenu(x: number, y: number, target: HTMLElement)
         (tableState.cellRange.r0 !== tableState.cellRange.r1 || tableState.cellRange.c0 !== tableState.cellRange.c1)
       ) {
         const range = tableState.cellRange
-        const top = Math.min(range.r0, range.r1)
-        const left = Math.min(range.c0, range.c1)
         tableItems.unshift({
           label: '合并单元格', hint: '转 HTML',
-          onPick: () => {
-            void mutateBlock(
-              index,
-              (src) => tableMerge(src, range.r0, range.c0, range.r1, range.c1, tableIndex),
-              (next) => tableCellStart(next, top, left, tableIndex),
-            )
-            tableState.cellRange = null
-            paintCellRange(table)
-          },
+          onPick: () => merge(range),
         })
       }
     }

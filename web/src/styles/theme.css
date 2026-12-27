@@ -1,5 +1,5 @@
 /* ==========================================================================
-   ivyNote 风格（单主题）：白纸 + #f6f8fa 书架 + 常青绿；不再有第二套配色。
+   编辑器组件共用的视觉样式，颜色由纸张外观决定。
    ========================================================================== */
 
 /* --- 书架（左栏）--- */
@@ -74,7 +74,7 @@ html[data-sidebar='0'] #sidebar { display: none !important; }
 .tree-change .tree-ico { color: var(--fg-faint); }
 .tree-indent { padding-left: 26px; }
 #lib-tree .lib-empty { margin: 10px 14px; color: var(--fg-dim); font-size: 13px; line-height: 1.6; }
-#lib-tree .lib-pick { margin-top: 10px; border: 1px solid var(--border); background: #fff; color: var(--fg); border-radius: 8px; padding: 6px 10px; font: inherit; cursor: pointer; }
+#lib-tree .lib-pick { margin-top: 10px; border: 1px solid var(--border); background: var(--paper); color: var(--fg); border-radius: 8px; padding: 6px 10px; font: inherit; cursor: pointer; }
 #lib-tree .lib-card { border: 0; border-radius: 8px; background: transparent; padding-block: 5px; padding-right: 8px; width: calc(100% - 16px); margin: 0 8px; display: flex; align-items: center; gap: 6px; }
 #lib-tree .lib-card:hover { background: var(--pill-hover); }
 #lib-tree .lib-card.on { background: var(--accent-soft); color: var(--fg); font-weight: 600; box-shadow: inset 2px 0 var(--accent); }
@@ -207,7 +207,7 @@ html[data-printing='1'] #sidebar { display: none !important; }
   top: 1px;
   width: 4px;
   height: 8px;
-  border: solid #fff;
+  border: solid var(--on-accent);
   border-width: 0 1.8px 1.8px 0;
   transform: rotate(45deg);
 }

@@ -1,7 +1,7 @@
 {
   "name": "mo",
-  "version": "0.5.0-beta.2",
-  "description": "Mo is a local-first WYSIWYG Markdown editor for Chinese writing, with source and split views and PDF, DOCX, HTML and PNG export.",
+  "version": "0.5.0-beta.3",
+  "description": "Mo is a local-first WYSIWYG Markdown editor for Chinese writing, with typography previews, light, warm and dark modes, and PDF, DOCX, HTML and PNG export.",
   "private": true,
   "type": "module",
   "license": "MIT",

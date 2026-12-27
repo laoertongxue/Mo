@@ -1,3 +1,5 @@
+import { tidyLines } from './writing-tidy.ts'
+
 // 编辑动作的纯文本部分。所有偏移和 Rust edit 接口一致，使用 UTF-16。
 export const diagrams = [
   ['flow', '流程图', 'flowchart LR\n  A[收到需求] --> B{评审通过？}\n  B -->|通过| C[实施]\n  B -->|调整| A'],
@@ -75,25 +77,10 @@ export function surround(key: string, selection: string): string | null {
     : null
 }
 
-// 仅用于可见正文块。疑似代码、链接、公式、HTML、表格和引用定义的整行保持原样。
+// 与预览使用同一套规则。输入应为完整正文块，不能先截断到选区。
 export function tidyProse(text: string): string {
-  return text.replace(/[^\r\n]+/g, (line) => {
-    if (!/\p{Script=Han}/u.test(line) || /[`$<>\[\]\\|@]|:\/\/|www\.|^\s{4}|^\s*(?:~~~|---|:::)/i.test(line))
-      return line
-    return line
-      .replace(/(\p{Script=Han})([a-zA-Z0-9])/gu, '$1 $2')
-      .replace(/([a-zA-Z0-9])(\p{Script=Han})/gu, '$1 $2')
-      .replace(
-        /(\p{Script=Han}) *([,!?;:]) *(?=\p{Script=Han}|$)/gu,
-        (_, word, mark) => word + '，！？；：'[',!?;:'.indexOf(mark)],
-      )
-      .replace(
-        /([a-zA-Z0-9]) *([,!?;:]) *(?=\p{Script=Han})/gu,
-        (_, word, mark) => word + '，！？；：'[',!?;:'.indexOf(mark)],
-      )
-      .replace(/(\p{Script=Han}) +([，。！？、；：])/gu, '$1$2')
-      .replace(/([，。！？、；：]) +(?=\p{Script=Han})/gu, '$1')
-  })
+  const change = combineChanges(text, tidyLines(text).flatMap(line => line.changes))
+  return change ? text.slice(0, change.start) + change.text + text.slice(change.end) : text
 }
 
 export type TextChange = { start: number; end: number; text: string }

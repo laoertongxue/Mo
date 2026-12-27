@@ -4,9 +4,23 @@
 
 墨是一款为中文写作设计的开源 Markdown 编辑器，支持 macOS、Windows 和 Linux。直接在排好版的正文里写作，光标移入加粗、链接等内容时再查看标记。保存后仍是本地的 `.md` 文件。
 
-[下载稳定版](https://github.com/laoertongxue/Mo/releases/latest) · [试用 0.5.0 Beta 2](https://github.com/laoertongxue/Mo/releases/tag/v0.5.0-beta.2) · [使用指南](docs/guide.md) · [反馈问题](https://github.com/laoertongxue/Mo/issues)
+[下载稳定版](https://github.com/laoertongxue/Mo/releases/latest) · [试用 0.5.0 Beta 3](https://github.com/laoertongxue/Mo/releases/tag/v0.5.0-beta.3) · [使用指南](docs/guide.md) · [反馈问题](https://github.com/laoertongxue/Mo/issues)
 
-![墨的写作界面，左侧是书架，右侧是章节大纲](docs/screenshot.png)
+![墨 Beta 3 的单栏写作界面](docs/screenshot.png)
+
+## Beta 3 · 写作时把文章留在眼前
+
+初次打开普通文稿，顶部只留一行工具。打开「更多 → 外观与阅读」，在文章上方预览纸白、暖纸或夜墨。点「完成」保存，按 Esc 回到改动前的设置。书架和大纲随时可以重新展开。
+
+| 暖纸与设置弹窗 | 夜墨与章节大纲 |
+| --- | --- |
+| ![暖纸上的外观设置弹窗](docs/screenshots/settings.png) | ![夜墨外观与展开的大纲](docs/screenshots/night.png) |
+
+**习惯 Typora？** 在「帮助 → 快捷键」里切换导航方案。两套方案都可以用 `⌘⇧T` 或 `Ctrl+Shift+T` 重开最近关闭的文件。首次合并 Markdown 表格、把图片改写为 HTML 或写入列宽注释前，墨会先说明文件将怎样变化。
+
+**想统一一篇文章的中文排版？** 选中文字，打开「更多 → 整理中文排版…」。选择范围、逐行核对，取消不想应用的改动。确认后的修改可以一次撤销。
+
+![选择要应用的中文排版差异](docs/screenshots/typography.png)
 
 ## 从一篇文章开始
 
@@ -28,7 +42,7 @@
 
 ## 下载和安装
 
-[稳定版](https://github.com/laoertongxue/Mo/releases/latest)适合日常使用。[Beta 2 更新说明](docs/releases/v0.5.0-beta.2.md)列出本轮改动与已知限制。测试版可能与稳定版共用设置或覆盖安装，试用前请备份文稿。
+[稳定版](https://github.com/laoertongxue/Mo/releases/latest)适合日常使用。[Beta 3 更新说明](docs/releases/v0.5.0-beta.3.md)列出本轮改动与已知限制。测试版可能与稳定版共用设置或覆盖安装，试用前请备份文稿。
 
 | 系统 | 选择安装包 |
 | --- | --- |
@@ -45,6 +59,8 @@
 打开文稿时读取全文并建立索引，滚动时渲染视口附近的内容，Mermaid 图表按需加载。[性能测试方法与历史数据](docs/performance/README.md)
 
 ## 版本记录
+
+**[v0.5.0-beta.3](docs/releases/v0.5.0-beta.3.md)**　改进连续编辑、导航快捷键和 Markdown 兼容提示。新增单栏默认布局、三种外观、中文排版预览与设置弹窗。
 
 **[v0.5.0-beta.2](docs/releases/v0.5.0-beta.2.md)**　修复从欢迎页新建后偶尔无法立即输入的问题。PDF 和 HTML 不再重复显示同名标题，打印时勾选状态更清楚，macOS 的短首段尽量随标题一起分页。
 

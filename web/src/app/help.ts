@@ -1,9 +1,9 @@
-import { availableChords, canPromote, readCommands, storeCommands } from '../command-preferences'
+import { availableChords, canPromote, readCommands, storeCommands, storeTyporaShortcuts } from '../command-preferences'
 import { openModal } from '../ui/modal'
-import { shortcutLabel } from '../shortcuts'
+import { navigationKeys, paintShortcutChrome, setNavigationKeys, shortcutLabel } from '../shortcuts'
 import { proxy } from '../editor/instance'
 import type { CommandItem } from '../ui'
-import { invoke } from '@tauri-apps/api/core'
+import { invoke, isTauri } from '@tauri-apps/api/core'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { srcMode } from './dom'
 import { dragPlain } from '../editor/selection'
@@ -61,13 +61,20 @@ export async function showAbout(): Promise<void> {
   a.textContent = '查看版本说明与下载'
   a.onclick = () => void openUrl('https://github.com/laoertongxue/Mo/releases')
   body.append(p)
-  if (ver === '0.5.0-beta.2') {
+  if (ver === '0.5.0-beta.3') {
     const note = document.createElement('p')
-    note.textContent = 'Beta 2 修复新建文档后的输入焦点，改进同名标题、任务勾选标记与 macOS 打印分页。'
+    note.textContent = 'Beta 3 新增设置弹窗、三种写作外观、中文排版预览和 Typora 导航方案。合并表格或改写图片标记前会提示。'
     body.append(note)
   }
   body.append(a)
   showNote('关于墨', body)
+}
+
+export async function applyTyporaShortcuts(enabled: boolean): Promise<void> {
+  // 原生加速键先于 WebView 接收按键，菜单重建成功后再切换网页端。
+  if (isTauri()) await invoke('refresh_app_menu', { typoraShortcuts: enabled })
+  setNavigationKeys(enabled)
+  paintShortcutChrome()
 }
 
 export function showShortcuts(baseCommands: CommandItem[]): void {
@@ -84,7 +91,31 @@ export function showShortcuts(baseCommands: CommandItem[]): void {
   const chords = availableChords(baseCommands)
   const feedback = document.createElement('span')
   feedback.role = 'status'
-  feedback.textContent = '☆ 置顶常用命令，点击键位可添加快捷键'
+  feedback.textContent = '☆ 置顶命令，点键位可自定义'
+  const profile = document.createElement('select')
+  profile.setAttribute('aria-label', '导航快捷键方案')
+  profile.title = '切换墨和 Typora 的导航快捷键，保留自定义键位'
+  profile.add(new Option('墨 · 默认', 'mo'))
+  profile.add(new Option('Typora', 'typora'))
+  profile.value = navigationKeys['quick-open'] ? 'typora' : 'mo'
+  profile.onchange = async () => {
+    const enabled = profile.value === 'typora'
+    profile.disabled = true
+    try {
+      await applyTyporaShortcuts(enabled)
+      const open = shortcutLabel('CmdOrCtrl+Shift+O')
+      const jump = shortcutLabel('CmdOrCtrl+J')
+      feedback.textContent = enabled ? `${open} 快速打开 · ${jump} 定位选区` : `${open} 大纲 · ${jump} 快速跳转`
+      if (!storeTyporaShortcuts(enabled)) feedback.textContent = '仅本次生效，无法保存偏好'
+      renderList()
+    } catch {
+      profile.value = navigationKeys['quick-open'] ? 'typora' : 'mo'
+      feedback.textContent = '菜单更新失败，已保留原键位'
+    } finally {
+      profile.disabled = false
+      if (profile.isConnected) profile.focus()
+    }
+  }
   const clear = document.createElement('button')
   clear.type = 'button'
   clear.textContent = '清空最近'
@@ -100,7 +131,7 @@ export function showShortcuts(baseCommands: CommandItem[]): void {
   }
   const line = document.createElement('div')
   line.className = 'shortcut-options'
-  line.append(feedback, clear)
+  line.append(profile, feedback, clear)
   const groups = new Map<string, HTMLElement>()
   const rows: { row: HTMLElement; text: string; id?: string }[] = []
   function add(group: string, label: string, hint: string, id?: string) {
@@ -178,19 +209,25 @@ export function showShortcuts(baseCommands: CommandItem[]): void {
     section.append(row)
     rows.push({ row, id, text: [group, label, hint].join(' ').toLowerCase() })
   }
-  // 系统剪贴板命令不通过命令面板执行。
-  for (const [label, key] of [['撤销','Z'], ['重做','Shift+Z'], ['剪切','X'], ['复制','C'], ['粘贴','V'], ['全选','A']] as const) {
-    add('编辑', label, shortcutLabel('CmdOrCtrl+' + key))
-  }
-  for (const c of baseCommands) {
-    if (c.hint || canPromote(c.id)) add(c.group, c.label, c.hint ?? '', c.id)
-  }
   const empty = document.createElement('p')
   empty.textContent = '没有匹配的快捷键'
   empty.hidden = true
   empty.setAttribute('role', 'status')
-  list.append(empty)
-  field.oninput = () => {
+  function renderList() {
+    groups.clear()
+    rows.length = 0
+    list.replaceChildren()
+    // 系统剪贴板命令不通过命令面板执行。
+    for (const [label, key] of [['撤销','Z'], ['重做','Shift+Z'], ['剪切','X'], ['复制','C'], ['粘贴','V'], ['全选','A']] as const) {
+      add('编辑', label, shortcutLabel('CmdOrCtrl+' + key))
+    }
+    for (const c of baseCommands) {
+      if (c.hint || canPromote(c.id)) add(c.group, c.label, c.hint ?? '', c.id)
+    }
+    list.append(empty)
+    filter()
+  }
+  function filter() {
     const query = field.value.trim().toLowerCase()
     for (const { row, text, id } of rows) {
       const custom = id && prefs.keys[id] ? shortcutLabel(prefs.keys[id]!).toLowerCase() : ''
@@ -200,6 +237,8 @@ export function showShortcuts(baseCommands: CommandItem[]): void {
     empty.hidden = rows.some(({ row }) => !row.hidden)
     list.scrollTop = 0
   }
+  field.oninput = filter
+  renderList()
   body.append(field, line, list)
   showNote('快捷键', body)
 }

@@ -38,6 +38,7 @@ export type SidebarTab = 'files' | 'search' | 'backlinks'
 
 /** 前端本地偏好（不进 Rust Settings；存在 localStorage，换机器不迁移）。 */
 export type SettingsPrefs = {
+  paper: import('./paper').Paper
   mode: WindowMode
   colWidth: number
   spellcheck: boolean

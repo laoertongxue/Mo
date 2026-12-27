@@ -1312,10 +1312,15 @@ fn app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
+// 最近文件变化也会重建菜单，未传键位时沿用本次窗口已应用的方案。
+static TYPORA_SHORTCUTS: AtomicBool = AtomicBool::new(false);
+
 #[tauri::command]
-fn refresh_app_menu(app: tauri::AppHandle) -> Result<(), String> {
-    let menu = build_menu(&app).map_err(|e| e.to_string())?;
+fn refresh_app_menu(app: tauri::AppHandle, typora_shortcuts: Option<bool>) -> Result<(), String> {
+    let typora = typora_shortcuts.unwrap_or_else(|| TYPORA_SHORTCUTS.load(Ordering::Relaxed));
+    let menu = build_menu(&app, typora).map_err(|e| e.to_string())?;
     app.set_menu(menu).map_err(|e| e.to_string())?;
+    TYPORA_SHORTCUTS.store(typora, Ordering::Relaxed);
     Ok(())
 }
 
@@ -1878,6 +1883,8 @@ const MENU: &[MenuGroup] = &[
         &[
             ("new", "新建未命名文档", Some("CmdOrCtrl+N")),
             ("open", "打开…", Some("CmdOrCtrl+O")),
+            ("quick-open", "快速打开文件…", None),
+            ("reopen-tab", "重开最近关闭的标签", Some("CmdOrCtrl+Shift+T")),
             ("pick-notes-root", "选择笔记库文件夹…", None),
             ("", "", None),
             ("save", "保存", Some("CmdOrCtrl+S")),
@@ -1917,6 +1924,7 @@ const MENU: &[MenuGroup] = &[
             ("", "", None),
             ("find", "查找…", Some("CmdOrCtrl+F")),
             ("navigate", "快速跳转…", Some("CmdOrCtrl+J")),
+            ("scroll-selection", "滚动到选区或光标", None),
         ],
     ),
     (
@@ -1959,7 +1967,7 @@ const MENU: &[MenuGroup] = &[
             ("clear-format", "清除格式", Some("CmdOrCtrl+\\")),
             ("insert-image", "插入图片…", None),
             ("", "", None),
-            ("tidy", "整理全文中文排版", Some("CmdOrCtrl+Shift+T")),
+            ("tidy", "整理中文排版…", None),
             ("copy-plain", "复制为纯文本", None),
             ("copy-html", "复制为 HTML", None),
             (
@@ -2051,7 +2059,10 @@ fn recent_menu<R: tauri::Runtime>(
     sub.build()
 }
 
-fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
+fn build_menu<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    typora: bool,
+) -> tauri::Result<tauri::menu::Menu<R>> {
     use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
 
     let mut bar = MenuBuilder::new(app);
@@ -2104,8 +2115,15 @@ fn build_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tau
                         *label
                     };
                     let mut item = MenuItemBuilder::with_id(*id, label);
+                    let accel = match (*id, typora) {
+                        ("quick-open", true) => Some("CmdOrCtrl+Shift+O"),
+                        ("scroll-selection", true) => Some("CmdOrCtrl+J"),
+                        ("outline", true) => Some("CmdOrCtrl+Alt+O"),
+                        ("navigate", true) => Some("CmdOrCtrl+Alt+J"),
+                        _ => *accel,
+                    };
                     if let Some(accel) = accel {
-                        item = item.accelerator(*accel);
+                        item = item.accelerator(accel);
                     }
                     let mut group = group.item(&item.build(app)?);
                     if *id == "open" {
@@ -2172,7 +2190,7 @@ pub fn run() {
             close_ready: AtomicBool::new(false),
             read_only: AtomicBool::new(false),
         })
-        .menu(build_menu)
+        .menu(|app| build_menu(app, false))
         // 菜单条目不做任何事：把 id 发给前端，由前端的命令分发统一处理。
         .on_menu_event(|app, event| {
             let _ = app.emit("menu-cmd", event.id().as_ref());

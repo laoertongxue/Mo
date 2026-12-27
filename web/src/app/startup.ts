@@ -7,7 +7,7 @@ import { sourceOf } from '../editor/block-source'
 import { wireProxy } from '../editor/proxy-input'
 import { proxy } from '../editor/instance'
 import { applySettings, openSettings } from '../settings/controller'
-import { configState } from '../settings/preferences'
+import { configState, initLibraryLayout } from '../settings/preferences'
 import { invoke } from '@tauri-apps/api/core'
 import type { Settings } from '../ui'
 import { applyRevealPhrase } from './help'
@@ -83,8 +83,9 @@ export async function main() {
   shelfBody.appendChild(backlinksPanel.el)
   document.querySelector('#workarea')!.appendChild(outlinePanel.el)
   // 先确定两侧栏和正文内边距，避免首批块按未停靠的宽度排版后又整屏重绘。
-  applyWorkspaceGeometry()
   configState.settings = await invoke<Settings>('load_settings')
+  initLibraryLayout()
+  applyWorkspaceGeometry()
   // 兼容旧版仅保存在 WebView 偏好的隐私开关。任一侧关闭时优先保护历史。
   if (configState.settings.recent_hidden) configState.prefs.recordRecent = false
   if (!configState.prefs.recordRecent) {

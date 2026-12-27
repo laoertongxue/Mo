@@ -1,4 +1,4 @@
-import { readCommands, recordCommand } from '../command-preferences'
+import { readCommands, readTyporaShortcuts, recordCommand } from '../command-preferences'
 import { modalStack } from '../ui/modal'
 import { selection, editorState } from '../editor/session'
 import { proxy } from '../editor/instance'
@@ -25,11 +25,11 @@ import {
   focusInForeignField,
   hasEditorSelection,
 } from '../editor/focus'
-import { baseCommands, openNavigator, openCommandPalette } from './palette'
-import { tidyDocument } from '../editor/writing-actions'
+import { baseCommands, openCommandPalette } from './palette'
+import { applyTyporaShortcuts } from './help'
+import { reportFailure } from './status'
 import { runInline, handleFormatChord } from '../editor/formatting'
 import { saveAll, doSaveAs, doSave } from '../documents/save'
-import { toggleOutline } from '../library/outline'
 import { doOpen } from '../documents/files'
 import { newDoc } from '../documents/open'
 import { docState } from '../documents/session'
@@ -42,9 +42,13 @@ import { toggleSourceMode, toggleSplitPreview } from '../editor/source'
 import { openSettings } from '../settings/controller'
 import { runBlockCommand } from '../editor/paragraphs'
 import type { BlockCommand } from '../paragraph'
-import { isMac, shortcutLabel } from '../shortcuts'
+import { isMac, navigationCommand } from '../shortcuts'
+export { paintShortcutChrome } from '../shortcuts'
 
 export function wireShortcuts() {
+  if (readTyporaShortcuts()) {
+    void applyTyporaShortcuts(true).catch(() => reportFailure('无法切换原生菜单，本次沿用墨的默认快捷键'))
+  }
   // 捕获阶段先于编辑代理。只拦截用户明确分配的组合，忽略组字、弹窗和其他输入框。
   document.addEventListener('keydown', (e) => {
     if (e.defaultPrevented || !e.shiftKey || !(e.ctrlKey || e.metaKey) || !/^Key[A-Z]$/.test(e.code)) return
@@ -123,10 +127,11 @@ export function wireShortcuts() {
     if (proxy.ime.isComposing) return
     const k = e.key.toLowerCase()
     if (editorState.srcComposing || e.isComposing) return
-    if (!e.altKey && ((k === 'j' && !e.shiftKey) || (k === 't' && e.shiftKey))) {
+    const command = navigationCommand(e)
+    if (command) {
+      if (e.defaultPrevented || e.keyCode === 229 || modalStack.length) return
       e.preventDefault()
-      if (k === 'j') void openNavigator()
-      else void tidyDocument()
+      if (!e.repeat) baseCommands.find(c => c.id === command)?.run()
       return
     }
     if (k === 'k' && !e.shiftKey && !e.altKey) {
@@ -150,15 +155,9 @@ export function wireShortcuts() {
       else void (e.shiftKey ? doSaveAs() : doSave())
       return
     }
-    if (k === 'o') {
-      // Ctrl+Shift+O = 大纲；Ctrl+O = 打开
-      if (e.shiftKey) {
-        e.preventDefault()
-        void toggleOutline()
-      } else {
-        e.preventDefault()
-        void doOpen()
-      }
+    if (k === 'o' && !e.altKey && !e.shiftKey) {
+      e.preventDefault()
+      void doOpen()
       return
     }
     if (k === 'n' && !e.shiftKey) {
@@ -265,20 +264,6 @@ export function wireShortcuts() {
       e.preventDefault()
       void runBlockCommand(k === '0' ? 'p' : (`h${k}` as BlockCommand))
       return
-    }
-  })
-}
-
-/** 欢迎页、更多菜单、顶栏按钮上的快捷键，按当前系统写成 ⌘ 或 Ctrl。 */
-export function paintShortcutChrome(): void {
-  document.querySelectorAll<HTMLElement>('[data-accel]').forEach((el) => {
-    const accel = el.dataset.accel
-    if (!accel) return
-    const label = shortcutLabel(accel)
-    if (el.tagName === 'KBD') el.textContent = label
-    else if (el.hasAttribute('title')) {
-      const name = el.getAttribute('aria-label') || ''
-      el.title = name ? `${name} (${label})` : label
     }
   })
 }

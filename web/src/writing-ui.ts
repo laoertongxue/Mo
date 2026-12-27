@@ -123,6 +123,11 @@ export function selectionBar(
 }
 
 export function showWritingPreview(title: string, view: HTMLElement, save?: () => Promise<void>) {
+  if (view instanceof HTMLIFrameElement && /[，。！？；：、]<\/a>/.test(view.srcdoc)) {
+    const doc = new DOMParser().parseFromString(view.srcdoc, 'text/html')
+    const article = doc.querySelector('.md-export-stage')
+    if (article && separateLinkPunctuation(article)) view.srcdoc = '<!doctype html>' + doc.documentElement.outerHTML
+  }
   const dialog = document.createElement('dialog')
   dialog.className = 'writing-preview'
   dialog.setAttribute('aria-label', title)
@@ -193,6 +198,34 @@ export function quoteCanvas(text: string, title: string): HTMLCanvasElement {
   return canvas
 }
 
+// comrak 自动链接会吞掉句末中文标点。裸链的源码长度等于显示文字长度，
+// 而 [文字](地址)、引用链接和 <地址> 还包含定界符。只改导出副本。
+function separateLinkPunctuation(article: Element) {
+  let changed = false
+  for (const a of article.querySelectorAll('a[data-src][href]')) {
+    const label = a.textContent ?? ''
+    const suffix = /[，。！？；：、]+$/.exec(label)?.[0]
+    if (!suffix || a.childElementCount || !/^(?:https?:\/\/|www\.)/i.test(label)) continue
+    const [start, end] = a.getAttribute('data-src')!.split(':').map(Number)
+    if (end - start !== label.length) continue
+    const href = a.getAttribute('href')!
+    const url = /^www\./i.test(label) ? 'http://' + label : label
+    const tail = href.endsWith(suffix) ? suffix : encodeURIComponent(suffix)
+    if (!href.endsWith(tail)) continue
+    try {
+      if (decodeURI(href) !== decodeURI(url)) continue
+    } catch {
+      continue
+    }
+    a.setAttribute('href', href.slice(0, -tail.length))
+    a.setAttribute('data-src', start + ':' + (end - suffix.length))
+    a.textContent = label.slice(0, -suffix.length)
+    a.after(suffix)
+    changed = true
+  }
+  return changed
+}
+
 /** 只处理已清洗的导出副本。公众号的外部链接合并成文末编号列表。 */
 export function publicationHtml(html: string, footnotes: boolean) {
   const doc = new DOMParser().parseFromString(html, 'text/html')
@@ -201,6 +234,7 @@ export function publicationHtml(html: string, footnotes: boolean) {
   article.removeAttribute('id')
   article.style.cssText = 'font-size:16px;line-height:1.85;color:#252925;overflow-wrap:anywhere'
   article.querySelectorAll('.pdf-head').forEach((n) => n.remove())
+  separateLinkPunctuation(article)
   const urls = new Map<string, number>()
   for (const a of article.querySelectorAll('a')) {
     const href = a.getAttribute('href') || ''
@@ -235,6 +269,15 @@ export function publicationHtml(html: string, footnotes: boolean) {
   return article.outerHTML
 }
 
+function publicationText(plain: HTMLElement) {
+  // 渲染器在 <br>、</p> 等之后通常已有换行，避免粘贴时多出空行。
+  for (const el of plain.querySelectorAll('br,p,h1,h2,h3,h4,li,pre,blockquote')) {
+    if (el.nextSibling?.nodeType === 3 && el.nextSibling.textContent?.startsWith('\n')) continue
+    el.after('\n')
+  }
+  return plain.textContent ?? ''
+}
+
 export function addPublicationActions(frame: HTMLIFrameElement, html: string, markdown: string) {
   const panel = document.createElement('div')
   panel.className = 'writing-publish'
@@ -257,11 +300,10 @@ export function addPublicationActions(frame: HTMLIFrameElement, html: string, ma
         else {
           const body = publicationHtml(html, label === '公众号')
           const plain = new DOMParser().parseFromString(body, 'text/html').body
-          for (const br of plain.querySelectorAll('br,p,h1,h2,h3,h4,li,pre,blockquote')) br.after('\n')
           await navigator.clipboard.write([
             new ClipboardItem({
               'text/html': new Blob([body], { type: 'text/html' }),
-              'text/plain': new Blob([plain.textContent ?? ''], { type: 'text/plain' }),
+              'text/plain': new Blob([publicationText(plain)], { type: 'text/plain' }),
             }),
           ])
         }

@@ -53,6 +53,7 @@ async function main() {
   ok('merged HTML parses to one <table>', !!t && isHtmlTable(merged) && !isTable(merged))
   ok('header row is <thead> with <th>', t.tHead?.rows.length === 1 && t.tHead.rows[0].cells.length === 2 && [...t.tHead.rows[0].cells].every((c) => c.tagName === 'TH'))
   ok('merged header has colspan=2', t.tHead.rows[0].cells[0].colSpan === 2)
+  ok('merged header retains both inline formats in one cell', t.tHead.rows[0].cells[0].innerHTML === '<strong>粗体</strong><br><code>code</code>')
   ok('inline strong rendered (no literal **)', t.querySelector('strong')?.textContent === '粗体' && !t.textContent.includes('**'))
   ok('inline link rendered with href', t.querySelector('a')?.getAttribute('href') === 'https://e.com' && t.querySelector('a')?.textContent === '链接')
   ok('inline mark rendered (no literal ==)', t.querySelector('mark')?.textContent === '高亮' && !t.textContent.includes('=='))
@@ -73,6 +74,7 @@ async function main() {
   // 2x2 跨表头合并（header 第 1 行 + 数据第 1 行）：剩余数据格应落在第 3 列，不能掉到第 1 列
   const md22 = '| 姓名 | 数值 | 备注 |\n| --- | --- | --- |\n| **甲** | 1 | 第一行 |\n| 乙 | 2 | 第二行 |'
   const t22 = render(tableMerge(md22, 0, 0, 1, 1))
+  ok('2x2 merge keeps all four values in reading order', t22.rows[0].cells[0].innerHTML === '姓名<br>数值<br><strong>甲</strong><br>1')
   const h22 = t22.rows[0].cells[1].getBoundingClientRect()
   const d22 = t22.rows[1].cells[0].getBoundingClientRect()
   ok('2x2 header+body merge: leftover cell lands in column 2', t22.rows[0].cells[0].colSpan === 2 && t22.rows[0].cells[0].rowSpan === 2 && t22.rows[1].cells.length === 1 && Math.abs(d22.left - h22.left) <= 1.5, `d.left=${d22.left.toFixed(1)} col2.left=${h22.left.toFixed(1)} cells=${t22.rows[1].cells.length}`)
@@ -102,7 +104,10 @@ async function main() {
   ok('HTML insert col: data row aligned', texts(ti.rows[2]).join('|') === '4||5|6', texts(ti.rows[2]).join('|'))
   const ins2 = tableInsertColAt(m3, 1)
   const ti2 = render(ins2)
-  ok('HTML insert col after col 1 aligns all rows', texts(ti2.rows[0]).join('|') === 'a|b||c' && texts(ti2.rows[1]).join('|') === '2||3' && texts(ti2.rows[2]).join('|') === '4|5||6', [texts(ti2.rows[0]), texts(ti2.rows[1]), texts(ti2.rows[2])].join(' / '))
+  const spanning = ti2.rows[0].cells[0]
+  ok('HTML insert col keeps both lines in the spanning header', spanning.rowSpan === 2 && spanning.innerHTML === 'a<br>1', spanning.outerHTML)
+  ok('HTML insert col after col 1 aligns all rows', texts(ti2.rows[0]).join('|') === 'a1|b||c' && texts(ti2.rows[1]).join('|') === '2||3' && texts(ti2.rows[2]).join('|') === '4|5||6', [texts(ti2.rows[0]), texts(ti2.rows[1]), texts(ti2.rows[2])].join(' / '))
+  ok('HTML insert col places each blank cell in visual column 2', [...ti2.rows].every((row, i) => tableCellGridPos(ti2, row.cells[i === 1 ? 1 : 2]).col === 2))
   // 点击第 1 行第 2 格（视觉列 1）插列：新格在 header 视觉列 2；模拟 main 的 caret 目标
   const insCaret = tableCellStart(ins, 0, 1)
   typed = typeAt(ins, insCaret, 'h')
@@ -119,6 +124,7 @@ async function main() {
   const full = '| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |'
   const fm = tableMerge(full, 1, 0, 2, 1)
   const tf = render(fm)
+  ok('full-width merge retains all four texts in one cell', tf.rows[1].cells.length === 1 && tf.rows[1].cells[0].innerHTML === '1<br>2<br>3<br>4')
   ok('full-width merge has no empty row', tf.rows.length === 2 && [...tf.rows].every((r) => r.cells.length > 0), `rows=${tf.rows.length}`)
   const fAdded = tableAddRow(fm)
   const tfa = render(fAdded)

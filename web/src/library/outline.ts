@@ -5,7 +5,7 @@ import type { OutlineItem } from '../app/types'
 import { tid } from '../documents/session'
 import { editorState } from '../editor/session'
 import { configState, savePrefs } from '../settings/preferences'
-import { shortcutLabel } from '../shortcuts'
+import { navigationKeys, shortcutLabel } from '../shortcuts'
 
 let outlineGeneration = 0
 
@@ -35,7 +35,7 @@ export function syncOutlineVisibility() {
   if (button) {
     const label = compactOutline.matches ? '快速跳转' : '大纲'
     button.setAttribute('aria-label', label)
-    button.title = label + ' (' + shortcutLabel('CmdOrCtrl+Shift+O') + ')'
+    button.title = label + ' (' + shortcutLabel(navigationKeys.outline) + ')'
   }
 }
 compactOutline.addEventListener('change', () => {

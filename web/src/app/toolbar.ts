@@ -1,4 +1,4 @@
-import { baseCommands, openNavigator, openCommandPalette, openRecentDocument, commandPalette } from './palette'
+import { baseCommands, openCommandPalette, openRecentDocument, commandPalette } from './palette'
 import { ui, srcMode } from './dom'
 import { proxy } from '../editor/instance'
 import { toggleSourceMode, toggleSplitPreview } from '../editor/source'
@@ -32,6 +32,7 @@ import { docState } from '../documents/session'
 import { doSave, doSaveAs, saveAll } from '../documents/save'
 import { syncSrcButtons } from './layout'
 import { decideRunCmd } from '../editor-context'
+import { modalStack } from '../ui/modal'
 import { textEntryFocused, modalLayerOpen } from '../editor/focus'
 import { editorState } from '../editor/session'
 import { openSettings, settingsPanel } from '../settings/controller'
@@ -49,7 +50,7 @@ import { checkUpdates } from './updates'
 import { runInline } from '../editor/formatting'
 import type { InlineCommand } from '../inline-format'
 import { printDocument, doExport, openExport, exportPanel } from '../export/document'
-import { pickNotesRoot } from '../library/notes'
+import { chooseLibrary } from './welcome'
 import { showAbout, showShortcuts, lookUpSelection } from './help'
 import { configState } from '../settings/preferences'
 import { library, mindmapView, presentView, outlinePanel } from '../library/sidebar'
@@ -202,8 +203,12 @@ export function wireToolbar() {
       case 'toggle-statusbar':
         toggleStatusbar()
         break
+      case 'reopen-tab':
+      case 'quick-open':
+      case 'scroll-selection':
       case 'navigate':
-        void openNavigator()
+      case 'outline':
+        if (!typing && !modalStack.length) baseCommands.find(c => c.id === cmd)?.run()
         break
       case 'tidy':
         void tidyDocument()
@@ -287,7 +292,7 @@ export function wireToolbar() {
         void doExport('docx')
         break
       case 'pick-notes-root':
-        void pickNotesRoot()
+        void chooseLibrary()
         break
       case 'about':
         void showAbout()
@@ -333,9 +338,6 @@ export function wireToolbar() {
         break
       case 'source':
         void toggleSourceMode()
-        break
-      case 'outline':
-        void toggleOutline()
         break
       case 'library':
         setSidebarTab('files')

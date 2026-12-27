@@ -1,13 +1,15 @@
-import { srcModeOn, editorState, enqueueTabEdit, editTail } from './session'
+import { srcModeOn, editorState, enqueueTabEdit, editTail, selection } from './session'
 import { sourceOf, blockMeta, eolOf } from './block-source'
 import { proxy } from './instance'
-import { type TextChange, tidyProse, combineChanges } from '../writing'
+import { type TextChange, combineChanges } from '../writing'
+import { type TidyLine, type TidyRange, tidyLines, offsetAfterTidy } from '../writing-tidy'
+import { showTidyPreview } from '../writing-tidy-preview'
 import { cur, tid, docState } from '../documents/session'
 import { readOnly } from './modes'
-import { editingSource } from './focus'
+import { editingSource, modalLayerOpen } from './focus'
 import { srcMode } from '../app/dom'
 import { invoke } from '@tauri-apps/api/core'
-import { clearSpan } from './selection'
+import { clearSpan, syncWholeSelection } from './selection'
 import type { EditOut } from '../app/types'
 import { applyEdit } from './patch'
 import { syncSourceView, setViewMode, sourceState } from './source'
@@ -49,41 +51,120 @@ async function writingEdit(plan: (raw: string) => TextChange | null, label: stri
   }
 }
 
-export function tidyDocument() {
-  const index = editorState.activeBlock
-  const offset = editorState.caretRaw
-  const tab = tid()
-  let applied = false
-  return writingEdit((raw) => {
-    const changes: TextChange[] = []
+// 源码框使用规范化的全文偏移，正文代理只持有活动块，跨块拖选已经是原始偏移。
+function tidyPosition(raw: string, source: boolean) {
+  const ta = source ? srcMode : proxy.ta
+  const span = !source && selection.spanSel
+  if (span) {
+    const a = editorState.v.metaAt(span.aBlock)
+    const f = editorState.v.metaAt(span.fBlock)
+    if (!a || !f) return null
+    return { anchor: a.u16_start + span.aRaw, focus: f.u16_start + span.fRaw }
+  }
+  const whole = source || editorState.wholeDoc || (editorState.activeBlock < 0 && editorState.activeRaw === raw)
+  const base = whole ? 0 : editorState.v.metaAt(editorState.activeBlock)?.u16_start
+  if (base === undefined) return ta.selectionStart === ta.selectionEnd ? { anchor: 0, focus: 0 } : null
+  const text = whole ? raw : editorState.activeRaw
+  if (source ? sourceState.srcRaw !== raw : !raw.startsWith(text, base)) return null
+  const left = base + normToRaw(text, ta.selectionStart)
+  const right = base + normToRaw(text, ta.selectionEnd)
+  return ta.selectionDirection === 'backward' ? { anchor: right, focus: left } : { anchor: left, focus: right }
+}
+
+export async function tidyDocument() {
+  const t = cur()
+  if (!t || modalLayerOpen()) return
+  const tab = t.id
+  const visit = editorState.historyVisit
+  const view = editorState.viewMode
+  const source = editingSource() || (view === 'split' && editorState.splitLastSource)
+  const available = () =>
+    cur() === t && editorState.historyVisit === visit && editorState.viewMode === view &&
+    !readOnly && !editorState.srcComposing && !proxy.ime.isComposing
+  if (!available()) return
+  try {
+    await editTail.get(tab)
+    if (!available() || editTail.has(tab)) return
+    const rev = t.rev
+    const raw = await invoke<string>('get_document_text', { tab })
+    if (!available() || t.rev !== rev || editTail.has(tab) || modalLayerOpen()) return
+    const position = tidyPosition(raw, source)
+    if (!position) return renderStats('选区已变化，请重新预览')
+    const { anchor, focus } = position
+    const range = anchor === focus ? null : { start: Math.min(anchor, focus), end: Math.max(anchor, focus) }
+    const whole = !source && editorState.wholeDoc
+    const lines: TidyLine[] = []
+    let block: TidyRange | null = null
+    let index = -1
+    // 增量编辑只平移后续块的 UTF-16 起点。预览行号按本次快照计算。
+    let firstLine = 1
+    let nextLF = raw.indexOf('\n')
     for (let i = 0; i < editorState.v.metaCount(); i++) {
       const m = editorState.v.metaAt(i)!
-      if (m.kind > KIND.H4 && m.kind !== KIND.QUOTE && m.kind !== KIND.LIST) continue
       const start = m.u16_start
       const end = editorState.v.metaAt(i + 1)?.u16_start ?? raw.length
-      const before = raw.slice(start, end)
-      if (/^\s*(?:---|\+\+\+|~~~|```|\$\$)/m.test(before)) continue
-      const text = tidyProse(before)
-      if (text !== before) changes.push({ start, end, text })
+      if (focus >= start && (focus < end || (focus === raw.length && end === focus))) {
+        block = { start, end }
+        index = i
+      }
+      if (m.front_matter || (m.kind > KIND.H4 && m.kind !== KIND.QUOTE && m.kind !== KIND.LIST)) continue
+      while (nextLF !== -1 && nextLF < start) {
+        firstLine++
+        nextLF = raw.indexOf('\n', nextLF + 1)
+      }
+      for (const line of tidyLines(raw.slice(start, end), start, firstLine)) lines.push(line)
     }
-    applied = changes.length > 0
-    if (!applied) renderStats('没有需要整理的中文正文')
-    return combineChanges(raw, changes)
-  }, '中文排版已整理').then(async () => {
-    if (
-      !applied ||
-      tab !== docState.curId ||
-      index < 0 ||
-      editingSource() ||
-      !editorState.v.metaAt(index) ||
-      editTail.has(tab)
-    )
+    if (!lines.length) return renderStats('没有需要整理的中文正文')
+
+    let caret = -1
+    await showTidyPreview(raw, lines, range, whole ? null : block, async changes => {
+      const change = combineChanges(raw, changes)
+      if (!change) return
+      const expired = '文稿或编辑状态已变化，请重新预览'
+      if (!available() || rev !== t.rev || editTail.has(tab)) throw Error(expired)
+      editorState.lastEdit = enqueueTabEdit(tab, async () => {
+        const latest = await invoke<string>('get_document_text', { tab })
+        if (!available() || rev !== t.rev || latest !== raw) throw Error(expired)
+        // 预览中的所有勾选项共享一个撤销边界，和前后连续输入分开。
+        const out = await invoke<EditOut>('edit', { tab, ...change, merge: false })
+        if (cur() === t) clearSpan()
+        applyEdit(out, false, tab)
+        await syncSourceView(tab)
+        caret = offsetAfterTidy(focus, changes)
+      })
+      await editorState.lastEdit
+    })
+    if (!available() || editTail.has(tab)) return
+    if (caret < 0) {
+      if (rev !== t.rev) return
+      // 对话框获得焦点时，通用 focusin 处理会退出整篇选中态。
+      if (whole) {
+        t.whole = editorState.wholeDoc = true
+        syncWholeSelection()
+      }
+      const ta = source ? srcMode : proxy.ta
+      ta.focus({ preventScroll: true })
       return
+    }
+    if (t.rev !== rev + 1) return
+    renderStats('中文排版已整理 · 可一次撤销')
+    if (source) {
+      const pos = rawToNorm(sourceState.srcRaw, caret)
+      srcMode.focus({ preventScroll: true })
+      srcMode.setSelectionRange(pos, pos)
+      return
+    }
+    const start = editorState.v.metaAt(index)?.u16_start
+    if (start === undefined) return
     const src = await sourceOf(index, tab)
-    if (tab !== docState.curId || src === null || editTail.has(tab)) return
+    if (!available() || t.rev !== rev + 1 || src === null || editTail.has(tab)) return
     await editorState.v.ensureBlockVisible(index)
-    if (tab === docState.curId) await activateBlock(index, src, Math.min(src.length, offset))
-  })
+    if (available() && t.rev === rev + 1 && !editTail.has(tab)) {
+      await activateBlock(index, src, Math.max(0, Math.min(src.length, caret - start)))
+    }
+  } catch (e) {
+    reportFailure('中文排版整理失败 · ' + String(e))
+  }
 }
 
 export function insertDiagram(text: string) {

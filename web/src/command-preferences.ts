@@ -3,6 +3,40 @@ import type { CommandItem } from './ui/command-palette'
 
 export type CommandPrefs = { pinned: string[]; recent: string[]; keys: Record<string, string> }
 export const commandStorage = 'mo-command-prefs-v1'
+const typoraStorage = 'mo-typora-shortcuts'
+
+export function readTyporaShortcuts(): boolean {
+  try { return localStorage.getItem(typoraStorage) === '1' } catch { return false }
+}
+
+export function storeTyporaShortcuts(enabled: boolean): boolean {
+  try {
+    localStorage.setItem(typoraStorage, enabled ? '1' : '0')
+    return true
+  } catch { return false }
+}
+
+// 仅供“重开最近关闭的标签”使用。关闭记录不写入命令偏好或其他持久存储。
+const closedPaths: string[] = []
+
+export function clearClosedTabs() {
+  closedPaths.length = 0
+}
+
+export function recordTabClose(path: string, reason: 'user' | 'trash', recordRecent: boolean) {
+  if (!recordRecent) return clearClosedTabs()
+  if (!path) return
+  const old = closedPaths.indexOf(path)
+  if (old >= 0) closedPaths.splice(old, 1)
+  if (reason !== 'user') return
+  closedPaths.push(path)
+  if (closedPaths.length > 20) closedPaths.shift()
+}
+
+export function takeClosedPath() {
+  return closedPaths.pop()
+}
+
 const blocked = new Set(['trash-file', 'sync', 'sync-root', 'default', 'check-update', 'close-tab'])
 export const canPromote = (id: string) => !blocked.has(id)
 

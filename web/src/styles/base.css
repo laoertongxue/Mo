@@ -3,7 +3,7 @@
  * 每个块的高度估偏一点，几万个块累积起来滚动条就完全错了。
  * 改一边的数字，记得改另一边。
  *
- * 配色只有一套：对齐 ivyNote（白纸 + 浅灰书架 + 常青绿）。颜色全部走变量。
+ * 默认纸白为导出的独立配色，暖纸和夜墨只覆盖界面。
  */
 :root {
   --md-font-size: 16.5px;
@@ -15,8 +15,11 @@
   --md-font: -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
   --md-serif: "Songti SC", "Source Han Serif SC", "Noto Serif SC", "Palatino Linotype", serif;
   --md-mono: "Cascadia Code", Consolas, "Courier New", monospace;
+}
 
-  /* ivyNote 同款：白纸 + #f6f8fa 书架/工具区 + 常青绿强调色 + 发丝分隔线。 */
+:root, .md-export-stage {
+  color-scheme: light;
+  --on-accent: #fff;
   --bg: #ffffff;
   --bg-bar: #f6f8fa;
   --bg-panel: #ffffff;

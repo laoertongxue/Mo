@@ -1,4 +1,4 @@
-import { selection, editorState, enqueueTabEdit } from './session'
+import { selection, editorState } from './session'
 import { blockMeta, sourceOf } from './block-source'
 import { proxy } from './instance'
 import { doUndo, doRedo } from './history'
@@ -7,8 +7,6 @@ import { docState, tid } from '../documents/session'
 import { KIND } from '../virtual'
 import { invoke } from '@tauri-apps/api/core'
 import type { EditOut } from '../app/types'
-import { applyEdit } from './patch'
-import { syncSourceView } from './source'
 import { exitWholeSelection } from './select-all'
 import { copyMarkdown, copyRendered, cutSelection, replaceEditorText } from './clipboard'
 import { hasEditorSelection } from './focus'
@@ -16,8 +14,8 @@ import { surround } from '../writing'
 import { smallSelection } from './selection-tools'
 import { moveBlock } from './blocks'
 import { isEnterKey } from '../ime'
-import { selectionBreak } from '../editing'
-import { replaceSpan } from './replace-selection'
+import { afterGrapheme, deletionRange, selectionBreak } from '../editing'
+import * as replacement from './replace-selection'
 import { handleSlashKey, handleWikilinkKey } from './completion'
 import { handleTableTab, handleListTab } from './tables'
 import { handleArrow } from './navigation'
@@ -26,6 +24,20 @@ import { normToRaw } from '../proxy'
 import { tryListEnter } from '../list-enter'
 import { setPendingFromCommit } from './composition'
 import { queueTyping } from './typing'
+
+// 仅识别本次段尾 Enter 创建的占位，不把原稿中单独成段的零宽空格当成段界。
+let emptyParagraph: { tab: string; block: number; edit: Promise<void> } | undefined
+
+function selectedPlaceholder(): boolean {
+  const { value, selectionStart, selectionEnd } = proxy.ta
+  if (!emptyParagraph || emptyParagraph.edit !== editorState.lastEdit || emptyParagraph.tab !== tid()) return false
+  if (selectionEnd !== value.length || selectionStart !== selectionEnd - 1 || value[selectionStart] !== '\u200b')
+    return false
+  // 回包前代理框还是拆段前的整块，回包后只剩新段。
+  return value === '\u200b'
+    ? emptyParagraph.block === editorState.activeBlock
+    : emptyParagraph.block === editorState.activeBlock + 1 && value.endsWith('\n\n\u200b')
+}
 
 /**
  * 段首 Backspace / 段尾 Delete：删掉两段之间的空行分隔，把相邻普通段落并成一段。
@@ -40,41 +52,80 @@ function tryBlockMerge(dir: -1 | 1): boolean {
     selection.spanSel
   )
     return false
-  const index = editorState.activeBlock
-  const other = index + dir
-  if (other < 0 || other >= editorState.v.metaCount()) return false
-  if (
-    blockMeta(docState.curId, index)?.kind !== KIND.PARAGRAPH ||
-    blockMeta(docState.curId, other)?.kind !== KIND.PARAGRAPH
-  )
-    return false
-  const pos = proxy.ta.selectionStart ?? 0
-  if (pos !== (proxy.ta.selectionEnd ?? pos)) return false
-  if (dir < 0 ? pos !== 0 : pos !== proxy.ta.value.length) return false
   const tab = tid()
-  editorState.lastEdit = enqueueTabEdit(tab, async () => {
-    if (tid() !== tab || editorState.activeBlock !== index) return
+  const active = editorState.activeBlock
+  const ta = proxy.ta
+  const expected = ta.value
+  if (blockMeta(tab, active)?.kind !== KIND.PARAGRAPH) return false
+  const pending = replacement.pendingCaret(tab)
+  const empty = dir < 0 && ta.value === '\u200b' && selectedPlaceholder()
+  if (!pending) {
+    if (!empty && (ta.selectionStart !== ta.selectionEnd || ta.selectionStart !== (dir < 0 ? 0 : ta.value.length)))
+      return false
+    if (blockMeta(tab, active + dir)?.kind !== KIND.PARAGRAPH) return false
+  }
+  replacement.queueCaretEdit(tab, async previous => {
+    const index = previous?.caret_block ?? active
+    if (!previous && (pending || tid() !== tab || editorState.activeBlock !== index || editorState.activeNorm !== expected))
+      return
     const curMeta = blockMeta(tab, index)
-    const otherMeta = blockMeta(tab, other)
-    if (!curMeta || !otherMeta) return
-    if (curMeta.kind !== KIND.PARAGRAPH || otherMeta.kind !== KIND.PARAGRAPH) return
-    const curSrc = await sourceOf(index, tab)
-    if (curSrc == null) return
-    let delStart: number
-    if (dir < 0) {
-      const otherSrc = await sourceOf(other, tab)
-      if (otherSrc == null) return
-      delStart = otherMeta.u16_start + otherSrc.length
-    } else {
-      delStart = curMeta.u16_start + curSrc.length
+    if (curMeta?.kind !== KIND.PARAGRAPH) return
+    // 连按时上一笔可能已把段界变成段内光标，此时只删接缝旁的一个字素。
+    if (previous) {
+      const src = previous.caret_source
+      const at = afterGrapheme(src, previous.caret_u16)
+      const range = deletionRange(src, at, at, dir)
+      if (range.start < range.end) {
+        const start = curMeta.u16_start + range.start
+        return invoke<EditOut>('edit', { tab, start, end: curMeta.u16_start + range.end, text: '' })
+      }
     }
-    const delEnd = dir < 0 ? curMeta.u16_start : otherMeta.u16_start
-    if (delEnd <= delStart) return
-    const out = await invoke<EditOut>('edit', { tab, start: delStart, end: delEnd, text: '' })
-    applyEdit(out, false, tab)
-    await syncSourceView(tab)
+    const other = index + dir
+    const otherMeta = blockMeta(tab, other)
+    if (otherMeta?.kind !== KIND.PARAGRAPH) return
+    const left = await sourceOf(Math.min(index, other), tab)
+    if (left == null) return
+    const start = (dir < 0 ? otherMeta : curMeta).u16_start + left.length
+    const end = (dir < 0 ? curMeta : otherMeta).u16_start + (empty ? 1 : 0)
+    if (end <= start) return
+    return invoke<EditOut>('edit', { tab, start, end, text: '' })
   })
   return true
+}
+
+/** 正文内按字素删除。直接使用代理框的最新值，保留在途输入和重复字符的实际落点。 */
+function deleteInParagraph(dir: -1 | 1): boolean {
+  if (editorState.wholeDoc || editorState.viewMode === 'source' ||
+      blockMeta(docState.curId, editorState.activeBlock)?.kind !== KIND.PARAGRAPH) return false
+  const { value, selectionStart, selectionEnd } = proxy.ta
+  let { start, end } = deletionRange(value, selectionStart, selectionEnd, dir)
+  // Enter 已在代理框拆段，但块表尚未返回。两次换行构成一个段界。
+  if (value !== editorState.activeNorm) {
+    if (dir < 0 && end >= 3 && selectedPlaceholder()) start = end - 3
+    else if (selectionStart === selectionEnd) {
+      if (dir < 0 && end >= 2 && value.slice(end - 2, end) === '\n\n') start = end - 2
+      if (dir > 0 && value.slice(start, start + 2) === '\n\n') end = start + 2
+    }
+  }
+  if (start === end) return false
+  const next = value.slice(0, start) + value.slice(end)
+  proxy.setValue(next, afterGrapheme(next, start))
+  setPendingFromCommit(next)
+  queueTyping(next, performance.now(), selectionStart === selectionEnd ? 'input' : 'selection', start)
+  return true
+}
+
+function deleteSelectionOrText(dir: -1 | 1): boolean {
+  if (selection.spanSel) {
+    void replacement.replaceSpan('')
+    return true
+  }
+  return deleteInParagraph(dir)
+}
+
+export function handleDelete(dir: -1 | 1): boolean {
+  if (readOnly || proxy.ime.isComposing || editorState.viewMode === 'source') return false
+  return tryBlockMerge(dir) || deleteSelectionOrText(dir)
 }
 
 export function onKey(e: KeyboardEvent): boolean {
@@ -83,6 +134,10 @@ export function onKey(e: KeyboardEvent): boolean {
   // 互相踩（提交后旧文字复活/格式丢失，F6）。
   if (proxy.ime.isComposing) return false
   const mod = e.ctrlKey || e.metaKey
+  // 部分输入法首键早于 compositionstart。不要提前用拼音首字替换选区。
+  // Enter 仍只按真实组字状态判断，避免 WebKit 的 229 误报吞换行。
+  if (!mod && !e.altKey && !isEnterKey(e) && (e.isComposing || e.keyCode === 229) &&
+      (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete')) return false
   if (editorState.wholeDoc && !mod && !e.altKey && e.key === 'Tab') {
     // 全选态 Tab 不得把焦点抛到工具栏而把整个选区带/wholeDoc 卡住（F8）：先退出整篇选择。
     e.preventDefault()
@@ -150,24 +205,15 @@ export function onKey(e: KeyboardEvent): boolean {
   // 普通段落边界：段首 Backspace / 段尾 Delete 删除段间空行并合并（否则 textarea 单块边界按键无反应）。
   if (!mod && !e.altKey && e.key === 'Backspace' && tryBlockMerge(-1)) return true
   if (!mod && !e.altKey && e.key === 'Delete' && tryBlockMerge(1)) return true
-  if (
-    selection.spanSel &&
-    !mod &&
-    !e.altKey &&
-    (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete' || isEnterKey(e))
-  ) {
-    const kind = blockMeta(docState.curId, editorState.activeBlock)?.kind
-    const text = isEnterKey(e)
-      ? selectionBreak(e.shiftKey, kind === KIND.TABLE, kind === KIND.CODE || kind === KIND.HTML || kind === KIND.LIST)
-      : e.key.length === 1
-        ? e.key
-        : ''
-    void replaceSpan(text)
+  if (!mod && !e.altKey && (e.key === 'Backspace' || e.key === 'Delete'))
+    return deleteSelectionOrText(e.key === 'Backspace' ? -1 : 1)
+  if (selection.spanSel && !mod && !e.altKey && e.key.length === 1 && !isEnterKey(e)) {
+    void replacement.replaceSpan(e.key)
     return true
   }
   // 补全菜单（/ 与 [[）要先于 Enter 拆段处理：否则 Enter 永远选不中候选项。
-  if (!mod && !e.altKey && handleSlashKey(e)) return true
-  if (!mod && !e.altKey && handleWikilinkKey(e)) return true
+  if (!selection.spanSel && !mod && !e.altKey && handleSlashKey(e)) return true
+  if (!selection.spanSel && !mod && !e.altKey && handleWikilinkKey(e)) return true
   // Enter：非组字。组字 Enter 由 ImeGuard preventDefault（选词，不换行）。
   // 用 isEnterKey（看 code）——WebKit+IME 下 e.key 常不是 'Enter'。
   if (isEnterKey(e) && !mod && !e.altKey && !proxy.ime.isComposing) {
@@ -224,6 +270,12 @@ export function onKey(e: KeyboardEvent): boolean {
 export function handleEnter(shift: boolean): boolean {
   if (editorState.viewMode === 'source' || readOnly) return false
   if (proxy.ime.isComposing) return false
+  if (selection.spanSel) {
+    const kind = blockMeta(docState.curId, editorState.activeBlock)?.kind
+    const verbatim = kind === KIND.CODE || kind === KIND.HTML || kind === KIND.LIST
+    void replacement.replaceSpan(selectionBreak(shift, kind === KIND.TABLE, verbatim))
+    return true
+  }
   let handled = false
   if (applyTableEnter()) return true
   if (!editorState.wholeDoc && editorState.activeBlock >= 0 && applyListEnter(shift)) handled = true
@@ -304,7 +356,12 @@ function applyParagraphEnter(): boolean {
   const br = onlyWs ? '\n\n\u200b' : '\n\n'
   const value = onlyWs ? norm.slice(0, caret) + after + br : norm.slice(0, caret) + br + after
   const sel = onlyWs ? caret + after.length + br.length : caret + br.length
-  return commitBlockValue(value, sel, true)
+  const block = editorState.activeBlock
+  const committed = commitBlockValue(value, sel, true)
+  if (onlyWs && editorState.lastEdit && block >= 0) {
+    emptyParagraph = { tab: tid(), block: block + 1, edit: editorState.lastEdit }
+  }
+  return committed
 }
 
 /** Shift+Enter → CommonMark 硬换行（渲染为 <br>）。 */

@@ -259,7 +259,7 @@
 
 .ctx-item:hover,
 .ctx-item:focus-visible {
-  color: #fff;
+  color: var(--on-accent);
   background: var(--accent);
 }
 
@@ -270,7 +270,7 @@
 
 .ctx-item:hover .ctx-hint,
 .ctx-item:focus-visible .ctx-hint {
-  color: rgba(255, 255, 255, 0.75);
+  color: var(--on-accent);
 }
 
 .ctx-sep {

@@ -12,6 +12,8 @@ import { sourceRangeRects } from '../caret'
 import { selectClickedText } from './formatting'
 import { activateAt } from './activation'
 import { normToRaw } from '../proxy'
+import { afterGrapheme, caretBoundary } from '../caret-boundary'
+import { KIND } from '../virtual'
 
 export let dragPlain = ''
 let spanPaint = 0
@@ -34,7 +36,14 @@ export function clearSpan() {
 }
 
 export function queueNav(job: () => Promise<void>) {
-  navTail = navTail.then(job, job)
+  const origin = cur()
+  const seq = selection.dragSeq
+  const edit = editorState.lastEdit
+  const run = async () => {
+    if (origin === cur() && seq === selection.dragSeq && edit === editorState.lastEdit && !proxy.ime.isComposing)
+      await job()
+  }
+  navTail = navTail.then(run, run)
 }
 
 export const SPAN_BAND_MAX = 200
@@ -203,8 +212,9 @@ async function paintSpanOrd(ord: { b0: number; r0: number; b1: number; r1: numbe
     const frame = editorState.v.blockFrame(i)
     const src = i === editorState.activeBlock ? editorState.activeRaw : await sourceOf(i)
     if (gen !== spanPaint || src == null) return
-    const s = i === ord.b0 ? ord.r0 : 0
-    const e = i === ord.b1 ? ord.r1 : src.length
+    const paragraph = (i === ord.b0 || i === ord.b1) && editorState.v.metaAt(i)?.kind === KIND.PARAGRAPH
+    const s = i !== ord.b0 ? 0 : paragraph ? caretBoundary(src, ord.r0) : ord.r0
+    const e = i !== ord.b1 ? src.length : paragraph ? afterGrapheme(src, ord.r1) : ord.r1
     if (e <= s) continue
     parts.push(src.slice(s, e))
     if (!el) {

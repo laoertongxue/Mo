@@ -1,4 +1,5 @@
-import { segmentProbe } from './caret-boundary.ts'
+import { afterGrapheme, caretBoundary, segmentProbe } from './caret-boundary.ts'
+export { afterGrapheme }
 
 /** 编辑层坐标用 UTF-16，移动时以用户看到的字素为单位。 */
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
@@ -8,6 +9,14 @@ export function stepCaret(text: string, at: number, direction: -1 | 1): number {
   const part = graphemes.segment(text).containing(segmentProbe(text, direction < 0 ? offset - 1 : offset))
   if (!part) return offset
   return direction < 0 ? part.index : part.index + part.segment.length
+}
+
+/** 选区碰到半个字素时包含整个字素。折叠点落在字素内部时，两种删除都只删该字素。 */
+export function deletionRange(text: string, start: number, end: number, dir: -1 | 1) {
+  const left = caretBoundary(text, start)
+  if (start !== end || left !== start) return { start: left, end: afterGrapheme(text, end) }
+  const other = stepCaret(text, start, dir)
+  return { start: Math.min(other, start), end: Math.max(other, start) }
 }
 
 export function selectionBreak(shift: boolean, table: boolean, verbatim: boolean) {

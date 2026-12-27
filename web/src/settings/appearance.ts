@@ -1,14 +1,41 @@
 import type { SettingsPanelHandlers, SettingsPrefs } from './types'
 import { group, hintEl, rowEl, switchEl, syncReadingSelect } from './controls'
+import { papers } from './paper'
 
-export function createAppearance(h: SettingsPanelHandlers, prefs: SettingsPrefs) {
-  // ---- 应用设置 / 外观：只保留阅读排版（配色固定，跟 ivyNote 一致）----
+export function createAppearance(h: SettingsPanelHandlers, prefs: SettingsPrefs, markDirty: () => void) {
+  const gPaper = group('界面配色')
+  const options = document.createElement('div')
+  options.className = 'paper-options'
+  options.setAttribute('role', 'group')
+  options.setAttribute('aria-label', '界面配色')
+  function paintPaper() {
+    for (const button of options.querySelectorAll('button')) {
+      button.setAttribute('aria-pressed', String(button.dataset.paper === (prefs.paper ?? 'system')))
+    }
+  }
+  for (const [id, title] of papers) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.dataset.paper = id
+    button.textContent = title
+    button.onclick = () => {
+      if (prefs.paper === id) return
+      prefs.paper = id
+      paintPaper()
+      h.onPrefsChange(prefs)
+      markDirty()
+    }
+    options.append(button)
+  }
+  const choice = rowEl('写作外观', hintEl('跟随系统切换浅色与深色。打印与导出保留白底。'), options)
+  choice.classList.add('paper-choice')
+  gPaper.append(choice)
   const gAppearance = group('阅读排版')
   const readBox = document.createElement('div')
   readBox.id = 'reading-in-appearance'
   const readNote = document.createElement('p')
   readNote.className = 'settings-note'
-  readNote.textContent = '只改当前这篇，马上生效，不跟应用设置一起保存。配色固定使用浅色。'
+  readNote.textContent = '以下排版只应用于当前文稿。'
   const fontSeg = document.createElement('div')
   fontSeg.className = 'reading-font-seg'
   fontSeg.setAttribute('role', 'group')
@@ -116,10 +143,15 @@ export function createAppearance(h: SettingsPanelHandlers, prefs: SettingsPrefs)
   gWorkspace.appendChild(
     rowEl(
       '显示书架',
-      hintEl('左侧笔记树；关闭即简洁模式，只留正文。大纲在右侧停靠栏，用编辑器右上角的大纲图标打开。'),
+      hintEl('收起左栏以扩大写作区域，随时可从顶部重新打开。'),
       sidebarSwitch,
     ),
   )
+  const outlineSwitch = switchEl('显示大纲', () => prefs.showOutline, (v) => {
+    prefs.showOutline = v
+    h.onPrefsChange(prefs)
+  })
+  gWorkspace.append(rowEl('显示大纲', hintEl('窄窗口中改用快速跳转。'), outlineSwitch))
   const statusbarSwitch = switchEl(
     '显示状态栏',
     () => prefs.showStatusbar,
@@ -130,5 +162,5 @@ export function createAppearance(h: SettingsPanelHandlers, prefs: SettingsPrefs)
   )
   gWorkspace.appendChild(rowEl('显示状态栏', hintEl('底部字数与模式'), statusbarSwitch))
 
-  return { gAppearance, gWorkspace, sidebarSwitch, statusbarSwitch, paintReading }
+  return { gPaper, paintPaper, gAppearance, gWorkspace, sidebarSwitch, outlineSwitch, statusbarSwitch, paintReading }
 }

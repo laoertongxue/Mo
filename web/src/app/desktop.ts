@@ -1,10 +1,51 @@
 import { getCurrentWebview } from '@tauri-apps/api/webview'
-import { openPath, openManyPaths } from '../documents/files'
-import { renderStats } from './status'
+import { doOpen, openPath, openManyPaths } from '../documents/files'
+import { renderStats, reportFailure } from './status'
 import { listen } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
-import { onCloseRequested } from '../documents/lifecycle'
+import { closePrompt, onCloseRequested } from '../documents/lifecycle'
+import { closeTab } from '../documents/tabs'
+import { tabs } from '../documents/session'
+import { configState } from '../settings/preferences'
+import { clearClosedTabs, takeClosedPath } from '../command-preferences'
 import { openUrl } from '@tauri-apps/plugin-opener'
+
+let reopening = false
+
+/** 只重读磁盘文件，不持有关闭前的 Tab、编辑历史或草稿。 */
+export async function reopenClosedTab(): Promise<void> {
+  if (reopening || closePrompt || closeTab.busy) return
+  reopening = true
+  let failed = 0
+  try {
+    while (!closePrompt && !closeTab.busy) {
+      if (!configState.prefs.recordRecent || configState.settings.recent_hidden) {
+        clearClosedTabs()
+        return renderStats('已关闭最近记录，无法重开标签')
+      }
+      const path = takeClosedPath()
+      if (!path) {
+        if (failed) {
+          return reportFailure('最近关闭的文件无法打开，请检查文件位置或权限', { label: '选择文件', run: doOpen })
+        }
+        return renderStats('本次会话没有可重新打开的文件标签')
+      }
+      // 手动打开过的文件可能已有新编辑，跳过它，继续找上一个已关闭的文件。
+      if (tabs.some(t => t.path === path)) continue
+      try {
+        await openPath(path)
+        if (failed) renderStats(`已跳过 ${failed} 个无法打开的文件`)
+        return
+      } catch {
+        // 文件已建标签但视图加载失败时，不再额外打开另一篇。
+        if (tabs.some(t => t.path === path)) return reportFailure('文件已打开，标签显示失败')
+        failed++
+      }
+    }
+  } finally {
+    reopening = false
+  }
+}
 
 // --- FA.6：把 .md 文件拖进窗口 → 打开 -----------------------------------
 

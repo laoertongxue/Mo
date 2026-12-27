@@ -1,4 +1,4 @@
-import { mapImages, setImageAttr, escapeImageAttr } from './editor/image-tools.ts'
+import { attribute, mapImages, setImageAttr, escapeImageAttr } from './editor/image-tools.ts'
 /** 表格与图片的单次源码改写。整块仍是一块。 */
 
 // shortcut: 表格操作支持顶层/引用/列表容器内表与多/嵌套 raw HTML 表；其余块级容器（details/div 包裹的 Markdown 表）不在范围内。
@@ -226,7 +226,6 @@ type MdRegion = {
   contPrefix: string
   lines: SrcLine[]
   eol: string
-  trailingNewline: boolean
 }
 
 function mdRegions(src: string): MdRegion[] {
@@ -277,7 +276,6 @@ function mdRegions(src: string): MdRegion[] {
       contPrefix: sl.prefix,
       lines,
       eol: eolOf(src),
-      trailingNewline: src.endsWith('\n'),
     })
     h = end
   }
@@ -566,12 +564,16 @@ export function isTable(src: string): boolean {
 // 表尾 mo-cols 注释：整行（可容器前缀）、表后空行/多行/多条；单元格/表前不算（F-11）
 // ---------------------------------------------------------------------------
 
-type ColsTail = { startLine: number; endLine: number; startOffset: number; values: number[] }
+type ColsTail = { startLine: number; endLine: number; values: number[] }
 
 function tailCols(lines: SrcLine[], afterLine: number): ColsTail | null {
   let i = afterLine + 1
   let first = -1
+  let last = -1
   let values: number[] | null = null
+  const container = isContainerLines(lines)
+  const quoteDepth = (line: SrcLine) => line.prefix.split('>').length - 1
+  const depth = quoteDepth(lines[afterLine]!)
   while (i < lines.length) {
     const l = lines[i]!
     const t = l.content.trim()
@@ -579,25 +581,27 @@ function tailCols(lines: SrcLine[], afterLine: number): ColsTail | null {
       i++
       continue
     }
-    if (!t.startsWith('<!--')) return null
+    // 同一引用或列表块里，表格和注释后还可以有正文、下一张表或新的列表项。
+    if (l.list || quoteDepth(l) !== depth || !t.startsWith('<!--')) break
     const start = i
     let joined = t
     while (!joined.includes('-->')) {
-      if (i + 1 >= lines.length) return null
+      if (i + 1 >= lines.length || lines[i + 1]!.list || quoteDepth(lines[i + 1]!) !== depth) break
       i++
       joined += '\n' + lines[i]!.content.trim()
     }
     const m = MO_COLS_RE.exec(joined.trim())
-    if (!m) return null
+    if (!m) break
     if (first < 0) first = start
+    last = i
     values = m[1]!
       .split(',')
       .map((x) => Number(x.trim()))
       .filter((n) => Number.isFinite(n) && n >= 0)
     i++
   }
-  if (first < 0 || values == null) return null
-  return { startLine: first, endLine: lines.length - 1, startOffset: lines[first]!.start, values }
+  if (first < 0 || values == null || (!container && i < lines.length)) return null
+  return { startLine: first, endLine: last, values }
 }
 
 function htmlTailCols(src: string, info: HtmlTableInfo, lines = srcLines(src)): ColsTail | null {
@@ -954,31 +958,22 @@ export function tableNav(src: string, at: number, dir: 1 | -1, table?: number): 
 // Markdown 行级改写（保留容器前缀 / 容器内注释 / 其它块内行）
 // ---------------------------------------------------------------------------
 
-function finishMdComment(out: string[], reg: MdRegion, comment: string, preserveTrailingNewline: boolean): string {
+function widthCommentEdit(
+  lines: SrcLine[], after: SrcLine, tail: ColsTail | null, prefix: string, eol: string, widths: number[],
+): Edit {
+  const comment = `<!-- mo-cols: ${widths.join(',')} -->`
+  if (!tail) return { start: after.end, end: after.end, text: eol + prefix + comment }
+  const first = lines[tail.startLine]!
+  const last = lines[tail.endLine]!
+  return { start: first.start + first.prefix.length, end: last.start + last.raw.trimEnd().length, text: comment }
+}
+
+function finishMdColumns(src: string, reg: MdRegion, edits: Edit[], widths: number[]): string {
   const tail = tailCols(reg.lines, reg.lastIndex)
-  if (tail) {
-    const base = out.slice(0, reg.lastIndex + 1)
-    base.push(reg.contPrefix + comment)
-    if (preserveTrailingNewline) base.push('')
-    return base.join(reg.eol)
+  if (widths.length || tail) {
+    edits.push(widthCommentEdit(reg.lines, reg.lines[reg.lastIndex]!, tail, reg.contPrefix, reg.eol, widths))
   }
-  let onlyBlank = true
-  for (let i = reg.lastIndex + 1; i < out.length; i++) {
-    if (out[i]!.trim() !== '') {
-      onlyBlank = false
-      break
-    }
-  }
-  if (onlyBlank) {
-    const base = out.slice(0, reg.lastIndex + 1)
-    base.push(reg.contPrefix + comment)
-    if (preserveTrailingNewline) base.push('')
-    return base.join(reg.eol)
-  }
-  const base = out.slice(0, reg.lastIndex + 1)
-  base.push(reg.contPrefix + comment)
-  base.push(...out.slice(reg.lastIndex + 1))
-  return base.join(reg.eol)
+  return applyEdits(src, edits)
 }
 
 /** 追加一行：Markdown 加在表体末尾（列宽注释/空行之前）；HTML 加在目标表的 `</tbody>`/`</table>` 前。 */
@@ -1052,18 +1047,17 @@ export function tableDeleteColAt(src: string, col: number, table = 0): string {
   const reg = regionOfMd(src, table)
   const width = reg?.rows[0]?.cells.length ?? 0
   if (!reg || width < 2 || col >= width) return src
-  const out = reg.lines.map(l => l.raw)
-  for (const { line, lineIndex } of reg.rows) {
+  const edits: Edit[] = []
+  for (const { line } of reg.rows) {
     const cells = rowCellRanges(line.content).map(r => line.content.slice(r.start, r.end))
     cells.splice(col, 1)
     while (cells.length < width - 1) cells.push('  ')
     // 保留首尾管道，避免只剩一列或边缘为空时被当作普通段落。
-    out[lineIndex] = line.prefix + '|' + cells.join('|') + '|'
+    edits.push({ start: line.start, end: line.end, text: line.prefix + '|' + cells.join('|') + '|' })
   }
   const widths = tableColWidths(src, table)
-  if (!widths.length) return out.join(reg.eol)
   widths.splice(col, 1)
-  return finishMdComment(out, reg, `<!-- mo-cols: ${widths.join(',')} -->`, src.endsWith('\n'))
+  return finishMdColumns(src, reg, edits, widths)
 }
 
 /**
@@ -1078,7 +1072,7 @@ export function tableInsertColAt(src: string, col: number, table = 0): string {
   const width = Math.max(1, ...reg.rows.map((r) => r.cells.length))
   const req = Number.isFinite(col) ? Math.floor(col) : 0
   const target = Math.max(0, Math.min(width - 1, req))
-  const out = reg.lines.map((l) => l.raw)
+  const edits: Edit[] = []
   for (const row of reg.rows) {
     const line = row.line
     const raw = rowCellRanges(line.content).map((r) => line.content.slice(r.start, r.end))
@@ -1087,14 +1081,13 @@ export function tableInsertColAt(src: string, col: number, table = 0): string {
     raw.splice(Math.min(target + 1, raw.length), 0, pad)
     const outer = outerPipes(line.content)
     const content = `${outer.left ? '|' : ''}${raw.join('|')}${outer.right || !raw[raw.length - 1].trim() ? '|' : ''}`
-    out[row.lineIndex] = line.prefix + content
+    edits.push({ start: line.start, end: line.end, text: line.prefix + content })
   }
   const widths = tableColWidths(src, table)
   if (widths.length) {
     widths.splice(Math.min(target + 1, widths.length), 0, 0)
-    return finishMdComment(out, reg, `<!-- mo-cols: ${widths.join(',')} -->`, src.endsWith('\n'))
   }
-  return out.join(reg.eol)
+  return finishMdColumns(src, reg, edits, widths)
 }
 
 /** 在光标所在列的右侧加一列。整张表仍是一块。 */
@@ -1162,9 +1155,36 @@ export function tableAlign(src: string, align: 'left' | 'center' | 'right', tabl
 // 列宽（表尾注释 + HTML colgroup；多表按目标表 colgroup）
 // ---------------------------------------------------------------------------
 
+const STYLE_WIDTH = /(^|;)(\s*width\s*:\s*)([^;]*)/i
+
 function colWidth(src: string, span: { start: number; end: number }): number {
-  const w = /\bwidth\s*[:=]\s*["']?(\d+)/i.exec(src.slice(span.start, span.end))?.[1]
-  return w ? Number(w) : 0
+  const tag = src.slice(span.start, span.end)
+  const style = attribute(tag, 'style')?.value ?? ''
+  const value = STYLE_WIDTH.exec(style)?.[3] ?? attribute(tag, 'width')?.value ?? ''
+  return Number(/^\s*(\d+)(?:px)?\s*$/i.exec(value)?.[1] ?? 0)
+}
+
+/** 原地修改目标列，保留列组属性、旁列、缩进和注释。 */
+function setColWidth(tag: string, width: number): string {
+  const style = attribute(tag, 'style')
+  const attr = style ?? attribute(tag, 'width')
+  if (!attr) return tag.slice(0, 4) + ` style="width:${width}px"` + tag.slice(4)
+  let value = String(width)
+  if (style) {
+    value = STYLE_WIDTH.test(style.value)
+      ? style.value.replace(STYLE_WIDTH, (_, delim, key) => `${delim}${key}${width}px`)
+      : `${style.value}${style.value.endsWith(';') ? '' : ';'}width:${width}px`
+  }
+  const start = attr.start + attr.raw.match(/^\s+[^=]+\s*=\s*["']?/)![0].length
+  return tag.slice(0, start) + value + tag.slice(start + attr.value.length)
+}
+
+/** 仅在首次写入目标表的注释时提示。多张 HTML 表各用自己的 colgroup。 */
+export function addsWidthComment(src: string, table: number): boolean {
+  const tables = supportedHtmlTables(src)
+  if (tables.length) return tables.length === 1 && table === 0 && !htmlTailCols(src, tables[0]!)
+  const reg = regionOfMd(src, table)
+  return !!reg && !tailCols(reg.lines, reg.lastIndex)
 }
 
 export function tableColWidths(src: string, table = 0): number[] {
@@ -1185,31 +1205,18 @@ export function tableColWidths(src: string, table = 0): number[] {
 }
 
 export function tableSetColWidth(src: string, col: number, px: number, table = 0): string {
+  if (!Number.isInteger(col) || col < 0 || !Number.isFinite(px)) return src
   const w = Math.max(48, Math.min(1200, Math.round(px)))
   const tables = supportedHtmlTables(src)
   if (tables.length) return htmlSetColWidth(src, tables, table, col, w)
   const reg = regionOfMd(src, table)
   if (!reg) return src
-  const c = Math.max(0, Number.isFinite(col) ? Math.floor(col) : 0)
-  const sepRow = reg.rows.find((r) => r.sep)
-  const sepCols = sepRow ? [...sepRow.line.content.matchAll(/:?-+:?/g)].length : 0
-  const dataRows = mdDataRows(reg)
-  const cols = Math.max(sepCols, c + 1, ...dataRows.map((r) => r.cells.length))
-  const current = tableColWidths(src, table)
-  const widths = Array.from({ length: Math.max(cols, c + 1) }, (_, i) => current[i] || 0)
-  widths[c] = w
-  const out = reg.lines.map((l) => l.raw)
-  for (const row of reg.rows) {
-    if (!row.sep) continue
-    const content = row.line.content.replace(/:?-+:?/g, (m) => {
-      const left = m.startsWith(':')
-      const right = m.endsWith(':')
-      return `${left ? ':' : ''}---${right ? ':' : ''}`
-    })
-    out[row.lineIndex] = row.line.prefix + content
-  }
-  // 只删/重写表尾列宽注释；数据格里的字面 `<!-- mo-cols -->` 与容器前缀保留（F-11/F-06）。
-  return finishMdComment(out, reg, `<!-- mo-cols: ${widths.join(',')} -->`, false)
+  const cols = Math.max(...reg.rows.map(r => r.cells.length))
+  const current = tailCols(reg.lines, reg.lastIndex)?.values ?? []
+  if (col >= cols || current[col] === w) return src
+  const widths = Array.from({ length: Math.max(cols, current.length) }, (_, i) => current[i] || 0)
+  widths[col] = w
+  return finishMdColumns(src, reg, [], widths)
 }
 
 // ---------------------------------------------------------------------------
@@ -1220,9 +1227,14 @@ type Edit = { start: number; end: number; text: string }
 
 function applyEdits(src: string, edits: Edit[]): string {
   const sorted = [...edits].sort((a, b) => b.start - a.start || b.end - a.end)
-  let out = src
-  for (const e of sorted) out = out.slice(0, e.start) + e.text + out.slice(e.end)
-  return out
+  let end = src.length
+  const parts: string[] = []
+  for (const e of sorted) {
+    parts.push(src.slice(e.end, end), e.text)
+    end = e.start
+  }
+  parts.push(src.slice(0, end))
+  return parts.reverse().join('')
 }
 
 /** 插列的视觉列目标：边界落在任意跨列单元格内部时，挪到这些跨列格之后的最大列尾（F-09）。 */
@@ -1249,18 +1261,22 @@ function htmlInsertBoundary(info: HtmlTableInfo, col: number): number {
  */
 function writeHtmlColGroup(src: string, tables: HtmlTableInfo[], table: number, col: number, w: number): string {
   const info = tables[table]
-  if (!info) return src
-  const c = Math.max(0, Number.isFinite(col) ? Math.floor(col) : 0)
+  if (!info || col >= info.cols) return src
   const existing = tableColWidths(src, table)
-  const colgroupCols = info.colgroup?.cols.length ?? 0
-  const cols = Math.max(info.cols, existing.length, colgroupCols, c + 1)
+  if (existing[col] === w) return src
+  const group = info.colgroup
+  const cols = Math.max(info.cols, existing.length, group?.cols.length ?? 0)
   const widths = Array.from({ length: cols }, (_, i) => existing[i] || 0)
-  widths[c] = w
-  const group = `<colgroup>${widths.map((x) => (x ? `<col style="width:${x}px">` : '<col>')).join('')}</colgroup>`
-  const edits: Edit[] = info.colgroup
-    ? [{ start: info.colgroup.start, end: info.colgroup.end, text: group }]
-    : [{ start: info.openEnd, end: info.openEnd, text: group }]
-  return finishHtmlEdits(src, tables, info, edits, widths, false)
+  widths[col] = w
+  const edits: Edit[] = []
+  const target = group?.cols[col]
+  if (target) edits.push({ ...target, text: setColWidth(src.slice(target.start, target.end), w) })
+  const missing = widths.slice(group?.cols.length ?? 0).map(x => x ? `<col style="width:${x}px">` : '<col>').join('')
+  if (missing) {
+    const at = group ? group.cols.at(-1)?.end ?? group.openEnd : info.openEnd
+    edits.push({ start: at, end: at, text: group ? missing : `<colgroup>${missing}</colgroup>` })
+  }
+  return finishHtmlEdits(src, tables, info, edits, widths)
 }
 
 function finishHtmlEdits(
@@ -1269,30 +1285,17 @@ function finishHtmlEdits(
   info: HtmlTableInfo,
   edits: Edit[],
   widths: number[] | null,
-  preserveTrailingNewline: boolean,
 ): string {
   // 多表不写全局注释；单表写/更新表尾（容器内带容器前缀）注释。
   if (tables.length !== 1 || !widths) return applyEdits(src, edits)
   const eol = eolOf(src)
   const lines = srcLines(src)
   const prefix = htmlCommentPrefix(src, info, lines)
-  const comment = `${prefix}<!-- mo-cols: ${widths.join(',')} -->`
   const tail = htmlTailCols(src, info, lines)
-  if (tail) {
-    const cut = tail.startOffset
-    const head = applyEdits(src.slice(0, cut), edits.filter((e) => e.start < cut)).replace(/\s+$/, '')
-    return `${head}${eol}${comment}${preserveTrailingNewline ? eol : ''}`
-  }
-  const delta = edits.reduce((n, e) => n + e.text.length - (e.end - e.start), 0)
   const closePos = Math.max(info.closeStart, info.closeEnd - 1)
   const closeLine = lines.find((l) => l.start <= closePos && closePos <= l.end) ?? lines[lines.length - 1]!
-  const out = applyEdits(src, edits)
-  const lineEnd = closeLine.end + delta
-  const head = out.slice(0, lineEnd).replace(/[ \t]+$/, '')
-  const rest = out.slice(lineEnd)
-  if (rest.trim() === '') return `${head}${eol}${comment}${preserveTrailingNewline ? eol : ''}`
-  // 表格后面还有其它内容：注释紧跟表行，留在容器内，不挪到块尾。
-  return `${head}${eol}${comment}${rest}`
+  edits.push(widthCommentEdit(lines, closeLine, tail, prefix, eol, widths))
+  return applyEdits(src, edits)
 }
 
 function htmlAddRow(src: string, tables: HtmlTableInfo[], table: number): string {
@@ -1329,15 +1332,16 @@ function htmlInsertCol(src: string, tables: HtmlTableInfo[], table: number, col:
   if (info.colgroup) {
     const cols = info.colgroup.cols
     const atCol = Math.min(boundary, cols.length)
-    const at = atCol < cols.length ? cols[atCol]!.start : info.colgroup.closeStart >= 0 ? info.colgroup.closeStart : info.colgroup.end
+    const at = atCol < cols.length ? cols[atCol]!.start : info.colgroup.closeStart >= 0 ? info.colgroup.closeStart : cols.at(-1)?.end ?? info.colgroup.openEnd
     edits.push({ start: at, end: at, text: '<col>' })
   }
   let widths: number[] | null = null
-  if (existingWidths.length) {
+  // 普通插列不引入墨的扩展注释；已有注释才需要随列移动。
+  if (existingWidths.length && tables.length === 1 && htmlTailCols(src, info)) {
     widths = [...existingWidths]
     widths.splice(Math.min(boundary, widths.length), 0, 0)
   }
-  return finishHtmlEdits(src, tables, info, edits, widths, src.endsWith('\n'))
+  return finishHtmlEdits(src, tables, info, edits, widths)
 }
 
 function htmlSetColWidth(src: string, tables: HtmlTableInfo[], table: number, col: number, w: number): string {
@@ -1454,9 +1458,7 @@ function unescapeMd(s: string): string {
 }
 
 function attrValue(attrs: string, name: string): string | null {
-  const re = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i')
-  const m = re.exec(attrs)
-  return m ? (m[1] ?? m[2] ?? m[3] ?? '') : null
+  return attribute(attrs, name)?.value ?? null
 }
 
 const RAW_INLINE_TAGS = new Set(['br', 'strong', 'b', 'em', 'i', 'u', 's', 'del', 'strike', 'code', 'mark', 'sub', 'sup', 'kbd', 'small', 'a', 'img'])
@@ -1492,7 +1494,8 @@ function sanitizeHtmlTag(raw: string): string | null {
     if (safe == null) return escText(alt)
     const w = attrValue(attrs, 'width')
     const wn = w && /^\d{1,4}$/.test(w.trim()) ? w.trim() : ''
-    return `<img src="${escText(safe)}" alt="${escText(alt)}"${wn ? ` width="${wn}"` : ''}>`
+    const title = attrValue(attrs, 'title')
+    return `<img src="${escText(safe)}" alt="${escText(alt)}"${title == null ? '' : ` title="${escText(title)}"`}${wn ? ` width="${wn}"` : ''}>`
   }
   return `${closing ? '</' : '<'}${tag}>`
 }
@@ -1644,7 +1647,10 @@ function mdInlineToHtml(s: string, plain = false): string {
           }
           const url = safeUrl(unescapeMd(dest.url), true)
           if (plain) out += mdAltText(br.text)
-          else if (url) out += `<img src="${escText(url)}" alt="${mdAltText(br.text)}"${width ? ` width="${width}"` : ''}>`
+          else if (url) {
+            const title = dest.title ? ` title="${escText(dest.title)}"` : ''
+            out += `<img src="${escText(url)}" alt="${mdAltText(br.text)}"${title}${width ? ` width="${width}"` : ''}>`
+          }
           else out += mdAltText(br.text)
           i = end
           continue
@@ -1818,7 +1824,7 @@ export function withImageWidth(src: string, url: string, width: number): string 
   if (!Number.isFinite(width)) return src
   const w = Math.max(32, Math.min(1600, Math.round(width)))
   return mapImages(src, (token, info) => {
-    if (url && url !== info.url) return token
+    if ((url && url !== info.url) || info.width === w) return token
     if (info.alt == null) return setImageAttr(token, 'width', String(w))
     const title = info.title == null ? '' : ` title="${escapeImageAttr(info.title)}"`
     return `<img src="${escapeImageAttr(info.url)}" alt="${escapeImageAttr(info.alt)}"${title} width="${w}">`
@@ -1845,6 +1851,7 @@ export function imageWidths(src: string): { url: string; width: number }[] {
  * HTML 表（含多/嵌套表）不改写（安全 no-op）。
  */
 export function tableMerge(src: string, r0: number, c0: number, r1: number, c1: number, table = 0): string {
+  if (![r0, c0, r1, c1].every(Number.isInteger)) return src
   if (supportedHtmlTables(src).length) return src
   const reg = regionOfMd(src, table)
   if (!reg) return src
@@ -1855,11 +1862,17 @@ export function tableMerge(src: string, r0: number, c0: number, r1: number, c1: 
   const header = rows[0]
   if (!header || !rows.length) return src
   const cols = Math.max(1, header.length, sepCells.length, ...rows.map((r) => r.length))
-  const top = Math.max(0, Math.min(r0, r1))
-  const bottom = Math.min(rows.length - 1, Math.max(r0, r1))
-  const left = Math.max(0, Math.min(c0, c1))
-  const right = Math.min(cols - 1, Math.max(c0, c1))
-  if (top > bottom || left > right) return src
+  const top = Math.min(r0, r1)
+  const bottom = Math.max(r0, r1)
+  const left = Math.min(c0, c1)
+  const right = Math.max(c0, c1)
+  if (top < 0 || left < 0 || bottom >= rows.length || right >= cols) return src
+  // 每格独立解析，避免 Markdown 标记跨格配对。重复内容也是真实原文。
+  const merged = rows.slice(top, bottom + 1)
+    .flatMap(row => row.slice(left, right + 1))
+    .filter(Boolean)
+    .map(cell => mdInlineToHtml(cell))
+    .join('<br>')
   const align = sepCells.map((t) => {
     const x = t.trim()
     if (/^:.*:$/.test(x)) return 'center'
@@ -1884,7 +1897,8 @@ export function tableMerge(src: string, r0: number, c0: number, r1: number, c1: 
         if (rs > 1) attrs += ` rowspan="${rs}"`
       }
       attrs += alignAttr(c)
-      out += `<${tag}${attrs}>${mdInlineToHtml(rows[r]?.[c] ?? '')}</${tag}>`
+      const body = inside ? merged : mdInlineToHtml(rows[r]?.[c] ?? '')
+      out += `<${tag}${attrs}>${body}</${tag}>`
     }
     return out
   }
@@ -1922,14 +1936,10 @@ export function tableMerge(src: string, r0: number, c0: number, r1: number, c1: 
     if (body) htmlLines.push('<tbody>', ...body.slice(0, -1).split('\n'), '</tbody>')
   }
   htmlLines.push('</table>')
-  if (widths.length) htmlLines.push(`<!-- mo-cols: ${widths.join(',')} -->`)
   // 容器内每行都带前缀：首行沿用原前缀（列表 marker 保留），续行用等宽缩进/引用前缀。
   const rendered = htmlLines.map((l, i) => (i === 0 ? reg.firstPrefix : reg.contPrefix) + l)
-  const out = reg.lines.map((l) => l.raw)
-  const tail = tailCols(reg.lines, reg.lastIndex)
-  const endIndex = tail ? tail.endLine : reg.lastIndex
-  out.splice(reg.headerIndex, endIndex - reg.headerIndex + 1, ...rendered)
-  return out.join(reg.eol)
+  // 仅替换表格行；原有列宽注释、后文及末尾换行均不属于改写范围。
+  return src.slice(0, reg.lines[reg.headerIndex]!.start) + rendered.join(reg.eol) + src.slice(reg.lines[reg.lastIndex]!.end)
 }
 
 export function reorderLines(src: string, from: number, to: number): string | null {

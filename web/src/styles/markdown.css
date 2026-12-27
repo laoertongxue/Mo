@@ -195,8 +195,8 @@
   line-height: 1.7;
 }
 
-/* --- M4.3 语法高亮：syntect 只输出 class；固定一套常青绿配色 --- */
-:root {
+/* --- M4.3 语法高亮：syntect 只输出 class；默认语法配色 --- */
+:root, .md-export-stage {
   --hl-keyword: #2a7a55;
   --hl-string: #5f7a45;
   --hl-comment: #9aa0a6;

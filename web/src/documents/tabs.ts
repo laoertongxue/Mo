@@ -33,6 +33,7 @@ import { activateBlock } from '../editor/activation'
 import { visualStartOffset } from '../caret-entry'
 import { closePrompt, askSave, tabTitle, clearProtection, retireDraft } from './lifecycle'
 import { canClose } from '../save-state'
+import { recordTabClose } from '../command-preferences'
 import { dropImgBytes } from '../editor/media'
 import { newDoc } from './open'
 import { welcomeState, updateWelcome } from '../app/welcome'
@@ -144,7 +145,7 @@ export async function gotoTab(id: string): Promise<void> {
 }
 
 /** 关掉标签页。脏的先问保存 / 不保存 / 取消。 */
-export async function closeTab(id: string): Promise<boolean> {
+export async function closeTab(id: string, reason: 'user' | 'trash' = 'user'): Promise<boolean> {
   if (closePrompt || closeTab.busy) return false
   closeTab.busy = true
   try {
@@ -179,12 +180,15 @@ export async function closeTab(id: string): Promise<boolean> {
       } else discardedRev = rev
     }
     if (!tabs.includes(t) || !canClose(t, editTail.has(id), discardedRev)) return pause()
-    await invoke('close_document', { tab: id })
+    const closed = await invoke<boolean>('close_document', { tab: id })
     if (discardedRev !== undefined) void retireDraft(t)
     dropImgBytes(id)
     const i = tabs.indexOf(t)
     if (i < 0) return true
     tabs.splice(i, 1)
+    if (closed && t.path) {
+      recordTabClose(t.path, reason, configState.prefs.recordRecent && !configState.settings.recent_hidden)
+    }
     clearProtection(t)
     if (docState.curId === id) {
       docState.curId = ''

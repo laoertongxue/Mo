@@ -66,13 +66,13 @@ assert.ok(/@media \(prefers-reduced-motion: reduce\)/.test(css), 'reduced-motion
 assert.ok(/\.md-caret\s*\{[^}]*animation:\s*none\s*!important/.test(css), 'caret blink must stop in reduced motion')
 assert.ok(/animation-iteration-count:\s*1\s*!important/.test(css) && /transition-duration:\s*0\.01ms\s*!important/.test(css), 'global motion damping missing')
 
-// P3-12：旧主题/深色/旧色板/旧 820 断点清理；重复的关键选择器归并；token 化
+// P3-12：旧主题组件/旧色板/旧 820 断点清理；重复的关键选择器归并；token 化
 for (const dead of ['data-theme', '.theme-card', '.code-theme-card', '.menu-code-themes', '.theme-cards-named', 'max-width: 820px', '#7c9a84', '#ff7b72', '#0969da', '#8250df', '#cf222e', '#fff3a3']) {
   assert.equal(css.includes(dead), false, `dead CSS remains: ${dead}`)
 }
 assert.ok(/--danger-muted: #a64d4d;/.test(css) && /--accent-alt: #7a5f9e;/.test(css), 'no self-referential tokens')
-assert.ok(/:root\s*\{[^}]*--fg-icon-muted:/.test(css) && /--mark-bg:/.test(css) && /--control-border:/.test(css) && /--shadow-dock:/.test(css) && /--shadow-menu:/.test(css), 'semantic tokens missing')
-const nonRoot = css.replace(/:root\s*\{[\s\S]*?\n\}/, '')
+assert.ok(/:root(?:, \.md-export-stage)?\s*\{[^}]*--fg-icon-muted:/.test(css) && /--mark-bg:/.test(css) && /--control-border:/.test(css) && /--shadow-dock:/.test(css) && /--shadow-menu:/.test(css), 'semantic tokens missing')
+const nonRoot = css.replace(/:root(?:, \.md-export-stage)?\s*\{[\s\S]*?\n\}/g, '')
 for (const hex of ['#b83a2e', '#c5cbd0', '#dff2e8', '#7a8187', '#c9862a', '#cf222e', '#3d6df2', '#3b82f6', '#d1242f', '#d0d7de', '#b5762a', '#b44545', '#a64d4d', '#7a5f9e', '#f2f5f3', '#f1f6f2', '#f5f2fa', '#faf5ea', '#faf0ee']) assert.equal(nonRoot.includes(hex), false, `hardcoded palette color left: ${hex}`)
 const count = (re: RegExp) => (css.match(re) || []).length
 assert.equal(count(/^#topbar \{$/gm), 1, 'duplicate #topbar rules')

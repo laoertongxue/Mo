@@ -71,12 +71,14 @@ export function wireWelcome(): void {
       })
     })
   })
-  host.querySelector('[data-welcome="folder"]')?.addEventListener('click', () => {
-    void pickNotesRoot().then(() => {
-      setSidebarTab('files')
-      updateWelcome()
-    })
-  })
+  host.querySelector('[data-welcome="folder"]')?.addEventListener('click', () => void chooseLibrary())
+}
+
+/** 欢迎页、菜单和命令面板都在选定文件夹后才展开书架。 */
+export async function chooseLibrary() {
+  if (!await pickNotesRoot()) return
+  setSidebarTab('files')
+  updateWelcome()
 }
 
 export function updateWelcome(forceHide = false): void {

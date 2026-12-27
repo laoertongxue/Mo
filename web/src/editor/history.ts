@@ -3,6 +3,7 @@ import { proxy } from './instance'
 import { editorState, enqueueTabEdit } from './session'
 import { readOnly } from './modes'
 import { clearSpan } from './selection'
+import { queueCaretEdit } from './replace-selection'
 import { docState, tid } from '../documents/session'
 import { invoke } from '@tauri-apps/api/core'
 import type { EditOut } from '../app/types'
@@ -25,8 +26,14 @@ export async function doRedo() {
 async function replayHistory(action: 'undo' | 'redo') {
   if (readOnly || editorState.srcComposing || proxy.ime.isComposing) return
   const tab = tid()
+  const replay = () => invoke<EditOut | null>(action, { tab })
+  if (editorState.activeBlock >= 0 && !editorState.wholeDoc && !editingSource()) {
+    queueCaretEdit(tab, replay)
+    await editorState.lastEdit
+    return
+  }
   editorState.lastEdit = enqueueTabEdit(tab, async () => {
-    const out = await invoke<EditOut | null>(action, { tab })
+    const out = await replay()
     // 空栈没有变更，重新拉取全文会覆盖等待期间输入的内容。
     if (!out) return
     applyEdit(out, false, tab)

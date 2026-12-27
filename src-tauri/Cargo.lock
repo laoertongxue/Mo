@@ -2348,7 +2348,7 @@ dependencies = [
 
 [[package]]
 name = "mo"
-version = "0.5.0-beta.2"
+version = "0.5.0-beta.3"
 dependencies = [
  "chrono",
  "comrak",

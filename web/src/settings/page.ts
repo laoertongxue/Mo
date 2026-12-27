@@ -10,7 +10,7 @@ import { createEditorSettings } from './editor'
 import { createGeneral } from './general'
 import { createExportSettings } from './export'
 
-/** 应用设置：完整设置页，左侧分区，不再和当前文档的阅读排版混在一起。 */
+/** 设置弹窗。保留自绘的二次确认框在其上层。 */
 export function createSettingsPage(h: SettingsPanelHandlers) {
   const el = document.createElement('div')
   el.id = 'settings-page'
@@ -19,15 +19,32 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   el.setAttribute('role', 'dialog')
   el.setAttribute('aria-modal', 'true')
   el.setAttribute('aria-labelledby', 'settings-title')
+  const backdrop = document.createElement('div')
+  backdrop.className = 'settings-backdrop'
+  backdrop.setAttribute('aria-hidden', 'true')
+  backdrop.onmousedown = e => e.preventDefault()
+  backdrop.onclick = async () => {
+    if (el.hidden || el.inert || modalStack.length) return
+    const snap = openedSnap
+    if (settingsDirty && !(await askInApp('放弃未保存的设置并关闭？', '放弃修改'))) return
+    if (!el.hidden && snap === openedSnap) abandon()
+  }
   let settingsReturnFocus: HTMLElement | null = null
   const setPageInert = (on: boolean): void => {
     const app = document.getElementById('app') as (HTMLElement & { inert?: boolean }) | null
-    if (!app) return
-    if (on) app.inert = true
-    else app.inert = false
+    if (on) el.before(backdrop)
+    else backdrop.remove()
+    if (app) app.inert = on
   }
   el.addEventListener('keydown', (e) => {
-    if (e.key !== 'Tab' || el.hidden) return
+    if (el.hidden || e.isComposing || e.keyCode === 229) return
+    if (e.key === 'Escape' && !modalStack.length) {
+      e.preventDefault()
+      e.stopPropagation()
+      abandon()
+      return
+    }
+    if (e.key !== 'Tab') return
     // 上面还开着自绘弹层时让弹层自己圈焦点，否则键盘到不了弹层按钮。
     if (modalStack.length) return
     const focusables = [
@@ -54,14 +71,11 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   const title = document.createElement('h1')
   title.id = 'settings-title'
   title.textContent = '应用设置'
-  const sub = document.createElement('p')
-  sub.textContent = '字号、版心、字体和栏宽都在「外观」'
   headText.appendChild(title)
-  headText.appendChild(sub)
   const closeBtn = document.createElement('button')
   closeBtn.className = 'settings-page-close'
   closeBtn.type = 'button'
-  closeBtn.textContent = '关闭'
+  closeBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m3 3 10 10M13 3 3 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'
   closeBtn.title = '放弃本次修改并关闭 (Esc)'
   closeBtn.setAttribute('aria-label', '关闭设置（不保存）')
   closeBtn.onclick = () => abandon()
@@ -69,9 +83,13 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   const search = document.createElement('input')
   search.type = 'search'
   search.className = 'settings-search'
-  search.placeholder = '搜索设置，如字号、自动保存、同步'
+  search.placeholder = '搜索设置'
   search.setAttribute('aria-label', '搜索设置')
-  head.appendChild(search)
+  const searchBox = document.createElement('label')
+  searchBox.className = 'settings-search-box'
+  searchBox.innerHTML = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.7"/><path d="m13 13 4.5 4.5" stroke-linecap="round"/></svg>'
+  searchBox.append(search)
+  head.appendChild(searchBox)
   head.appendChild(closeBtn)
 
   const shell = document.createElement('div')
@@ -89,7 +107,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   const prefs: SettingsPrefs = { ...h.getPrefs() }
   const general = createGeneral(h, prefs, markDirty)
   const { gGeneral, gDocTags, autosave, recordRecent, paintDocTags } = general
-  const { gAppearance, gWorkspace, sidebarSwitch, statusbarSwitch, paintReading } = createAppearance(h, prefs)
+  const { gPaper, paintPaper, gAppearance, gWorkspace, sidebarSwitch, outlineSwitch, statusbarSwitch, paintReading } = createAppearance(h, prefs, markDirty)
   const { gEditor, spell, fold, modeButtons, paintEditorModes } = createEditorSettings(h, prefs, markDirty)
   const { gExport, gPage, exportSel, paperSel, marginSel } = createExportSettings()
 
@@ -101,10 +119,10 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   // ---- 分区导航（对齐 Inkora：通用 / 外观 / 编辑器 / 图像 / 文件 / 导出）----
   const categories: { id: string; label: string; hint: string; items: HTMLElement[] }[] = [
     { id: 'general', label: '通用', hint: '启动、自动保存、标签', items: [gGeneral, gDocTags] },
-    { id: 'appearance', label: '外观', hint: '字号、版心、栏宽', items: [gAppearance, gWorkspace] },
+    { id: 'appearance', label: '外观', hint: '配色、字号、版心', items: [gPaper, gAppearance, gWorkspace] },
     { id: 'editor', label: '编辑器', hint: '拼写、标记、写作视图', items: [gEditor] },
     { id: 'images', label: '图像', hint: '本地图片、云端图床', items: [gImages, gS3] },
-    { id: 'files', label: '文件', hint: '笔记库、对象存储、本机版本', items: [gVault, syncDetails, gHistory] },
+    { id: 'files', label: '文件', hint: '笔记库、同步、版本', items: [gVault, syncDetails, gHistory] },
     { id: 'export', label: '导出', hint: '默认格式、打印与 PDF', items: [gExport, gPage] },
   ]
   const categoriesEl: HTMLElement[] = []
@@ -184,7 +202,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       const fieldAlias = name.includes('存储桶') ? 'bucket' : name.includes('服务地址') ? 'endpoint' :
         name.includes('区域') ? 'region' : ''
       const keywords = [cat.label, heading, name, aliases, fieldAlias, node.querySelector('.hint')?.textContent,
-        ...Array.from(node.querySelectorAll('option, .writing-modes button'), (b) => b.textContent),
+        ...Array.from(node.querySelectorAll('option, .writing-modes button, .paper-options button'), (b) => b.textContent),
       ].join(' ').toLowerCase()
       return { cat, node, name, keywords }
     })
@@ -259,7 +277,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   foot.className = 'settings-page-foot'
   const note = document.createElement('span')
   note.className = 'settings-page-note'
-  note.textContent = '设置保存在本机'
+  note.setAttribute('role', 'status')
   const actions = document.createElement('div')
   actions.className = 'settings-actions'
   const resetBtn = document.createElement('button')
@@ -284,7 +302,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   cancelBtn.className = 'settings-reset'
   cancelBtn.textContent = '取消'
   cancelBtn.onclick = () => abandon()
-  actions.appendChild(resetBtn)
+  foot.appendChild(resetBtn)
   actions.appendChild(cancelBtn)
   actions.appendChild(saveBtn)
   foot.appendChild(note)
@@ -301,7 +319,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   } | null = null
 
   function updateDirty(): void {
-    note.textContent = settingsDirty ? '有未保存更改 · 完成才写入，Esc 放弃' : '完成才写入。Esc 放弃这次修改'
+    note.textContent = settingsDirty ? '有未保存的修改' : ''
     note.classList.toggle('has-unsaved', settingsDirty)
     saveBtn.classList.toggle('has-unsaved', settingsDirty)
   }
@@ -320,6 +338,8 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   })
 
   function paintPrefs(): void {
+    paintPaper()
+    paintSwitch(outlineSwitch, prefs.showOutline)
     paintSwitch(sidebarSwitch, prefs.showSidebar)
     paintSwitch(statusbarSwitch, prefs.showStatusbar)
     paintSwitch(spell, prefs.spellcheck)
@@ -330,12 +350,13 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
 
   function resetApp(): void {
     Object.assign(prefs, {
-      mode: 'detailed',
+      paper: 'system',
+      mode: 'minimal',
       colWidth: 744,
       spellcheck: false,
       autoUpload: true,
-      showOutline: true,
-      showSidebar: true,
+      showOutline: false,
+      showSidebar: !!files.notesRoot,
       sidebarTab: 'files',
       sidebarWidth: 280,
       exportFormat: 'html',
@@ -387,7 +408,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   }
 
   function abandon(): void {
-    if (el.inert) return
+    if (el.inert || el.hidden) return
     const snap = openedSnap
     el.hidden = true
     setPageInert(false)
@@ -404,6 +425,10 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   return {
     el,
     show(s: Settings, category?: string): void {
+      if (!el.hidden) {
+        if (category) setCategory(category)
+        return
+      }
       openedSnap = {
         modes: { ...h.getEditorModes() },
         settings: JSON.parse(JSON.stringify(s)) as Settings,
@@ -451,6 +476,10 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     },
     get clearRecent() { return general.clearRecent },
     commitExportPreferences(): void {
+      if (files.notesRoot && files.notesRoot !== openedSnap?.settings.notes_root && prefs.showSidebar === openedSnap?.prefs.showSidebar) {
+        prefs.showSidebar = true
+        prefs.sidebarTab = 'files'
+      }
       prefs.exportFormat = exportSel.value as SettingsPrefs['exportFormat']
       savePage(paperSel.value, marginSel.value)
       h.onPrefsChange(prefs)

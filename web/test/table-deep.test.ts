@@ -71,7 +71,7 @@ const typeAt = (src: string, caret: number, text: string) => src.slice(0, caret)
 
   // 合并：第一列垂直合并后内容含字面 |，不丢字、不裂成多列
   const merged = tableMerge(src, 0, 0, 1, 0)
-  assert.ok(merged.includes('<th rowspan="2">甲 | 乙</th>'), 'merged header keeps literal pipe content')
+  assert.ok(merged.includes('<th rowspan="2">甲 | 乙<br>1 | 2</th>'), 'merged header keeps both literal pipes')
   assert.ok(merged.includes('<th>丙</th>'))
   assert.ok(merged.includes('<td>3</td>'))
   assert.equal(merged.includes('\\|'), false, 'escape consumed in rendered HTML')
@@ -196,8 +196,8 @@ const typeAt = (src: string, caret: number, text: string) => src.slice(0, caret)
   assert.equal(isHtmlTable(merged), true)
   // 表头 <th>，合并的左上格带 colspan/rowspan + 对齐
   assert.ok(
-    merged.includes('<th colspan="2" style="text-align:center"><strong>粗体</strong></th>'),
-    'header th keeps colspan/style/strong',
+    merged.includes('<th colspan="2" style="text-align:center"><strong>粗体</strong><br><code>code</code></th>'),
+    'header th keeps colspan/style and both inline formats',
   )
   assert.ok(
     merged.includes('<th style="text-align:left"><a href="https://e.com">链接</a></th>'),
@@ -212,8 +212,9 @@ const typeAt = (src: string, caret: number, text: string) => src.slice(0, caret)
   for (const literal of ['**粗体**', '[链接]', '==高亮==', '*斜体*', '~~删~~', '`code`']) {
     assert.equal(merged.includes(literal), false, `no literal markdown: ${literal}`)
   }
-  // 被合并的格消失（code 在合并区内）
-  assert.equal(merged.includes('code'), false)
+  // 被合并的格不再单独占列，原内容只出现一次。
+  assert.equal((merged.match(/<th\b/g) ?? []).length, 2)
+  assert.equal((merged.match(/<code>code<\/code>/g) ?? []).length, 1)
   assert.ok(merged.includes('<thead>') && merged.includes('<tbody>'))
   assert.equal(merged.includes('</th></tr>\n<tr><td colspan="2"'), false)
 
@@ -221,7 +222,7 @@ const typeAt = (src: string, caret: number, text: string) => src.slice(0, caret)
   const part = '| a | b | c |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |'
   const pm = tableMerge(part, 1, 0, 2, 0)
   assert.ok(pm.includes('<th>a</th>') && pm.includes('<th>b</th>') && pm.includes('<th>c</th>'))
-  assert.ok(pm.includes('<td rowspan="2">1</td>'), 'partial vertical merge keeps rowspan')
+  assert.ok(pm.includes('<td rowspan="2">1<br>4</td>'), 'partial vertical merge keeps rowspan and both texts')
   assert.ok(pm.includes('<tr><td>5</td><td>6</td></tr>'), 'row covered only in col 0 still emitted')
   assert.equal(tableRowCount(pm), 3)
 
@@ -232,7 +233,7 @@ const typeAt = (src: string, caret: number, text: string) => src.slice(0, caret)
   assert.equal((fm.match(/<tr>/g) ?? []).length, 2, 'header row + one merged body row')
   assert.equal(tableRowCount(fm), 2)
   assert.equal(fm.includes('rowspan'), false, 'effective rowspan shrinks when covered rows are dropped')
-  assert.ok(fm.includes('<td colspan="2">1</td>'))
+  assert.ok(fm.includes('<td colspan="2">1<br>2<br>3<br>4</td>'))
   // 合并后还能正常“下方加一行”，新行 2 格且光标在第一格
   const fmAdded = tableAddRow(fm)
   assert.ok(fmAdded.includes('<tr><td></td><td></td></tr>'), 'HTML add row emits correct td count')
@@ -332,7 +333,7 @@ const typeAt = (src: string, caret: number, text: string) => src.slice(0, caret)
   assert.equal(isHtmlTable(merged), true)
   assert.equal(isTable(merged), false)
   assert.equal(tableRowCount(merged), 3)
-  assert.ok(merged.includes('<th rowspan="2">a</th>'))
+  assert.ok(merged.includes('<th rowspan="2">a<br>1</th>'))
   const atText = (text: string) => merged.indexOf(`>${text}<`) + 1
   // rowspan 覆盖区不能当独立格；右侧格按视觉列定位
   assert.equal(tableCellStart(merged, 0, 0), atText('a'))
@@ -366,17 +367,17 @@ const typeAt = (src: string, caret: number, text: string) => src.slice(0, caret)
 
   // 右侧加列（HTML 表）：点击 a（视觉列 0）→ 边界 1；各行的格按视觉列对齐
   const ins = tableInsertColAt(merged, 0)
-  assert.ok(ins.includes('<th rowspan="2">a</th><th></th><th>b</th><th>c</th>'), 'header new th after col 0')
+  assert.ok(ins.includes('<th rowspan="2">a<br>1</th><th></th><th>b</th><th>c</th>'), 'header new th after col 0')
   assert.ok(ins.includes('<tr><td></td><td>2</td><td>3</td></tr>'), 'covered-row new cell starts before col1 cell')
   assert.ok(ins.includes('<tr><td>4</td><td></td><td>5</td><td>6</td></tr>'), 'data row new cell after col 0')
   assert.equal((ins.match(/<tr\b/g) ?? []).length, 3)
   const insCaret = tableCellStart(ins, 0, 1)
   assert.ok(insCaret != null, 'new HTML column cell caret exists')
   const insTyped = typeAt(ins, insCaret, 'h')
-  assert.ok(insTyped.includes('<th rowspan="2">a</th><th>h</th><th>b</th><th>c</th>'))
+  assert.ok(insTyped.includes('<th rowspan="2">a<br>1</th><th>h</th><th>b</th><th>c</th>'))
   // 点击 b（视觉列 1）→ 边界 2
   const ins2 = tableInsertColAt(merged, 1)
-  assert.ok(ins2.includes('<th rowspan="2">a</th><th>b</th><th></th><th>c</th>'))
+  assert.ok(ins2.includes('<th rowspan="2">a<br>1</th><th>b</th><th></th><th>c</th>'))
   assert.ok(ins2.includes('<tr><td>2</td><td></td><td>3</td></tr>'))
   assert.ok(ins2.includes('<tr><td>4</td><td>5</td><td></td><td>6</td></tr>'))
 
@@ -384,6 +385,7 @@ const typeAt = (src: string, caret: number, text: string) => src.slice(0, caret)
   const del = tableDeleteRowAt(merged, 1)
   assert.equal((del.match(/<tr\b/g) ?? []).length, 2)
   assert.equal(del.includes('rowspan'), false, 'deleting a spanned row shrinks the rowspan above')
+  assert.ok(del.includes('<th>a<br>1</th>'), 'shrinking a span preserves the merged contents')
   assert.ok(del.includes('<tr><td>4</td><td>5</td><td>6</td></tr>'))
   assert.equal(tableCellStart(del, 1, 0), del.indexOf('>4<') + 1, 'row below realigns to col 0')
   assert.equal(tableRowCount(del), 2)
@@ -415,7 +417,7 @@ const typeAt = (src: string, caret: number, text: string) => src.slice(0, caret)
   const lastTwo = '| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |'
   const merged = tableMerge(lastTwo, 1, 0, 2, 1)
   assert.equal(merged.includes('<tr></tr>'), false)
-  assert.ok(merged.includes('<td colspan="2">1</td>'))
+  assert.ok(merged.includes('<td colspan="2">1<br>2<br>3<br>4</td>'))
   const added = tableAddRow(merged)
   assert.ok(added.includes('<tr><td></td><td></td></tr>'))
   assert.equal(tableRowCount(added), 3)
@@ -896,13 +898,13 @@ console.log('table-deep ok')
   const m3 = tableMerge('| a | b | c |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |', 0, 0, 1, 0)
   assert.equal(tableInsertColTarget(m3, 0), 1)
   const m3Ins = tableInsertColAt(m3, 0)
-  assert.ok(m3Ins.includes('<th rowspan="2">a</th><th></th><th>b</th><th>c</th>'), m3Ins)
+  assert.ok(m3Ins.includes('<th rowspan="2">a<br>1</th><th></th><th>b</th><th>c</th>'), m3Ins)
   assert.ok(m3Ins.includes('<tr><td></td><td>2</td><td>3</td></tr>'), m3Ins)
   assert.ok(m3Ins.includes('<tr><td>4</td><td></td><td>5</td><td>6</td></tr>'), m3Ins)
   const m3NewTh = tableCellStart(m3Ins, 0, 1)
   const m3NewTd = tableCellStart(m3Ins, 1, 1)
   assert.ok(m3NewTh != null && m3NewTd != null)
-  assert.ok(typeAt(m3Ins, m3NewTh, 'H').includes('<th rowspan="2">a</th><th>H</th><th>b</th><th>c</th>'))
+  assert.ok(typeAt(m3Ins, m3NewTh, 'H').includes('<th rowspan="2">a<br>1</th><th>H</th><th>b</th><th>c</th>'))
   assert.ok(typeAt(m3Ins, m3NewTd, 'D').includes('<tr><td>D</td><td>2</td><td>3</td></tr>'))
 }
 {
@@ -1025,7 +1027,7 @@ console.log('table-deep ok')
   const htmlIns = tableInsertColAt(htmlBlank, 0)
   assert.deepEqual(tableColWidths(htmlIns), [100, 0, 0], 'new col after col0 gets 0; old widths stay')
   assert.equal((htmlIns.match(/<!--\s*mo-cols:/g) ?? []).length, 1)
-  assert.ok(htmlIns.endsWith('</table>\n<!-- mo-cols: 100,0,0 -->'), htmlIns)
+  assert.ok(htmlIns.endsWith('</table>\n\n<!-- mo-cols: 100,0,0 -->'), 'insert column preserves the blank line before the only width comment')
 }
 {
   // F-12：多顶层/任意嵌套 HTML 表：按目标表解析与改写；外层操作不碰内层，内层操作不碰外层。
@@ -1314,6 +1316,6 @@ console.log('table-deep ok')
   assert.equal(tableAlign(qbl, 'center'), '> a | b\n> :---: | :---:\n> 1 | 2')
   assert.equal(tableSetColWidth(qbl, 0, 150), '> a | b\n> --- | ---\n> 1 | 2\n> <!-- mo-cols: 150,0 -->')
   assert.ok(tableMerge(qbl, 1, 0, 1, 1).startsWith('> <table>\n> <thead>'))
-  assert.ok(tableMerge(qbl, 1, 0, 1, 1).includes('> <tr><td colspan="2">1</td></tr>'))
+  assert.ok(tableMerge(qbl, 1, 0, 1, 1).includes('> <tr><td colspan="2">1<br>2</td></tr>'))
 }
 console.log('table-round4 ok')

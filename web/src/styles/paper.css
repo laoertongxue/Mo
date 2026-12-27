@@ -1,0 +1,157 @@
+/* 纸白继承基础配色，主题仅覆盖颜色，切换时不改变版心和文字度量。 */
+:root[data-paper="warm"]:not([data-native-print]) {
+  --bg: #faf5e9;
+  --paper: #faf5e9;
+  --desk: #eee6d5;
+  --bg-bar: #f4eddf;
+  --bg-panel: #fffaf0;
+  --bg-outline: #f2ecde;
+  --fg: #372e25;
+  --fg-dim: #605347;
+  --fg-faint: #716353;
+  --fg-icon-muted: #736553;
+  --border: #dcd2bf;
+  --border-soft: #e6decd;
+  --control-border: #b3a58f;
+  --accent: #77502c;
+  --accent-soft: #f1e3c9;
+  --code-bg: #f0e9db;
+  --code-line: #e6dbca;
+  --quote: #d5c5a9;
+  --statusbar-bg: var(--bg-bar);
+  --chip-bg: var(--code-bg);
+  --tab-active: var(--code-bg);
+  --menu-bg: var(--bg-panel);
+  --scrollbar: #cfc3ac;
+  --pill: #e7ddcc;
+  --pill-hover: #eee4d3;
+  --gold: #8c5f1f;
+  --mark-bg: #f4dfa5;
+  --hl-keyword: #815026;
+  --hl-comment: #726350;
+  --hl-punct: #67584a;
+  --hl-string: #506333;
+}
+
+:root[data-paper="dark"]:not([data-native-print]) {
+  color-scheme: dark;
+  --bg: #1b1e20;
+  --paper: #1b1e20;
+  --desk: #15181a;
+  --bg-bar: #191c1e;
+  --bg-panel: #232729;
+  --bg-outline: #171a1c;
+  --fg: #e3e5e3;
+  --fg-dim: #b7bfbc;
+  --fg-faint: #9da7a4;
+  --fg-icon-muted: #a5aeac;
+  --border: #41484a;
+  --border-soft: #343a3c;
+  --control-border: #737e80;
+  --accent: #8ad6ae;
+  --on-accent: #13251d;
+  --accent-soft: #293f35;
+  --code-bg: #252a2e;
+  --code-line: #343b40;
+  --quote: #54665d;
+  --statusbar-bg: var(--bg-bar);
+  --chip-bg: #2d3436;
+  --tab-active: #2d3436;
+  --menu-bg: #24292b;
+  --scrollbar: #535c5f;
+  --pill: #383f42;
+  --pill-hover: #2c3235;
+  --gold: #edbd6c;
+  --danger: #ff9b92;
+  --danger-muted: #f7aca3;
+  --cell-outline: #ffada6;
+  --alert-note-bg: #202e32;
+  --alert-tip-bg: #203029;
+  --alert-important-bg: #2f283d;
+  --alert-warning-bg: #372e1f;
+  --alert-caution-bg: #382527;
+  --accent-alt: #c4abf1;
+  --mark-bg: #3f5949;
+  --ok: #89d8a8;
+  --err: #ffa49d;
+  --shadow: rgb(0 0 0 / 25%);
+  --shadow-dock: 0 6px 20px rgb(0 0 0 / 24%);
+  --shadow-menu: 0 12px 34px rgb(0 0 0 / 36%);
+  --hl-keyword: #ceaff9;
+  --hl-string: #bcdba2;
+  --hl-comment: #a3aeac;
+  --hl-number: #f4bb8f;
+  --hl-constant: #f4bb8f;
+  --hl-function: #9acafb;
+  --hl-type: #8ad6ae;
+  --hl-variable: var(--fg);
+  --hl-macro: #f3c687;
+  --hl-tag: #f2a7a0;
+  --hl-attr: #92d8cb;
+  --hl-namespace: #b8c9fc;
+  --hl-operator: var(--fg-dim);
+  --hl-punct: var(--fg-dim);
+  --hl-preproc: #efc88b;
+  --hl-invalid: var(--err);
+}
+
+/* Mermaid 的内置浅色 SVG 带固定深色文字，提供独立浅色画布。 */
+:root[data-paper="dark"]:not([data-native-print]) .md-mermaid > svg {
+  background: #f4f6f5;
+  color-scheme: light;
+  border-radius: 6px;
+}
+:root[data-paper="dark"] .switch.on::after { background: var(--on-accent); }
+:root[data-paper="dark"] .switch:not(.on) { background: var(--control-border); }
+:root[data-paper="dark"] .switch:not(.on)::after { background: var(--fg); }
+:root[data-paper="dark"] .md-export-stage .md-mermaid > svg { background: transparent; }
+.paper-choice.settings-row { align-items: flex-start; flex-direction: column; gap: 12px; }
+.paper-choice > .paper-options { max-width: 100%; }
+.paper-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; width: 100%; }
+.paper-options button {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 44px; padding: 6px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--bg-panel); color: var(--fg);
+  font: 13px var(--md-font); cursor: pointer;
+}
+.paper-options button::before {
+  content: ''; width: 18px; height: 18px; flex: none; border-radius: 50%;
+  background: var(--swatch);
+  border: 1px solid var(--control-border);
+}
+.paper-options [data-paper="light"] { --swatch: #fff; }
+.paper-options [data-paper="warm"] { --swatch: #f6eacc; }
+.paper-options [data-paper="dark"] { --swatch: #1b1e20; }
+.paper-options [data-paper="system"] { --swatch: linear-gradient(110deg, #fff 50%, #1b1e20 50%); }
+.paper-options button:hover { border-color: var(--accent); }
+.paper-options button[aria-pressed="true"] {
+  background: var(--accent-soft); color: var(--accent); border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600;
+}
+.paper-options button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 800px) {
+  .paper-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* 书架收起时，正文视图只留一条工具栏。多标签仍能左右滚动。 */
+html[data-sidebar="0"][data-view="wysiwyg"] #topbar { padding-right: 198px; }
+html[data-sidebar="0"][data-view="wysiwyg"] #docbar {
+  position: absolute; top: 10px; right: 14px; z-index: 21;
+  min-height: 34px; padding: 0; background: transparent;
+}
+html[data-sidebar="0"][data-view="wysiwyg"] #crumb { display: none; }
+html[data-sidebar="0"][data-view="wysiwyg"] #tabs .tab:only-child:not(:hover) { background: none; }
+html[data-sidebar="0"][data-view="wysiwyg"] #tabs:has(> .tab:only-child) { flex: 0 1 auto; }
+html[data-sidebar="0"][data-view="wysiwyg"] #tabs .tab:only-child { max-width: min(340px, 40vw); }
+html[data-view="wysiwyg"] #workarea:has(#welcome:not([hidden])) + #statusbar { visibility: hidden; }
+
+#reading-in-appearance .settings-note { flex-basis: 100%; }
+.shortcut-options { gap: 10px; flex-wrap: wrap; }
+.shortcut-options select {
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: var(--paper);
+  color: var(--fg);
+  font: 13px var(--md-font);
+}

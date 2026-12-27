@@ -3,7 +3,7 @@ import { fillWelcomeRecent, applyPrefs, applyDocTags, refreshLibrary } from '../
 import { applyAutosave } from '../documents/drafts'
 import { maybeStartupNotices } from '../app/updates'
 import { createSettingsPage, type Settings } from '../ui'
-import { configState, savePrefs } from './preferences'
+import { configState, savePrefs, applyPaper } from './preferences'
 import { cur, docState } from '../documents/session'
 import { rememberReading, applyReading, readingDefaults } from './reading'
 import {
@@ -23,6 +23,7 @@ import { updateDocInfo, reportFailure, updateCrumb, renderStats } from '../app/s
 import { closeReadingPanel } from './reading-panel'
 import { editorState } from '../editor/session'
 import { prepareSettingsForSave } from '../shell-flow'
+import { clearClosedTabs } from '../command-preferences'
 import { refreshBacklinks } from '../library/backlinks'
 
 let tagTarget: { id: string; rev: number } | null = null
@@ -32,7 +33,7 @@ export const settingsPanel = lazyPanel(() => createSettingsPage({
   getPrefs: () => configState.prefs,
   onPrefsChange: (p) => {
     configState.prefs = { ...p, recordRecent: configState.prefs.recordRecent }
-    savePrefs()
+    applyPaper()
     applyPrefs()
   },
   onAbandon: (s, p, reading) => {
@@ -40,7 +41,7 @@ export const settingsPanel = lazyPanel(() => createSettingsPage({
     Object.assign(configState.settings, s)
     configState.settings.recent = recent
     configState.prefs = { ...p }
-    savePrefs()
+    applyPaper()
     const t = cur()
     if (t) {
       t.reading = { ...reading }
@@ -111,12 +112,16 @@ async function saveSettings(s: Settings, docTags: { path: string; tags: string[]
       tagFailure = String(e).replace(/^Error:\s*/, '') || '请检查文档与笔记库'
     }
   }
-  if (cleared || s.recent_hidden) sessionStorage.removeItem('md-path')
+  if (cleared || s.recent_hidden) {
+    clearClosedTabs()
+    sessionStorage.removeItem('md-path')
+  }
   if (cleared || prev.recent_hidden !== s.recent_hidden) {
     await invoke('refresh_app_menu').catch(() => reportFailure('最近记录已保存，菜单将在重启后刷新'))
   }
   configState.prefs.recordRecent = !s.recent_hidden
   settingsPanel.get().commitExportPreferences()
+  savePrefs()
   if (cleared || prev.recent_hidden !== s.recent_hidden) void fillWelcomeRecent()
   settingsPanel.get().close()
   await refreshLibrary()

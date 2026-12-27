@@ -1,16 +1,20 @@
 import { orderedCommands } from '../command-preferences'
 import { lazyPanel } from '../ui/lazy-panel'
 import { cur, docState, tabs } from '../documents/session'
-import { editTail, editorState } from '../editor/session'
+import { editTail, editorState, selection } from '../editor/session'
 import { invoke } from '@tauri-apps/api/core'
 import type { OutlineItem } from './types'
 import { type CommandItem, createCommandPalette } from '../ui'
-import { rawToNorm } from '../proxy'
+import { normToRaw, rawToNorm } from '../proxy'
+import { proxy } from '../editor/instance'
+import { scroller, srcMode } from './dom'
+import { caretRect } from '../caret'
+import { sourceOf } from '../editor/block-source'
 import { sourceState, toggleSourceMode, toggleSplitPreview } from '../editor/source'
 import { revealSourceOffset, changeTextSize, tidyDocument, insertDiagram } from '../editor/writing-actions'
 import { jumpTo, openSearch } from '../editor/search'
 import { renderStats, reportFailure } from './status'
-import { shortcutLabel } from '../shortcuts'
+import { navigationKeys, shortcutLabel } from '../shortcuts'
 import { phonePreview, showCard } from '../export/preview'
 import { diagrams } from '../writing'
 import { openSettings } from '../settings/controller'
@@ -37,7 +41,6 @@ import { openHistory, trashPanel, trashCurrentFile, pathLabel } from '../documen
 import { syncCurrent, syncRoot } from '../sync/documents'
 import { openExport, doExport, printDocument } from '../export/document'
 import { configState } from '../settings/preferences'
-import { pickNotesRoot } from '../library/notes'
 import { copyPlainText, copyHtml, copyMarkdown, pickImage } from '../editor/clipboard'
 import { INLINE_ITEMS } from '../editor/commands'
 import { runInline } from '../editor/formatting'
@@ -53,11 +56,46 @@ import {
   viewZoom,
 } from '../editor/modes'
 import { openMindmap, openPresent } from './views'
-import { setDefaultApp } from './desktop'
-import { updateWelcome } from './welcome'
+import { reopenClosedTab, setDefaultApp } from './desktop'
+import { chooseLibrary, updateWelcome } from './welcome'
 import { gotoTab } from '../documents/tabs'
 
 let paletteEpoch = 0
+
+/** 只滚动视口，保留原选区及其方向。跨块选择跟随活动端。 */
+async function scrollToSelection() {
+  const t = cur()
+  if (!t) return
+  const { viewMode, v } = editorState
+  if (viewMode === 'source' || (viewMode === 'split' && editorState.splitLastSource)) {
+    const { selectionStart: start, selectionEnd: end, selectionDirection: direction } = srcMode
+    try {
+      revealSourceOffset(direction === 'backward' ? start : end)
+    } finally {
+      srcMode.setSelectionRange(start, end, direction)
+    }
+    return
+  }
+  if (editorState.wholeDoc) return v.scrollTo(0)
+  const span = selection.spanSel
+  const block = span?.fBlock ?? editorState.activeBlock
+  if (block < 0) return renderStats('请先在正文中定位光标')
+  const rev = t.rev
+  const raw = await sourceOf(block, t.id)
+  const current = () => t === cur() && rev === t.rev && viewMode === editorState.viewMode &&
+    span === selection.spanSel && block === (span?.fBlock ?? editorState.activeBlock)
+  if (raw === null || !current()) return
+  if (!v.nodeAt(block)) await v.scrollToBlock(block)
+  if (!current()) return
+  const node = v.nodeAt(block)
+  if (!node) return
+  const ta = proxy.ta
+  const focus = ta.selectionDirection === 'backward' ? ta.selectionStart : ta.selectionEnd
+  const offset = span?.fRaw ?? (ta.selectionStart === ta.selectionEnd ? editorState.caretRaw : normToRaw(raw, focus))
+  const rect = caretRect(node, raw, offset, false) ?? node.getBoundingClientRect()
+  scroller.scrollTop += rect.top - scroller.getBoundingClientRect().top - scroller.clientHeight * 0.4
+}
+
 export async function openNavigator() {
   const t = cur()
   if (!t) return
@@ -121,14 +159,20 @@ export const baseCommands: CommandItem[] = [
     id: 'navigate',
     group: '写作',
     label: '快速跳转到章节或段落',
-    hint: shortcutLabel('CmdOrCtrl+J'),
+    get hint() { return shortcutLabel(navigationKeys.navigate) },
     run: () => void openNavigator(),
+  },
+  {
+    id: 'scroll-selection',
+    group: '编辑',
+    label: '滚动到选区或光标',
+    get hint() { return shortcutLabel(navigationKeys['scroll-selection']) },
+    run: () => void scrollToSelection().catch(() => renderStats('暂时无法定位选区')),
   },
   {
     id: 'tidy',
     group: '写作',
-    label: '整理全文中文排版',
-    hint: shortcutLabel('CmdOrCtrl+Shift+T'),
+    label: '整理中文排版…',
     run: () => void tidyDocument(),
   },
   { id: 'phone-preview', group: '写作', label: '手机预览 · 375 px', run: () => void phonePreview() },
@@ -183,6 +227,13 @@ export const baseCommands: CommandItem[] = [
   },
   { id: 'new', group: '文件', label: '新建未命名文档', hint: shortcutLabel('CmdOrCtrl+N'), run: () => void newDoc() },
   { id: 'open', group: '文件', label: '打开文档', hint: shortcutLabel('CmdOrCtrl+O'), run: () => void doOpen() },
+  {
+    id: 'quick-open',
+    group: '文件',
+    label: '快速打开文件',
+    get hint() { return shortcutLabel(navigationKeys['quick-open']) },
+    run: () => openCommandPalette(true),
+  },
   { id: 'save', group: '文件', label: '保存', hint: shortcutLabel('CmdOrCtrl+S'), run: () => void doSave() },
   {
     id: 'save-as',
@@ -197,6 +248,13 @@ export const baseCommands: CommandItem[] = [
     label: '保存所有',
     hint: shortcutLabel('CmdOrCtrl+Alt+S'),
     run: () => void saveAll(),
+  },
+  {
+    id: 'reopen-tab',
+    group: '文件',
+    label: '重开最近关闭的标签',
+    hint: shortcutLabel('CmdOrCtrl+Shift+T'),
+    run: () => void reopenClosedTab(),
   },
   {
     id: 'close-tab',
@@ -225,7 +283,7 @@ export const baseCommands: CommandItem[] = [
   },
   { id: 'export-docx', group: '文件', label: '导出 Word…', run: () => void doExport('docx') },
   { id: 'print', group: '文件', label: '打印…', run: () => void printDocument() },
-  { id: 'pick-notes-root', group: '文件', label: '选择笔记库文件夹…', run: () => void pickNotesRoot() },
+  { id: 'pick-notes-root', group: '文件', label: '选择笔记库文件夹…', run: () => void chooseLibrary() },
   { id: 'copy-plain', group: '格式', label: '复制为纯文本', run: () => void copyPlainText() },
   { id: 'copy-html', group: '格式', label: '复制为 HTML', run: () => void copyHtml() },
   {
@@ -268,7 +326,7 @@ export const baseCommands: CommandItem[] = [
     id: 'outline',
     group: '视图',
     label: '大纲',
-    hint: shortcutLabel('CmdOrCtrl+Shift+O'),
+    get hint() { return shortcutLabel(navigationKeys.outline) },
     run: () => void toggleOutline(),
   },
   { id: 'focus', group: '视图', label: '专注模式', hint: 'F8', run: toggleFocusMode },
@@ -339,18 +397,21 @@ export function openRecentDocument(index: number): void {
   })()
 }
 
-export function openCommandPalette(): void {
+export function openCommandPalette(filesOnly = false): void {
   const epoch = ++paletteEpoch
   const title = commandPalette.get().el.querySelector('.command-title')
-  if (title) title.textContent = `命令面板 · ${shortcutLabel('CmdOrCtrl+Shift+P')}`
-  const staticAndContext = orderedCommands(baseCommands)
+  if (title && !filesOnly) title.textContent = `命令面板 · ${shortcutLabel('CmdOrCtrl+Shift+P')}`
+  const staticAndContext: CommandItem[] = filesOnly ? [] : orderedCommands(baseCommands)
+  const shown = filesOnly ? new Set<string>() : null
 
   for (const t of tabs) {
+    if (filesOnly && !t.path) continue
+    shown?.add(t.path)
     staticAndContext.push({
       id: `tab-${t.id}`,
       group: '切换标签',
       label: tabTitle(t) + (t.dirty ? ' •' : ''),
-      hint: t.path ? pathLabel(t.path) : '未保存',
+      hint: t.path ? (filesOnly ? t.path : pathLabel(t.path)) : '未保存',
       run: () => void gotoTab(t.id),
     })
   }
@@ -368,26 +429,42 @@ export function openCommandPalette(): void {
     },
   })
   const previewCount = 40
-  staticAndContext.push(...notes.slice(0, previewCount).map(noteCommand))
+  for (const note of notes.slice(0, previewCount)) {
+    if (shown?.has(note.path)) continue
+    shown?.add(note.path)
+    staticAndContext.push(noteCommand(note))
+  }
   const moreNotes = (query: string) => {
     const matches: CommandItem[] = []
     if (library.getNotes() !== notes) return matches
     for (let i = previewCount; i < notes.length; i++) {
       const note = notes[i]!
+      if (shown?.has(note.path)) continue
       if (`笔记库文件 文件：${note.title} ${note.path}`.toLowerCase().includes(query)) matches.push(noteCommand(note))
     }
     return matches
   }
 
-  if (configState.prefs.recordRecent) configState.settings.recent.slice(0, 12).forEach((path, index) => {
-    staticAndContext.push({
-      id: `recent-${index}`,
-      group: '最近打开',
-      label: `打开最近：${pathLabel(path)}`,
-      hint: path,
-      run: () => openRecentDocument(index),
+  if (configState.prefs.recordRecent && !configState.settings.recent_hidden) {
+    configState.settings.recent.slice(0, filesOnly ? 20 : 12).forEach((path, index) => {
+      if (shown?.has(path)) return
+      shown?.add(path)
+      staticAndContext.push({
+        id: `recent-${index}`,
+        group: '最近打开',
+        label: `打开最近：${pathLabel(path)}`,
+        hint: path,
+        run: () => openRecentDocument(index),
+      })
     })
-  })
+  }
+
+  if (filesOnly) {
+    staticAndContext.push({ id: 'open', group: '文件', label: '选择其他文件…', run: () => void doOpen() })
+    commandPalette.get().setCommands(staticAndContext, moreNotes)
+    commandPalette.get().open('快速打开文件', '搜索已打开的文件、笔记库或最近文件')
+    return
+  }
 
   for (const [category, label] of [
     ['general', '通用'],

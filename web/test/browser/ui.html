@@ -211,6 +211,46 @@ async function main() {
   await frame()
   await sleep(30)
 
+  const box = page.el.getBoundingClientRect()
+  const overlay = document.querySelector('.settings-backdrop')
+  ok('settings centered with visible document margins', box.left >= 8 && box.top >= 40 &&
+     Math.abs(box.left*2+box.width-innerWidth)<2 && Math.abs(box.top*2+box.height-innerHeight)<2,
+     JSON.stringify(box.toJSON()))
+  ok('settings blocks clicks on editor', overlay && document.elementFromPoint(4,4) === overlay)
+  const styles = await import('/src/settings/preferences.ts')
+  const { configState, applyPaper } = styles
+  ok('standalone default does not open side panels', !configState.prefs.showSidebar && !configState.prefs.showOutline)
+  const options = [...page.el.querySelectorAll('.paper-options button')]
+  ok('four paper controls', options.length === 4 && options[0].getAttribute('aria-pressed') === 'true')
+  const sample = document.createElement('div')
+  sample.className = 'md-export-stage'
+  document.body.append(sample)
+  const read = (el, key) => getComputedStyle(el).getPropertyValue(key).trim().toLowerCase()
+  const luminance = (hex) => {
+    const channels = hex.slice(1).match(/../g).map(x => parseInt(x, 16) / 255)
+      .map(x => x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)
+    return channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722
+  }
+  for (const b of options.slice(1)) {
+    b.click()
+    configState.prefs.paper = b.dataset.paper
+    applyPaper()
+    ok('selected paper ' + b.dataset.paper, b.getAttribute('aria-pressed') === 'true' &&
+      options.filter(x => x.getAttribute('aria-pressed') === 'true').length === 1)
+    for (const key of ['--fg', '--fg-dim', '--accent']) {
+      const [a, z] = [key, '--bg'].map(k => luminance(read(document.body, k))).sort((x,y) => x-y)
+      ok('contrast ' + b.dataset.paper + ' ' + key, (z+.05)/(a+.05) >= 4.5)
+    }
+    ok('export stays light under ' + b.dataset.paper, read(sample, '--fg') === '#1d1f20' && read(sample, '--paper') === '#ffffff')
+  }
+  document.documentElement.dataset.nativePrint = '1'
+  ok('system print is light', read(document.body, '--bg') === '#ffffff')
+  delete document.documentElement.dataset.nativePrint
+  configState.prefs.paper = 'system'
+  applyPaper()
+  options[0].click()
+  sample.remove()
+
   const selects = [...page.el.querySelectorAll('select')]
   const selText = (pred) => selects.find((s) => [...s.options].some(pred))
   const wSel = selText((o) => o.value === '777')
@@ -270,6 +310,28 @@ async function main() {
   ok('cancel discards staged tags', saved === null && abandonCount === 1 && immediateApply === 0)
   ok('cancel releases inert + restores focus', document.getElementById('app').inert === false && document.activeElement === trigger)
 
+  ok('settings backdrop removed on cancel', !document.querySelector('.settings-backdrop'))
+  trigger.focus()
+  page.show(settings, 'general')
+  await frame()
+  document.querySelector('.settings-backdrop').click()
+  await frame()
+  ok('clean backdrop closes and returns focus', page.el.hidden && document.activeElement === trigger)
+  page.show(settings, 'general')
+  await frame()
+  page.el.querySelector('[aria-label="记录最近打开的文件"]').click()
+  const outsideSettings = document.querySelector('.settings-backdrop')
+  outsideSettings.click()
+  await frame()
+  const protection = document.querySelector('.modal-actions')
+  ok('dirty backdrop opens safe confirmation', page.visible && protection && document.activeElement === protection.firstElementChild)
+  protection?.firstElementChild.click()
+  await frame()
+  ok('cancel discard keeps draft settings', page.visible && document.getElementById('app').inert)
+  page.el.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'Escape',isComposing:true}))
+  ok('IME Escape does not dismiss settings', page.visible)
+  page.el.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'Escape'}))
+  ok('settings Escape dismisses only settings', !page.visible && document.activeElement === trigger && !outsideSettings.isConnected)
   const withHistory = { ...settings, recent: ['A.md', 'B.md'] }
   page.show(withHistory, 'general')
   const historySwitch = page.el.querySelector('[aria-label="记录最近打开的文件"]')
@@ -369,11 +431,15 @@ async function main() {
   aside.id = 'sidebar'
   aside.innerHTML = '<div id="shelf-dock"><button type="button" class="dock-btn on">A</button><button type="button" class="dock-btn">B</button></div>'
   document.body.appendChild(aside)
+  ok('collapsed shelf starts with no layout width', aside.getBoundingClientRect().width === 0)
+  document.documentElement.dataset.sidebar = '1'
   await frame()
   const dock = aside.querySelector('#shelf-dock'), dockBtn = aside.querySelector('.dock-btn.on')
   const dw = Math.round(dock.getBoundingClientRect().width), dockBtnW = Math.round(dockBtn.getBoundingClientRect().width)
   ok('dock spans sidebar minus 32px', dw === 248, `${dw}px (sidebar ${Math.round(aside.getBoundingClientRect().width)})`)
   ok('dock active button 36px + non-transparent accent bg', dockBtnW === 36 && getComputedStyle(dockBtn).backgroundColor !== 'rgba(0, 0, 0, 0)', `${dockBtnW}px ${getComputedStyle(dockBtn).backgroundColor}`)
+
+  document.documentElement.dataset.sidebar = '0'
 
   // P3-07/P1-16 焦点判定辅助：输入框/文本域/下拉/contenteditable 属于文本输入；按钮和正文代理不算
   const probe = document.createElement('div')

@@ -1,7 +1,10 @@
 import { indentSelection } from './indent'
-import { applyEdit, placeProxySel } from './actions'
-import { blockMeta } from './block-source'
-import { editorState, enqueueTabEdit } from './session'
+import { applyEdit, placeProxySel, syncSourceView } from './actions'
+import { blockMeta, sourceOf } from './block-source'
+import { editorState, enqueueTabEdit, srcModeOn } from './session'
+import { askInApp } from '../ui/dialogs'
+import { columnWidthChange, rewritePrompts, type BlockRewrite, type RewriteNotice } from './markdown-compatibility'
+import { trackWidthDrag } from './width-drag'
 import { readOnly } from './modes'
 import {
   isTable,
@@ -12,7 +15,6 @@ import {
   tableCellStartAtIndex,
   tableRowCount,
   htmlTableInfos,
-  tableSetColWidth,
   tableIndexAt,
   tableDataIndex,
   tableCaretCell,
@@ -90,25 +92,44 @@ export function handleTableTab(shift: boolean): boolean {
   return true
 }
 
+// 每个窗口、每种改写仅在成功落地后记一次。取消、无变化、过时目标都不消耗首次提示。
+const confirmedRewrites = new Set<RewriteNotice>()
+
 /**
  * 整块替换。`caret` 可选：根据替换后的块源码算出新光标位置（表格加行/加列/删行/合并用），
  * 在编辑落地后设置并重画，避免默认落到块尾（尾 `|` 之外）。
  */
 export function mutateBlock(
   index: number,
-  map: (src: string) => string,
+  map: (src: string) => string | BlockRewrite,
   caret?: (next: string) => number | null,
   tab: string = tid(),
+  target?: HTMLElement,
 ): Promise<void> {
   if (readOnly) return Promise.resolve()
+  const owner = cur()
+  const path = owner?.path
+  const visit = editorState.historyVisit
+  const current = () => !readOnly && (!target || (
+    tab === tid() && owner === cur() && owner?.path === path && visit === editorState.historyVisit &&
+    target.isConnected && Number(target.closest<HTMLElement>('.blk')?.dataset.index) === index
+  ))
   const job = enqueueTabEdit(tab, async () => {
-    const src =
-      tab === docState.curId && index === editorState.activeBlock
-        ? editorState.activeRaw
-        : await invoke<string | null>('get_block_source', { tab, index })
-    if (src == null) return
-    const next = map(src)
+    if (!current()) return
+    const rev = owner?.rev
+    const src = await sourceOf(index, tab)
+    if (src == null || !current() || (target && owner?.rev !== rev)) return
+    const result = map(src)
+    const { text: next, notice } = typeof result === 'string' ? { text: result } : result
     if (next === src) return
+    if (notice && !confirmedRewrites.has(notice)) {
+      const { message, action } = rewritePrompts[notice]
+      if (!await askInApp(message, action)) return
+      // 对话框打开期间可能切换文档、重挂该块，或进入只读。
+      if (!current()) return
+      const latest = await sourceOf(index, tab)
+      if (!current() || owner?.rev !== rev || latest !== src) return
+    }
     const meta = blockMeta(tab, index)
     if (!meta) return
     const out = await invoke<EditOut>('edit', {
@@ -116,8 +137,12 @@ export function mutateBlock(
       start: meta.u16_start,
       end: meta.u16_start + src.length,
       text: next,
+      merge: false,
     })
     applyEdit(out, false, tab)
+    if (notice) confirmedRewrites.add(notice)
+    if (notice === 'merge' && tableState.cellRange?.table === target) clearCellRange()
+    if (target && srcModeOn) await syncSourceView(tab)
     if (tab !== docState.curId || index !== editorState.activeBlock || !caret) return
     const want = caret(editorState.activeRaw)
     if (want == null) return
@@ -186,29 +211,21 @@ function wireOneTable(index: number, table: HTMLTableElement, tableIndex: number
     grip.className = 'col-resize'
     grip.addEventListener('pointerdown', (e) => {
       if (readOnly) return
-      e.preventDefault()
-      e.stopPropagation()
-      const startX = e.clientX
-      const start = cell.getBoundingClientRect().width
+      const tab = tid()
       // 拖列宽后整块重写会把光标默认甩到块尾；活动表保留原光标（按编辑位置映射）。
       const idx = liveIndex()
       const keepCaret = idx === editorState.activeBlock ? editorState.caretRaw : -1
       const prevSrc = idx === editorState.activeBlock ? editorState.activeRaw : ''
-      const move = (ev: PointerEvent) => {
-        cell.style.width = `${Math.max(48, Math.round(start + ev.clientX - startX))}px`
-      }
-      const up = (ev: PointerEvent) => {
-        window.removeEventListener('pointermove', move)
-        window.removeEventListener('pointerup', up)
-        const w = Math.max(48, Math.round(start + ev.clientX - startX))
+      trackWidthDrag(e, cell, 48, 1200, w => {
+        if (readOnly || tab !== tid()) return
         void mutateBlock(
           liveIndex(),
-          (src) => tableSetColWidth(src, col, w, tableIndex),
+          (src) => columnWidthChange(src, col, w, tableIndex),
           keepCaret >= 0 ? (next) => mapCaretOffset(prevSrc, next, keepCaret) : undefined,
+          tab,
+          table,
         )
-      }
-      window.addEventListener('pointermove', move)
-      window.addEventListener('pointerup', up)
+      })
     })
     cell.appendChild(grip)
   })

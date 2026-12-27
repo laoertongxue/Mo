@@ -54,6 +54,7 @@ export class ImeGuard {
   private selectionEnd = 0
   private direction: HTMLTextAreaElement['selectionDirection'] = 'none'
   private delayedText = ''
+  private deferredCaret?: { value: string; at: number }
   /** 同一轮 compositionend 后浏览器常再冒泡 input，避免重复提交。 */
   private confirmedValue: string | null = null
 
@@ -94,11 +95,11 @@ export class ImeGuard {
     ta.addEventListener('compositionend', (e) => {
       if (!this.composing) return
       this.composing = false
-      const base = this.beforeComposition
+      let base = this.beforeComposition
       // 取消时部分输入机会先删掉选区或留下拼音。只回滚原选区内的临时改动。
       if (e.data === '') {
         const text = this.replacementText(base, ta.value)
-        if (ta.value === base || text === '' || (text === this.preedit && this.hasMarkedUpdate)) {
+        if (ta.value === base || text === '' || text === this.preedit) {
           if (ta.value !== base) ta.value = base
           if (ta.selectionStart !== this.composeAt || ta.selectionEnd !== this.selectionEnd ||
               ta.selectionDirection !== this.direction) {
@@ -107,6 +108,17 @@ export class ImeGuard {
         }
       }
       this.beforeComposition = ''
+      // 组字中途合段或撤销已经落地。旧代理框只提供本次上屏串，不能覆盖新段的其余部分。
+      const target = this.deferredCaret
+      if (target) {
+        this.deferredCaret = undefined
+        const text = ta.value === base ? '' : this.replacementText(base, ta.value) ?? e.data ?? ''
+        base = target.value
+        this.composeAt = this.selectionEnd = target.at
+        ta.value = base.slice(0, target.at) + text + base.slice(target.at)
+        const caret = target.at + text.length
+        ta.setSelectionRange(caret, caret)
+      }
       // 先提交再关组字态。取消和延迟上屏的空确认不能清空选区或截断重做历史。
       if (ta.value !== base) this.confirm()
       else {
@@ -125,13 +137,14 @@ export class ImeGuard {
         if (!this.hasMarkedUpdate && e.inputType === 'insertCompositionText' && e.data != null) this.showPreedit(e.data)
         return
       }
-      if (event.isComposing && event.inputType !== 'insertFromComposition') return
       // 回声可能跨微任务甚至连续到达。值一变立即放行，避免吞掉下一键。
       if (this.confirmedValue === ta.value) return
       // 部分 WebView 在 compositionend 之后才写入选词。单字确认仍须独立撤销。
       const committed = event.inputType === 'insertFromComposition' ||
-        (event.inputType === 'insertText' && this.delayedText !== '' && this.confirmedValue !== null &&
+        ((event.inputType === 'insertText' || event.inputType === 'insertCompositionText') &&
+          this.delayedText !== '' && this.confirmedValue !== null &&
           this.replacementText(this.confirmedValue, ta.value) === this.delayedText)
+      if (event.isComposing && !committed) return
       this.delayedText = ''
       this.confirmedValue = null
       if (committed) this.confirm()
@@ -156,6 +169,11 @@ export class ImeGuard {
 
   get composeStart(): number {
     return this.composeAt
+  }
+
+  /** 仅记录新落点，系统持有预编辑文本时不写 value 或选区。 */
+  deferCaret(value: string, at: number) {
+    if (this.composing) this.deferredCaret = { value, at }
   }
 
   /** 按组字前选区取完整替换串，保留与原文相同的首尾。 */

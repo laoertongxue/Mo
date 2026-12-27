@@ -5,6 +5,7 @@ import { stripTypeScriptTypes } from 'node:module'
 import { BLOCK_COMMANDS } from '../src/paragraph.ts'
 import { INLINE_ITEMS } from '../src/editor/commands.ts'
 import { shortcutLabel } from '../src/shortcuts.ts'
+import { imageWidthChange } from '../src/editor/markdown-compatibility.ts'
 
 // Load only the UI under test. No app startup, storage, Tauri or real clipboard.
 function load(file, env, deps = {}) {
@@ -49,10 +50,8 @@ function fixture(selected = false, overrides = {}) {
     runInline: cmd => calls.push(cmd), copyRendered: () => calls.push('copy'),
     tid: () => 1, imageOccurrence: () => 0, editorState: { activeBlock: 0, activeRaw: 'synthetic' },
     tableState: {}, isTable: () => true, isHtmlTable: () => false,
-    mutateBlock: (index, apply) => calls.push([index, apply('synthetic')]),
-    tableMerge: (...args) => args, paintCellRange: () => {},
-    editImage: (src, url, occurrence, edit) => [src, url, occurrence, edit('token')],
-    withImageWidth: (token, _, width) => [token, width],
+    mutateBlock: (index, apply, _caret, tab, target) => calls.push([index, apply(deps.editorState.activeRaw), tab, target]),
+    tableMerge: (...args) => args, imageWidthChange,
     ...overrides,
   }
   const { ctxMenu, showEditorContextMenu } = load('editor/context-menu', env, deps)
@@ -113,12 +112,19 @@ test('table and image keep direct actions and avoid unrelated paragraph rows', (
   for (const label of ['下方加一行','上方加一行','删除此列','向右合并','本列居中']) assert.ok(pick(label))
   pick('整表对齐').click()
   assert.ok(pick('整表右对齐'))
-  deps.tableState.cellRange = { table, r0: 1, c0: 0, r1: 2, c1: 1 }
+  pick('返回').click()
+  pick('向右合并').click()
+  assert.deepEqual(calls.pop(), [0, { text: ['synthetic', 1, 0, 1, 1, 0], notice: 'merge' }, 1, table])
+  open(targets).pick('向下合并').click()
+  assert.deepEqual(calls.pop(), [0, { text: ['synthetic', 1, 0, 2, 0, 0], notice: 'merge' }, 1, table])
+  const range = { table, r0: 1, c0: 0, r1: 2, c1: 1 }
+  deps.tableState.cellRange = range
   open(targets)
   assert.equal(labels()[0], '合并单元格')
   pick('合并单元格').click()
-  assert.deepEqual(calls.pop(), [0, ['synthetic', 1, 0, 2, 1, 0]])
-  assert.equal(deps.tableState.cellRange, null)
+  assert.deepEqual(calls.pop(), [0, { text: ['synthetic', 1, 0, 2, 1, 0], notice: 'merge' }, 1, table])
+  assert.equal(deps.tableState.cellRange, range, 'the menu keeps the selection until the edit is confirmed and applied')
+  deps.editorState.activeRaw = '![test](test.png) ![other](test.png)'
   const img = { isConnected: true, dataset: { rel: 'test.png' }, alt: 'test', style: {}, hasAttribute: () => false, getBoundingClientRect: () => ({width: 300}) }
   open({ ...targets, img })
   assert.ok(labels().length <= 13, labels().join(' / '))
@@ -127,7 +133,31 @@ test('table and image keep direct actions and avoid unrelated paragraph rows', (
   assert.ok(pick('删除此行'))
   pick('返回').click()
   pick('宽度 240 px').click()
-  assert.deepEqual(calls.pop(), [0, ['synthetic', 'test.png', 0, ['token', 240]]])
+  assert.deepEqual(calls.pop(), [0, {
+    text: '<img src="test.png" alt="test" width="240"> ![other](test.png)', notice: 'image',
+  }, 1, img])
+})
+
+test('自定义宽度与预设共用图片转换，取消、输入无效和宽度不变均不提交', async () => {
+  let value
+  const { open, calls, deps } = fixture(false, { askText: async () => value, renderStats: () => {} })
+  const img = { isConnected: true, dataset: { rel: 'a' }, style: {}, hasAttribute: () => false, getBoundingClientRect: () => ({ width: 480 }) }
+  const pick = label => open({ '.blk': { dataset: { index: '0' } }, img }).pick(label).click()
+  deps.editorState.activeRaw = '![图](a "原图")'
+  for (value of [null, '32.5', '1601', '480']) {
+    pick('自定义宽度…')
+    await Promise.resolve()
+    assert.equal(calls.length, 0)
+  }
+  pick('宽度 480 px')
+  assert.equal(calls.length, 0)
+  value = '720'
+  pick('自定义宽度…')
+  await Promise.resolve()
+  const custom = calls.pop()
+  pick('宽度 720 px')
+  assert.deepEqual(calls.pop(), custom)
+  assert.deepEqual(custom, [0, { text: '<img src="a" alt="图" title="原图" width="720">', notice: 'image' }, 1, img])
 })
 
 test('floating selection actions fit a short row and retain shortcut hints', () => {

@@ -1,15 +1,15 @@
 export function escapeImageAttr(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
-    .replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\|/g, '&#124;')
 }
 
 function decode(value: string): string {
   return value.replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
-    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#124;/g, '|').replace(/&amp;/g, '&')
 }
 
 // 逐个跳过完整属性，避免把图注里的 src=、width= 当作属性。
-function attribute(tag: string, name: string) {
+export function attribute(tag: string, name: string) {
   for (const m of tag.matchAll(/\s+([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) {
     if (m[1].toLowerCase() === name) return { start: m.index, end: m.index + m[0].length, value: m[2] ?? m[3] ?? m[4], raw: m[0] }
   }

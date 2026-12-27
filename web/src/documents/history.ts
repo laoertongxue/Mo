@@ -81,7 +81,7 @@ export async function trashCurrentFile(): Promise<void> {
   if (!sameTarget() || t.dirty) return renderStats('文稿已变化，已取消移入回收站')
   try {
     await invoke('trash_file', { path })
-    await closeTab(t.id)
+    await closeTab(t.id, 'trash')
     await refreshLibrary()
     renderStats('已移入回收站')
   } catch (e) {

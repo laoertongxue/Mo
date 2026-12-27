@@ -292,6 +292,12 @@ async function extraPostTests() {
   ok('publication merges duplicate external links', wechat.split('https://example.org/a').length === 2 && wechat.includes('参考链接') && !wechat.includes('<a '))
   ok('publication keeps rich links when requested', zhihu.includes('href="https://example.org/a"') && !zhihu.includes('参考链接'))
   ok('publication excludes local link targets and filename', !zhihu.includes('file:///private') && !wechat.includes('文件名'))
+  const bare = 'https://example.org/a。'
+  const linkDoc = '<article class="md-export-stage"><a data-src="0:' + bare.length + '" href="'+bare+'">'+bare+'</a> <a href="'+bare+'">明确链接</a></article>'
+  const rich = new DOMParser().parseFromString(publicationHtml(linkDoc,false), 'text/html')
+  const links = rich.querySelectorAll('a')
+  ok('Chinese terminal punctuation leaves bare target', links[0].getAttribute('href') === bare.slice(0,-1) && links[0].nextSibling.textContent.startsWith('。'))
+  ok('explicit Chinese punctuation in URL survives copy', links[1].getAttribute('href') === bare)
   const card = quoteCanvas('摘录内容\n第二行','文章标题')
   ok('quote card is high resolution PNG', card.width === 880 && card.toDataURL().startsWith('data:image/png'))
 

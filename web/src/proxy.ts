@@ -22,6 +22,8 @@ export type ProxyHandlers = {
    * 返回 true 表示已处理，调用方会 preventDefault。
    */
   onEnter?: (shift: boolean) => boolean
+  /** 菜单或软键盘可能只有 beforeinput，没有物理按键。 */
+  onDelete?: (direction: -1 | 1) => boolean
   /** textarea 的选区变了（方向键 / Home / End）→ 重画光标。 */
   onSelection?: () => void
   /** 组字态变化。 */
@@ -67,9 +69,12 @@ export class Proxy {
     // 顺带记下 shift，供随后 beforeinput 兜底使用。
     let enterShift = false
     let handledEnter = false
+    let handledDelete = ''
     ta.addEventListener('keydown', (e) => {
       handledEnter = false
+      handledDelete = e.key === 'Backspace' ? 'deleteContentBackward' : e.key === 'Delete' ? 'deleteContentForward' : ''
       if (this.ime.isComposing) {
+        // 退格删完最后一个拼音后，派生的 beforeinput 也可能晚于 compositionend。
         handledEnter = isEnterKey(e)
         return
       }
@@ -78,17 +83,28 @@ export class Proxy {
         handledEnter = isEnterKey(e)
         e.preventDefault()
         e.stopPropagation()
-      }
+      } else handledDelete = ''
     })
-    ta.addEventListener('blur', () => { enterShift = handledEnter = false })
+    ta.addEventListener('blur', () => {
+      enterShift = handledEnter = false
+      handledDelete = ''
+    })
     ta.addEventListener('keyup', (e) => {
       if (isEnterKey(e)) enterShift = handledEnter = false
+      if (e.key === 'Backspace' || e.key === 'Delete') handledDelete = ''
     })
 
     // textarea Enter → beforeinput insertLineBreak。
     // 仅当 keydown 没拦住默认换行时才会落到这里（例如 e.key 不是 Enter 但浏览器仍插入）。
     ta.addEventListener('beforeinput', (e) => {
       if (this.ime.isComposing) return
+      if (e.inputType === 'deleteContentBackward' || e.inputType === 'deleteContentForward') {
+        if (!e.cancelable || e.isComposing) return
+        if (handledDelete === e.inputType || h.onDelete?.(e.inputType === 'deleteContentBackward' ? -1 : 1))
+          e.preventDefault()
+        handledDelete = ''
+        return
+      }
       if (e.inputType !== 'insertLineBreak' && e.inputType !== 'insertParagraph') return
       // 只去重同一次按键产生的 beforeinput，不能吞下下一次快速 Enter。
       if (handledEnter || h.onEnter?.(enterShift)) e.preventDefault()

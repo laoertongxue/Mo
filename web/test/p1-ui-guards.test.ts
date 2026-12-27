@@ -51,7 +51,8 @@ assert.ok(/@media \(max-width:\s*900px\)\s*\{[\s\S]*#sidebar\s*\{[^}]*width\s*:\
 const settingsHead = between(ui, 'const closeBtn = document.createElement(', 'head.appendChild(closeBtn)')
 assert.ok(closeBtnTextOk(settingsHead), 'settings close button copy/title mismatch')
 function closeBtnTextOk(s: string): boolean {
-  return /textContent = '关闭'/.test(s) && /放弃本次修改并关闭/.test(s) && !/保存并关闭/.test(s)
+  return /aria-label', '关闭设置（不保存）'/.test(s) && /aria-hidden="true"/.test(s) &&
+    /放弃本次修改并关闭/.test(s) && /closeBtn.onclick = .*abandon/.test(s) && !/保存并关闭/.test(s)
 }
 // P1-07: 保存设置不能被旧 notes_root 覆盖
 const saveSettings = functionSource('settings/controller', 'saveSettings')

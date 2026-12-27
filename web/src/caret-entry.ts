@@ -1,4 +1,5 @@
 import { projectVisible } from './caret-project.ts'
+import { afterGrapheme } from './caret-boundary.ts'
 
 const MO_COLS_TAIL = /(?:\r?\n)?[ \t]*<!--\s*mo-cols:[\s\S]*?-->[ \t]*(?:\r?\n)?[ \t]*$/
 
@@ -103,10 +104,11 @@ export function visualEndOffset(src: string, kind: number): number {
  * 把编辑结果/模板给出 caret 夹进块的可见内容范围（源码偏移）：
  * - 空 `/code` 模板 ` ```\n\n``` ` 的 Rust caret 在块尾（闭围栏之后），直接打字会变成 ` ```x` 破坏围栏；
  * - HTML 块/带 mo-cols 注释的表尾、链接/引用后的闭合标记同理，raw 落在标签/注释/围栏里一打字就改结构。
- * 段落/标题/列表/引用等普通块返回原值（块尾输入合法）。
+ * 普通段落允许块尾输入；拼接两侧新组成字素时，光标移到该字素末尾。
  */
 export function clampCaretOffset(src: string, kind: number, raw: number): number {
   const off = Math.max(0, Math.min(Number.isFinite(raw) ? raw : 0, src.length))
+  if (kind === 0) return afterGrapheme(src, off)
   if (kind !== 5 && kind !== 6 && kind !== 10) return off
   const start = visualStartOffset(src, kind)
   const end = visualEndOffset(src, kind)

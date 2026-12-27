@@ -37,21 +37,14 @@ html[data-platform='macos'] #shelf-head { padding-top: 40px; }
 html[data-platform='macos'] #topbar { height: 50px; }
 html[data-platform='macos'][data-sidebar='0'] #topbar { padding-left: 90px; }
 @media (max-height: 640px) {
-  .settings-content { padding: 14px 18px 20px; }
-  .settings-category { padding: 18px 26px; }
+  .settings-content { padding: 14px 20px 20px; }
+  .settings-page-foot { min-height: 52px; padding-block: 8px; }
   .settings-category-head { margin-bottom: 12px; }
   .settings-category-head h2 { font-size: 22px; }
   .settings-category[data-category="export"] .settings-row { padding-block: 9px; }
   .settings-category[data-category="export"] .settings-group + .settings-group { margin-top: 14px; }
   .settings-group:last-child { margin-bottom: 0; }
 }
-
-html[data-platform='macos'] .settings-page-head {
-  height: auto;
-  min-height: 64px;
-  padding: 42px 16px 8px;
-}
-
 
 /* --- P3-05：设置里写作视图按钮与状态栏同步选中态 --- */
 .writing-modes button.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }

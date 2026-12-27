@@ -1,7 +1,9 @@
 import type { SettingsPrefs, Settings } from '../ui'
+import { paperPreference, resolvePaper } from './paper'
 
 // --- 前端本地偏好（侧栏 / 版心 / 拼写 / 粘贴上传）-----------------------
 const PREF = {
+  paper: 'md-paper',
   mode: 'md-window-mode',
   col: 'md-col-width',
   spell: 'md-spellcheck',
@@ -28,20 +30,21 @@ function loadPrefs(): SettingsPrefs {
   const mode = read(PREF.mode)
   const col = Number(read(PREF.col))
   const tab = read(PREF.sidebarTab)
-  // 旧版「大纲」在左侧栏：升级后改为右侧停靠栏；默认随 ivyNote 展开。
+  // 保留以前显式开启的大纲。新用户可在需要时再展开。
   const legacyOutline = tab === 'outline'
   const outlineRaw = read(PREF.outlineOpen)
   const width = Number(read(PREF.sidebarWidth))
-  // 旧「极简」用户默认收起侧栏；其余默认打开。
+  // 普通文件初次只显示正文，已有用户保留原先的选择。
   const sidebarRaw = read(PREF.sidebar)
-  const showSidebar = sidebarRaw === null ? mode !== 'minimal' : sidebarRaw !== '0'
+  const showSidebar = sidebarRaw === null ? mode === 'detailed' : sidebarRaw === '1'
   const startup = read(PREF.startup)
   return {
-    mode: mode === 'minimal' || mode === 'detailed' ? mode : 'detailed',
+    paper: paperPreference(read(PREF.paper)),
+    mode: showSidebar ? 'detailed' : 'minimal',
     colWidth: col === 680 || col === 744 || col === 820 ? col : 744,
     spellcheck: read(PREF.spell) === '1',
     autoUpload: read(PREF.upload) !== '0',
-    showOutline: legacyOutline || outlineRaw !== '0',
+    showOutline: legacyOutline || outlineRaw === '1',
     showSidebar,
     sidebarTab: tab === 'search' || tab === 'files' || tab === 'backlinks' ? tab : 'files',
     sidebarWidth: width >= 220 && width <= 420 ? width : 280,
@@ -57,7 +60,8 @@ function loadPrefs(): SettingsPrefs {
 
 export function savePrefs(): void {
   try {
-    localStorage.setItem(PREF.mode, configState.prefs.mode)
+    localStorage.setItem(PREF.paper, configState.prefs.paper)
+    localStorage.setItem(PREF.mode, configState.prefs.showSidebar ? 'detailed' : 'minimal')
     localStorage.setItem(PREF.col, String(configState.prefs.colWidth))
     localStorage.setItem(PREF.spell, configState.prefs.spellcheck ? '1' : '0')
     localStorage.setItem(PREF.upload, configState.prefs.autoUpload ? '1' : '0')
@@ -105,6 +109,24 @@ export const configState = {
   notesRootCanon: '',
   prefs: loadPrefs() as SettingsPrefs,
 }
+const systemDark = matchMedia('(prefers-color-scheme: dark)')
+export function applyPaper() {
+  document.documentElement.dataset.paper = resolvePaper(configState.prefs.paper, systemDark.matches)
+}
+applyPaper()
+systemDark.addEventListener('change', applyPaper)
+
+export function initLibraryLayout() {
+  // 已经配置过笔记库但尚未保存过窗口偏好的用户仍可直接看到书架。
+  if (!configState.settings.notes_root) return
+  try {
+    if (localStorage.getItem(PREF.sidebar) === null && localStorage.getItem(PREF.mode) === null) {
+      configState.prefs.showSidebar = true
+      configState.prefs.mode = 'detailed'
+    }
+  } catch { /* 存储受限时保留内存中的状态 */ }
+}
+
 document.documentElement.dataset.sidebar = configState.prefs.showSidebar ? '1' : '0'
 document.documentElement.dataset.sidebarTab = configState.prefs.sidebarTab
 document.documentElement.dataset.statusbar = configState.prefs.showStatusbar ? '1' : '0'

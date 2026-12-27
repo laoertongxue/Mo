@@ -106,6 +106,7 @@ export async function pickNotesRoot() {
     if (gen !== pickerGen || configState.settings.notes_root !== path) return
     if (configState.prefs.showSidebar && configState.prefs.sidebarTab === 'backlinks') void refreshBacklinks()
     renderStats('笔记目录已设置')
+    return true
   } catch (e) {
     if (gen !== pickerGen) return
     reportFailure(`选择笔记库失败：${String(e).replace(/^Error:\s*/, '')}`)

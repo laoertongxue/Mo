@@ -1,13 +1,15 @@
 import { selection, editorState, editInflight } from './session'
 import { installProxy, proxy } from './instance'
 import { diff, normToRaw, normalizeSource } from '../proxy'
+import { afterGrapheme, caretBoundary } from '../caret-boundary'
+import { KIND } from '../virtual'
 import { caretEl } from '../app/dom'
 import { clearSpan } from './selection'
-import { replaceSpan } from './replace-selection'
+import { insertAfterPending, replaceSpan } from './replace-selection'
 import { setPendingFromCommit, flushDeferredPatch } from './composition'
 import { queueTyping } from './typing'
 import { refreshSlashMenu, refreshWikilinkMenu } from './completion'
-import { onKey, handleEnter } from './keyboard'
+import { onKey, handleDelete, handleEnter } from './keyboard'
 import { drawCaret } from './caret'
 import { toolsBar } from './selection-tools'
 import { overlayState } from './overlay'
@@ -18,12 +20,18 @@ export function wireProxy() {
   installProxy({
     onInput: (value, sel, reason) => {
       // 代理框仅持有焦点块，跨块拖选不能交给 textarea 的默认插入处理。
-      if (selection.spanSel && reason === 'ime-confirm') {
-        const text = proxy.ime.replacementText(compositionBase, value) ?? diff(compositionBase, value)?.text
-        if (text) void replaceSpan(text)
-        return
+      if (selection.spanSel) {
+        const text = reason === 'ime-confirm'
+          ? proxy.ime.replacementText(compositionBase, value) ?? diff(compositionBase, value, sel)?.text
+          : diff(editorState.activeNorm, value, sel)?.text
+        if (text !== undefined && (text || reason !== 'ime-confirm')) {
+          void replaceSpan(text)
+          return
+        }
+        if (reason === 'ime-confirm') return
       }
       if (selection.spanSel) clearSpan()
+      if (editorState.lastEdit && insertAfterPending(value, sel, reason)) return
       setPendingFromCommit(value)
       if (reason === 'ime-confirm') paintedCommit = true
       const now = performance.now()
@@ -35,15 +43,32 @@ export function wireProxy() {
       void refreshWikilinkMenu(value, caret)
     },
     onKey: (e) => onKey(e),
+    onDelete: (dir) => handleDelete(dir),
     onEnter: (shift) => handleEnter(shift),
     onSelection: () => {
       // 组字期 textarea 选区含预编辑长度，不能用来推文档 caret。
       if (proxy.ime.isComposing) return
-      editorState.caretRaw = normToRaw(editorState.activeRaw, proxy.ta.selectionStart ?? 0)
+      const ta = proxy.ta
+      if (editInflight > 0 && ta.value !== editorState.activeNorm) return
+      if (!selection.spanSel && !editorState.wholeDoc && ta.value === editorState.activeNorm &&
+          editorState.v.metaAt(editorState.activeBlock)?.kind === KIND.PARAGRAPH) {
+        const { value, selectionStart: a, selectionEnd: b, selectionDirection } = ta
+        // 原生方向键若停在字素内部，按移动方向贴边。选区两端与删除范围一致。
+        if (a === b) {
+          const forward = normToRaw(editorState.activeRaw, a) > editorState.caretRaw
+          const at = forward ? afterGrapheme(value, a) : caretBoundary(value, a)
+          if (at !== a) ta.setSelectionRange(at, at)
+        } else {
+          const start = caretBoundary(value, a)
+          const end = afterGrapheme(value, b)
+          if (a !== start || b !== end) ta.setSelectionRange(start, end, selectionDirection)
+        }
+      }
+      const caret = ta.selectionDirection === 'backward' ? ta.selectionStart : ta.selectionEnd
+      editorState.caretRaw = normToRaw(editorState.activeRaw, caret)
       // 在途 edit 会 scheduleDrawCaret；这里再画是旧 DOM 上的一帧，徒增双绘跳动。
       if (editInflight > 0) return
       drawCaret()
-      const caret = proxy.ta.selectionStart ?? 0
       refreshSlashMenu(editorState.activeNorm, caret)
       void refreshWikilinkMenu(editorState.activeNorm, caret)
     },

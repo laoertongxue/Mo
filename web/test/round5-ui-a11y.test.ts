@@ -31,9 +31,12 @@ for (const dead of ['md-alert', 'md-math-block', 'md-diagram']) {
   assert.equal(new RegExp(`\\.${dead}\\b`).test(css), false, `dead print class remains: .${dead}`)
 }
 
-// 3. macOS 设置页头不再被 48px 定高 + 42px padding 挤成 6px
-const macHead = between(css, "html[data-platform='macos'] .settings-page-head", '}')
-assert.ok(/height:\s*auto/.test(macHead) && /min-height:\s*64px/.test(macHead) && /padding:\s*42px 16px 8px/.test(macHead), 'mac settings head must grow')
+// 3. 弹窗居中，顶部避开 macOS 标题栏，关闭按钮完整可见。
+const dialog = between(css, '.settings-page {', '}')
+const macHead = between(css, '.settings-page-head {', '}')
+assert.match(dialog, /margin:\s*auto/)
+assert.match(dialog, /height:.*100vh - 88px/)
+assert.ok(/min-height:\s*64px/.test(macHead) && /padding:\s*10px 20px/.test(macHead), 'modal header must fit its controls')
 
 // 4. 标签重绘后把当前标签滚进可视区
 const tabsFn = functionSource('ui/tabs', 'renderTabs')

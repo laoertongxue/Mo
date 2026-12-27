@@ -18,7 +18,7 @@ export function isBurstEdit(
 }
 
 /** 输入来源是否允许并入上一帧：只有真正的连续键入（非 IME 确认、非粘贴）才合并。 */
-export type BurstReason = 'input' | 'ime-confirm' | 'paste' | 'placeholder'
+export type BurstReason = 'input' | 'ime-confirm' | 'paste' | 'placeholder' | 'selection'
 
 /**
  * 一次 edit 的合并模式（与 Rust `MergeMode` 三态对应）：
