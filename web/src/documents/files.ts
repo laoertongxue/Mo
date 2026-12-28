@@ -110,24 +110,35 @@ export function showWordCount(): void {
   const chars = docChars()
   const blocks = typeof editorState.v !== 'undefined' ? editorState.v.metaCount() : 0
   const name = docState.docPath ? docState.docPath.split(/[\\/]/).pop()! : '未命名'
-  const line = `${name} · ${chars.toLocaleString('zh-CN')} 字 · ${blocks} 块`
-  renderStats(line)
-  updateDocInfo()
   if (document.getElementById('wordcount-pop')) return
+  updateDocInfo()
   const back = document.createElement('div')
   back.id = 'wordcount-pop'
   back.className = 'modal-back'
   const box = document.createElement('div')
   box.className = 'modal-box'
+  const title = document.createElement('h2')
+  title.textContent = '字数统计'
   const p = document.createElement('p')
-  p.textContent = line
+  p.textContent = name
+  const metrics = document.createElement('dl')
+  for (const [label, value] of [['字数', chars], ['内容块', blocks]] as const) {
+    const pair = document.createElement('div')
+    const term = document.createElement('dt')
+    term.textContent = label
+    const count = document.createElement('dd')
+    count.textContent = value.toLocaleString('zh-CN')
+    pair.append(term, count)
+    metrics.append(pair)
+  }
   const btn = document.createElement('button')
   btn.type = 'button'
-  btn.textContent = '关闭'
+  btn.textContent = '×'
+  btn.setAttribute('aria-label', '关闭字数统计')
   box.setAttribute('aria-label', '字数统计')
   const close = () => { back.remove(); dispose() }
   btn.onclick = close
-  box.append(p, btn)
+  box.append(title, btn, p, metrics)
   back.appendChild(box)
   back.addEventListener('click', (e) => {
     if (e.target === back) close()

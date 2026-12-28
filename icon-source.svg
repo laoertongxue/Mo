@@ -1,34 +1,33 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
-    <!-- 全出血方图：不要预画圆角，交给 macOS / Tauri 做 squircle 遮罩，否则 Dock 会显大 -->
-    <radialGradient id="stone" cx="48%" cy="40%" r="78%">
-      <stop offset="0%" stop-color="#2e261e"/>
-      <stop offset="55%" stop-color="#17130f"/>
-      <stop offset="100%" stop-color="#0a0806"/>
-    </radialGradient>
+    <linearGradient id="paper" x1=".3" x2=".66" y1="0" y2="1">
+      <stop stop-color="#fffef8"/><stop offset="1" stop-color="#f5eddb"/>
+    </linearGradient>
+    <linearGradient id="ink" x2=".22" y2="1">
+      <stop stop-color="#172825"/><stop offset="1" stop-color="#0e1616"/>
+    </linearGradient>
   </defs>
-  <rect width="1024" height="1024" fill="url(#stone)"/>
-  <!-- 字约 14% 安全边距，避免相对系统图标显得撑满 -->
-  <text
-    x="512"
-    y="670"
-    text-anchor="middle"
-    font-family="Songti SC, STSong, 'Noto Serif SC', serif"
-    font-size="500"
-    font-weight="600"
-    fill="#f4efe6"
-  >墨</text>
-  <!-- 朱砂印贴在字上，避开图标四角（四角会被误认为通知角标） -->
-  <g transform="translate(608 560)">
-    <rect width="72" height="72" rx="5" fill="#b83a2e"/>
-    <text
-      x="36"
-      y="52"
-      text-anchor="middle"
-      font-family="Songti SC, STSong, serif"
-      font-size="42"
-      font-weight="700"
-      fill="#f7f2ea"
-    >墨</text>
+  <path fill="url(#paper)" d="M0 0h1024v1024H0z"/>
+  <!-- 墨：手绘矢量字形，不依赖系统字体。 -->
+  <g id="mo-mark" fill="url(#ink)">
+    <path d="M211 153Q248 153 290 173L302 345Q302 376 274 399Q246 403 233 371L228 232Q227 184 211 153Z"/>
+    <path d="M258 165Q456 150 672 130L724 110Q773 127 813 165L787 203L750 338Q737 381 702 387L667 344L699 177Q556 187 289 211Z"/>
+    <path d="M318 228Q384 228 417 267C442 303 387 328 365 295Q337 250 318 228Z"/>
+    <path d="M601 198Q646 209 663 238Q613 280 558 297Q592 248 601 198Z"/>
+    <path d="M449 181L517 166L544 193L533 508L463 516L466 230Z"/>
+    <path d="M253 326L706 299L723 342Q471 352 263 378Z"/>
+    <path d="M197 414Q303 423 669 386L730 364Q768 379 797 410L769 426Q514 437 263 465Q220 469 197 414Z"/>
+    <path d="M105 504Q157 516 213 507Q430 489 752 469L819 451Q880 465 914 508Q902 531 855 524Q621 505 208 560Q143 573 105 504Z"/>
+    <path d="M244 574Q258 617 230 664C208 701 139 704 143 660Q147 636 181 622Q218 607 244 574Z"/>
+    <path d="M321 569C371 571 428 607 410 648C395 680 354 661 348 635Q338 591 321 569Z"/>
+    <path d="M511 552C572 558 634 589 625 633C620 662 577 665 562 625Q548 594 511 552Z"/>
+    <path d="M694 545C763 542 849 575 851 624C854 665 806 667 777 627Q739 573 694 545Z"/>
+    <path d="M433 647Q499 648 545 679L526 843L452 849L458 718Q457 678 433 647Z"/>
+    <path d="M236 722Q367 725 604 704L665 686Q715 709 727 737Q694 751 646 748Q490 748 303 774Q257 776 236 722Z"/>
+    <path d="M110 845C214 850 666 817 781 819Q856 822 896 867Q893 893 858 886C644 849 417 876 206 906Q153 913 110 845Z"/>
+  </g>
+  <g id="mo-seal" transform="translate(761 678) rotate(-4 63 58)">
+    <path fill="#c93e2d" d="M12 3Q58 0 111 4Q124 4 123 18L121 104Q123 119 109 117L13 118Q1 118 2 104L3 15Q1 4 12 3Z"/>
+    <path fill="none" stroke="#fff8e9" stroke-linejoin="round" stroke-linecap="round" stroke-width="11" d="M61 21l4 13M22 45L103 39M35 46Q53 79 99 94M88 43Q76 80 23 97"/>
   </g>
 </svg>

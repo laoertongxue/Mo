@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="墨 Mo 是一款为中文写作设计的本地优先 Markdown 编辑器，支持所见即所得、源码与分栏视图，支持中文排版预览和三种写作外观，可导出 PDF、Word、HTML 和 PNG。" />
+    <meta name="description" content="墨 Mo 为中文写作而生。在本地 Markdown 文稿中直接写作，按篇选择字体，预览中文排版，使用可组合的写作模式，导出 PDF、Word、HTML 和 PNG。" />
     <title>墨</title>
   </head>
   <body>
@@ -12,7 +12,7 @@
         <aside id="sidebar" aria-label="书架">
           <div id="shelf-head" data-tauri-drag-region>
             <div class="shelf-brand">
-              <span class="brand-name">墨</span>
+              <span class="brand-name" title="墨 Mo">墨</span>
               <span class="brand-ver" id="brand-ver"></span>
             </div>
             <div class="shelf-actions">
@@ -45,6 +45,7 @@
 
         <div id="mainpane">
           <div id="topbar" data-tauri-drag-region>
+            <button hidden type="button" id="leave-readonly" aria-label="退出只读模式" title="退出只读模式">只读</button>
             <div id="tabs" class="tabs" role="tablist" aria-label="打开的标签"></div>
             <button id="tab-add" class="tab-add" type="button" title="新建未命名文档" data-accel="CmdOrCtrl+N" aria-label="新建未命名文档">+</button>
           </div>
@@ -93,7 +94,7 @@
           <section id="welcome" data-tauri-drag-region aria-labelledby="welcome-title" hidden>
             <div class="welcome-sheet">
               <header class="welcome-brand" data-tauri-drag-region>
-                <h1 id="welcome-title">墨</h1>
+                <h1 id="welcome-title" aria-label="墨 Mo">墨</h1>
                 <p>墨落纸上，文现眼前。</p>
               </header>
               <div class="welcome-actions">
@@ -128,14 +129,15 @@
         <div class="status-center" title="选区">
           <span id="status-perf" class="status-chip faint"></span>
         </div>
-        <div class="status-right" title="视图模式">
-          <button type="button" id="status-focus" class="status-chip" aria-pressed="false" title="专注模式 (F8)">专注</button>
-          <button type="button" id="status-typewriter" class="status-chip" aria-pressed="false" title="打字机模式 (F9)">打字机</button>
-          <button type="button" id="status-zen" class="status-chip" aria-pressed="false" title="禅模式">禅</button>
+        <div class="status-right" role="group" aria-label="写作模式，可同时开启">
+          <button type="button" id="status-focus" class="status-chip" aria-pressed="false">专注</button>
+          <button type="button" id="status-typewriter" class="status-chip" aria-pressed="false">打字机</button>
+          <button type="button" id="status-zen" class="status-chip" aria-pressed="false">禅</button>
         </div>
       </div>
 
       <div id="ime-strip" hidden>正在输入</div>
+      <button type="button" id="zen-exit" aria-label="退出禅模式" aria-keyshortcuts="Escape"><kbd>Esc</kbd> 退出禅模式</button>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

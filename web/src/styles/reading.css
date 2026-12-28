@@ -119,6 +119,8 @@
 }
 
 .reading-row select {
+  min-width: 0;
+  max-width: 65%;
   padding: 5px 8px;
   font-size: 11.5px;
   color: var(--fg-dim);
@@ -127,6 +129,173 @@
   border-radius: 5px;
 }
 
+/* 字体管理只在外观设置内展开。列表沿用界面字体，仅在示例和正文试排所选字体。 */
+.font-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.font-fields label {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  font: 13px var(--md-font);
+  color: var(--fg-dim);
+}
+.font-fields select {
+  width: 100%;
+  min-width: 0;
+  color: var(--fg);
+  background: var(--bg);
+  height: 34px;
+  border: 1px solid var(--control-border);
+  border-radius: 7px;
+  padding: 0 8px;
+  font: 13px var(--md-font);
+}
+#reading-in-appearance > .font-manage { align-self: flex-end; min-height: 34px; }
+.font-sample {
+  display: flex;
+  scroll-margin-block-start: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  flex: 1 0 100%;
+  min-width: 0;
+  padding: 7px 0 10px;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.font-sample small { font: 12px var(--md-font); color: var(--fg-faint); }
+.font-manage, .font-results button {
+  font: 13px var(--md-font);
+  color: var(--fg);
+  background: transparent;
+  border: 0;
+  padding: 6px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.font-manage { color: var(--accent); font-weight: 500; }
+.font-manage:hover, .font-results button:hover { background: var(--pill-hover); }
+#font-manager {
+  display: grid;
+  flex: 0 0 100%;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 10px;
+}
+.font-targets {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--bg-panel);
+  border-radius: 8px;
+  padding: 2px;
+}
+.font-targets button {
+  min-height: 30px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-dim);
+  font: 12px var(--md-font);
+  cursor: pointer;
+}
+.font-targets button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+#reading-in-appearance :disabled { opacity: .55; cursor: default; }
+@media (max-width: 700px) {
+  .font-fields { grid-template-columns: 1fr; }
+  #font-manager { grid-template-columns: minmax(0, 1fr) auto; }
+  .font-targets { grid-column: 1 / -1; justify-self: start; }
+}
+#font-manager input {
+  min-width: 0;
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--control-border);
+  color: var(--fg);
+  padding: 7px 10px;
+  border-radius: 7px;
+  font: 13px var(--md-font);
+}
+.font-results, #font-manager .settings-note { grid-column: 1 / -1; }
+.font-results {
+  /* 每行 36px，分隔线 1px。首屏露出完整的 5、4 或 3 行。 */
+  max-height: 186px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@media (max-height: 780px) {
+  .font-results { max-height: 149px; }
+}
+@media (max-height: 620px) {
+  .font-results { max-height: 112px; }
+  #font-manager { margin-bottom: 30px; }
+}
+.font-results:empty { display: none; }
+.font-results button { min-height: 36px; }
+.font-results > div + div { border-top: 1px solid var(--border-soft); }
+.font-results button[data-font] { padding-inline-start: 11px; }
+#font-manager .settings-note { padding-inline: 12px; }
+.font-results > div { display: flex; gap: 6px; align-items: center; }
+.font-results button[data-font] {
+  flex: 1;
+  min-width: 0;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.font-results small { color: var(--fg-dim); margin-left: 10px; font-size: 12px; }
+.font-results .font-pin { width: 36px; color: var(--fg-dim); font-size: 17px; line-height: 20px; }
+.font-results button[aria-pressed="true"], .font-manage[aria-expanded="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.font-results .font-pin[aria-pressed="true"]:not(:hover) { background: transparent; }
+.font-results button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.reading-controls {
+  display: grid;
+  grid-template-columns: minmax(176px, 1.7fr) repeat(3, minmax(0, 1fr));
+  flex: 0 0 100%;
+  min-width: 0;
+  gap: 10px;
+  padding-bottom: 6px;
+}
+.reading-controls select, .reading-controls .reading-font-seg {
+  height: 34px;
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px var(--md-font);
+}
+.reading-controls select { width: 100%; padding: 0 8px; }
+.reading-controls .reading-font-seg { padding: 2px; gap: 2px; }
+.reading-controls .reading-font-seg button { padding: 0 4px; font-size: 13px; }
+.reading-controls .reading-font-seg button:hover { background: var(--pill-hover); }
+.settings-group:has(#font-manager) { scroll-margin-block: 18px; }
+@media (max-width: 850px) {
+  .reading-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 520px) {
+  .reading-controls { grid-template-columns: 1fr; }
+}
 .reading-preview {
   padding: 11px 12px 9px;
   background: var(--bg);

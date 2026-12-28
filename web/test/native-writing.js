@@ -20,6 +20,7 @@ import { tidyDocument, insertDiagram, editDiagram, changeTextSize } from '/src/e
 import { baseCommands, openNavigator, commandPalette } from '/src/app/palette.ts'
 import { showCard, phonePreview } from '/src/export/preview.ts'
 import { applySlashCommand } from '/src/editor/completion.ts'
+import { insertFootnote } from '/src/editor/insert.ts'
 import { diagrams } from '/src/writing.ts'
 import { modalLayerOpen } from '/src/editor/focus.ts'
 import { newDoc, openDoc } from '/src/documents/open.ts'
@@ -70,6 +71,21 @@ export async function runWritingTests(testDocument, pagedDocument) {
       !document.getElementById('sidebar').getBoundingClientRect().width &&
       document.getElementById('docbar').getBoundingClientRect().bottom <= document.getElementById('topbar').getBoundingClientRect().bottom,
       'new profile gets single toolbar without docks')
+    const centerY = el => {
+      const r = el.getBoundingClientRect()
+      return r.top + r.height / 2
+    }
+    const midpoint = centerY(document.getElementById('topbar'))
+    const titleControls = ['#tabs .tab.cur .tab-name', '#tabs .tab.cur .tab-x', '#tab-add',
+      '#icon-sidebar', '#icon-outline', '#icon-source', '#icon-split', '#icon-more']
+    ck(titleControls.every(selector => {
+      const el = document.querySelector(selector)
+      return el?.offsetHeight && Math.abs(centerY(el) - midpoint) < 1
+    }), 'macOS tabs and document actions share the titlebar center')
+    const firstTab = document.querySelector('#tabs .tab.cur')
+    const addButton = document.getElementById('tab-add')
+    const addGap = addButton.getBoundingClientRect().left - firstTab.getBoundingClientRect().right
+    ck(addGap >= 0 && addGap <= 10, 'new document button follows the single tab on first paint')
     ck(document.activeElement === proxy.ta && editorState.activeBlock === 0,
       'nonempty startup accepts IME input without an extra click')
     const read = () => invoke('get_document_text', { tab })
@@ -89,6 +105,43 @@ export async function runWritingTests(testDocument, pagedDocument) {
       trashPanel, uploadPanel, commandPalette, ctxMenu]
     const cold = () => lazyPanels.every(panel => !panel.visible && !panel.current)
     ck(cold(), 'cold start leaves nine panels unallocated')
+    {
+      const buttons = ['focus','typewriter','zen'].map(id => document.getElementById('status-' + id))
+      const state = () => buttons.map(b => Number(b.getAttribute('aria-pressed') === 'true')).join('')
+      const initial = await read()
+      ck(buttons.every(b=>['none','normal'].includes(getComputedStyle(b,'::before').content) &&
+        b.getAttribute('aria-description') && b.getAttribute('aria-keyshortcuts')), 'writing modes are labelled text toggles')
+      for (const [i, button] of buttons.entries()) {
+        button.dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}))
+        const tip = await until('.mode-tip')
+        ck(tip.textContent.includes(['F8','F9','↩'][i]) && tip.getBoundingClientRect().right <= innerWidth,
+          'writing mode hint and shortcut ' + i)
+        button.dispatchEvent(new PointerEvent('pointerleave',{pointerType:'mouse'}))
+      }
+      for (const mask of ['000','100','010','110','001','101','011','111']) {
+        for (const [i,button] of buttons.entries()) if (state()[i] !== mask[i]) button.click()
+        const shown = document.getElementById('statusbar').offsetHeight > 0
+        ck(state() === mask && shown === (mask[2] === '0') &&
+          document.getElementById('scroller').classList.contains('typewriter') === (mask[1] === '1') &&
+          document.getElementById('content').classList.contains('focus-mode') === (mask[0] === '1'),
+          'independent writing modes ' + mask)
+        if (!shown) {
+          const exit = document.getElementById('zen-exit')
+          if (mask === '001') {
+            await wait(2800)
+            ck(getComputedStyle(exit).visibility === 'hidden' && getComputedStyle(exit).pointerEvents === 'none',
+              'zen hint fades without blocking the manuscript')
+            window.dispatchEvent(new PointerEvent('pointermove',{pointerType:'mouse',clientY:innerHeight-5}))
+            ck(exit.classList.contains('visible'), 'bottom edge recalls zen exit')
+          }
+          exit.click()
+          ck(state() === mask.slice(0,2)+'0', 'zen exit preserves other modes ' + mask)
+        }
+      }
+      buttons[0].click()
+      buttons[1].click()
+      ck(state()==='000' && (await read())===initial, 'writing modes leave Markdown unchanged')
+    }
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await gotoTab(tab)
     ck(cold() && !modalLayerOpen(), 'passive panel checks and tab refresh stay lazy')
@@ -148,6 +201,57 @@ export async function runWritingTests(testDocument, pagedDocument) {
         [pane.scrollWidth,pane.clientWidth,top])
     }
     popup.querySelector('.settings-nav-item[data-category="appearance"]').click()
+    const fontManager = popup.querySelector('#font-manager')
+    const fontChoice = popup.querySelector('#reading-in-appearance select[aria-label="当前文稿字体"]')
+    const defaultFace = popup.querySelector('select[aria-label="全局默认字体"]')
+    const currentFont = fontChoice.value
+    const savedDefault = localStorage.getItem('md-default-font')
+    const savedReading = localStorage.getItem('md-reading-views')
+    ck(defaultFace.value.includes('HarmonyOS Sans SC') && !currentFont &&
+      fontChoice.selectedOptions[0].textContent.includes('跟随全局'),
+      'HarmonyOS is the default and a new document inherits it')
+    const currentText = await read()
+    popup.querySelector('#reading-in-appearance > .font-manage').click()
+    await until('#font-manager [data-font]')
+    const sizes = [...popup.querySelectorAll('.reading-controls > *')].map(el => el.getBoundingClientRect())
+    ck(sizes.length === 4 && sizes.every(r => r.height >= 32 && r.height === sizes[0].height && r.right <= popupRect.right),
+      'four accessible equal height reading controls')
+    const leftEdge = (el) => el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft)
+    ck(Math.abs(leftEdge(fontManager.querySelector('[data-font]')) - leftEdge(fontManager.querySelector('.settings-note'))) < 1,
+      'font names align with the result count')
+    const fontSearch = fontManager.querySelector('input')
+    fontSearch.value = 'PingFang SC'
+    fontSearch.dispatchEvent(new Event('input', { bubbles: true }))
+    const family = fontManager.querySelector('[data-font="PingFang SC"]')
+    ck(!!family, 'installed macOS family available by name')
+    family.click()
+    ck(fontChoice.value.includes('PingFang SC') && cur().reading.fontFamily === fontChoice.value &&
+      popup.querySelector('.font-sample span').style.fontFamily.includes('PingFang SC') &&
+      (await read()) === currentText, 'local font preview changes no Markdown')
+    fontManager.querySelector('.font-targets button').click()
+    fontSearch.value = 'Kaiti SC'
+    fontSearch.dispatchEvent(new Event('input', { bubbles: true }))
+    fontManager.querySelector('[data-font="Kaiti SC"]').click()
+    ck(defaultFace.value.includes('Kaiti SC') && fontChoice.value.includes('PingFang SC') &&
+      getComputedStyle(document.getElementById('content')).fontFamily.includes('PingFang SC'),
+      'global choice does not replace document override')
+    fontChoice.value = ''
+    fontChoice.dispatchEvent(new Event('change', { bubbles: true }))
+    ck(!cur().reading.fontFamily && getComputedStyle(document.getElementById('content')).fontFamily.includes('Kaiti SC') &&
+      localStorage.getItem('md-default-font') === savedDefault &&
+      localStorage.getItem('md-reading-views') === savedReading, 'inherited preview waits for Done to persist')
+    fontSearch.value = 'PingFang SC'
+    fontSearch.dispatchEvent(new Event('input', { bubbles: true }))
+    const star = fontManager.querySelector('[data-font="PingFang SC"]').nextElementSibling
+    star.click()
+    ck(star.getAttribute('aria-pressed') === 'true', 'favorite font marked')
+    fontSearch.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    ck(fontManager.hidden && settingsPanel.visible, 'font search escape preserves outer settings')
+    settingsPanel.get().requestClose()
+    ck(cur().reading.fontFamily === currentFont && configState.prefs.defaultFont.includes('HarmonyOS Sans SC') &&
+      !configState.prefs.favoriteFonts.includes('PingFang SC') && localStorage.getItem('md-reading-views') === savedReading,
+      'cancelling restores reading and favorite fonts')
+    await openSettings('appearance')
     const paperRoot = document.documentElement
     const origPaper = paperRoot.dataset.paper
     const paperValue = localStorage.getItem('md-paper')
@@ -184,8 +288,10 @@ export async function runWritingTests(testDocument, pagedDocument) {
       ck(ids.size === baseCommands.length && [...menu.querySelectorAll('[data-cmd]')].every(b => ids.has(b.dataset.cmd)), 'all More tools have unique palette commands')
       trigger.focus()
       sendKey(trigger, 'ArrowUp')
-      await wait(80)
       ck(document.activeElement === menu.lastElementChild, 'More opens at last command with ArrowUp')
+      sendKey(document.activeElement, 'ArrowUp')
+      await wait(80)
+      ck(document.activeElement === menu.lastElementChild.previousElementSibling, 'rapid menu navigation keeps the second key')
       sendKey(document.activeElement, 'Escape')
       ck(menu.hidden && document.activeElement === trigger && trigger.getAttribute('aria-expanded') === 'false', 'More Escape restores trigger')
       trigger.click()
@@ -253,7 +359,7 @@ export async function runWritingTests(testDocument, pagedDocument) {
       if (prior == null) localStorage.removeItem(shortcutStore)
       else localStorage.setItem(shortcutStore, prior)
       baseCommands.find(c => c.id === 'edit-tags').run()
-      await wait(120)
+      await Promise.resolve()
       const tagInput = document.querySelector('.settings-tag-input')
       ck(!!tagInput && document.activeElement === tagInput, 'edit tags focuses tag field')
       tagInput.value = 'zhong'
@@ -552,6 +658,28 @@ export async function runWritingTests(testDocument, pagedDocument) {
       document.querySelector('.writing-preview iframe')?.offsetWidth,
     )
     document.querySelector('.writing-preview')?.close()
+    for (const mode of ['wysiwyg','source','split']) {
+      const raw = '江南🌿的风\r\n\r\n第二段\n\n旧注[^1]\n\n[^1]: 说明'
+      await reset(raw)
+      await activate(0, 4)
+      if (mode !== 'wysiwyg') {
+        await setViewMode(mode)
+        srcMode.focus()
+        srcMode.setSelectionRange(4, 4)
+      }
+      const header = document.querySelector('#topbar').getBoundingClientRect()
+      const tools = document.querySelector('#docbar').getBoundingClientRect()
+      ck(Math.abs((header.top+header.bottom)-(tools.top+tools.bottom)) < 2, 'toolbar center in '+mode)
+      await insertFootnote()
+      await editorState.lastEdit
+      const result = '江南🌿[^2]' + raw.slice(4) + '\r\n\r\n[^2]: '
+      ck((await read())===result, 'footnote preserves mixed newlines and prior numbering '+mode)
+      await doUndo()
+      ck((await read())===raw, 'one undo retires reference and definition '+mode)
+      await doRedo()
+      ck((await read())===result, 'one redo reinserts the entire footnote '+mode)
+      if (mode !== 'wysiwyg') await setViewMode('wysiwyg')
+    }
     await reset('/flow')
     await applySlashCommand('mermaid-flow', { start: 0, query: 'flow' })
     ck((await read()).startsWith('```mermaid'), 'slash diagram', await read())
@@ -920,6 +1048,13 @@ export async function runWritingTests(testDocument, pagedDocument) {
     document.querySelector('.modal-back .modal-actions button:last-child')?.click()
     for (let i = 0; i < 40 && discard(); i++) await wait(25)
     ck(!discard() && !(await invoke('read_draft', { key: draftCheckKey })), 'confirmed removal retires draft')
+    const discardedDraft = (await invoke('trash_list')).find(e => e.is_draft && e.name === '丢弃验证')
+    ck(!!discardedDraft && !discardedDraft.original_path, 'removed draft did not move any user file')
+    ck((await invoke('trash_restore', { id: discardedDraft.id })) === '', 'draft restore never returns a disk file')
+    const detached = (await invoke('list_untitled_drafts')).find(d => d.key === 'untitled-restored-' + discardedDraft.id)
+    ck(!!detached && !detached.path && detached.title === '丢弃验证', 'recovery is a separate untitled draft')
+    await invoke('delete_draft', { key: detached.key })
+    await fillWelcomeRecent()
     await closeTab(tid())
     await gotoTab(tab)
     await reset('文档')

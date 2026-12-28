@@ -6,6 +6,8 @@ import { rememberedPage, savePage } from '../page-setup'
 import { askInApp } from '../ui/dialogs'
 import { hintEl, rowEl, paintSwitch, syncReadingSelect } from './controls'
 import { createAppearance } from './appearance'
+import { DEFAULT_BODY_FONT, suggestedFonts } from './fonts'
+import { inkMark } from '../app/brand'
 import { createEditorSettings } from './editor'
 import { createGeneral } from './general'
 import { createExportSettings } from './export'
@@ -41,6 +43,11 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     if (e.key === 'Escape' && !modalStack.length) {
       e.preventDefault()
       e.stopPropagation()
+      if (!results.hidden) {
+        setCategory(activeCategory)
+        search.focus()
+        return
+      }
       abandon()
       return
     }
@@ -71,6 +78,9 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   const title = document.createElement('h1')
   title.id = 'settings-title'
   title.textContent = '应用设置'
+  const mark = inkMark()
+  mark.setAttribute('aria-hidden', 'true')
+  title.prepend(mark)
   headText.appendChild(title)
   const closeBtn = document.createElement('button')
   closeBtn.className = 'settings-page-close'
@@ -107,8 +117,8 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   const prefs: SettingsPrefs = { ...h.getPrefs() }
   const general = createGeneral(h, prefs, markDirty)
   const { gGeneral, gDocTags, autosave, recordRecent, paintDocTags } = general
-  const { gPaper, paintPaper, gAppearance, gWorkspace, sidebarSwitch, outlineSwitch, statusbarSwitch, paintReading } = createAppearance(h, prefs, markDirty)
-  const { gEditor, spell, fold, modeButtons, paintEditorModes } = createEditorSettings(h, prefs, markDirty)
+  const { gPaper, paintPaper, gAppearance, gWorkspace, sidebarSwitch, outlineSwitch, statusbarSwitch, paintReading, fonts } = createAppearance(h, prefs, markDirty)
+  const { gEditor, spell, fold, brush, modeButtons, paintEditorModes } = createEditorSettings(h, prefs, markDirty)
   const { gExport, gPage, exportSel, paperSel, marginSel } = createExportSettings()
 
   const images = createImageSettings(h, prefs)
@@ -119,7 +129,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   // ---- 分区导航（对齐 Inkora：通用 / 外观 / 编辑器 / 图像 / 文件 / 导出）----
   const categories: { id: string; label: string; hint: string; items: HTMLElement[] }[] = [
     { id: 'general', label: '通用', hint: '启动、自动保存、标签', items: [gGeneral, gDocTags] },
-    { id: 'appearance', label: '外观', hint: '配色、字号、版心', items: [gPaper, gAppearance, gWorkspace] },
+    { id: 'appearance', label: '外观', hint: '配色、字体、版心', items: [gPaper, gAppearance, gWorkspace] },
     { id: 'editor', label: '编辑器', hint: '拼写、标记、写作视图', items: [gEditor] },
     { id: 'images', label: '图像', hint: '本地图片、云端图床', items: [gImages, gS3] },
     { id: 'files', label: '文件', hint: '笔记库、同步、版本', items: [gVault, syncDetails, gHistory] },
@@ -150,6 +160,18 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     btn.appendChild(label)
     btn.appendChild(hint)
     btn.onclick = () => setCategory(cat.id)
+    btn.onkeydown = (e) => {
+      if (e.isComposing || e.keyCode === 229 || e.metaKey || e.ctrlKey || e.altKey) return
+      const index = navButtons.indexOf(btn)
+      const to = e.key === 'Home' ? 0 : e.key === 'End' ? categories.length - 1 :
+        e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? index - 1 :
+        e.key === 'ArrowDown' || e.key === 'ArrowRight' ? index + 1 : null
+      if (to === null) return
+      e.preventDefault()
+      const next = navButtons[(to + categories.length) % categories.length]
+      setCategory(next.dataset.category!)
+      next.focus()
+    }
     nav.appendChild(btn)
     navButtons.push(btn)
 
@@ -173,7 +195,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
         abandon()
         h.onOpenTrash()
       }
-      section.appendChild(rowEl('文件回收站', hintEl('恢复或彻底删除已删除的文件'), openTrash))
+      section.appendChild(rowEl('回收站', hintEl('恢复或彻底删除移入回收站的文件和草稿'), openTrash))
     }
     body.appendChild(section)
     categoriesEl.push(section)
@@ -187,7 +209,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   const entries = categoriesEl.flatMap((section, i) => {
     const cat = categories[i]
     const targets = section.querySelectorAll<HTMLElement>(
-      '.settings-row, .settings-field, #reading-in-appearance > [aria-label], .settings-test',
+      '.settings-row, .settings-field, #reading-in-appearance > [aria-label], .reading-controls > [aria-label], .font-fields select, .settings-test',
     )
     const nodes = [...targets]
     if (section.contains(gDocTags)) nodes.push(gDocTags)
@@ -197,7 +219,10 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       const name = node.getAttribute('aria-label') ??
         node.querySelector('[id^="settings-row-label-"], label > span, .settings-group-label')?.textContent ??
         node.textContent ?? ''
-      const aliases = group === syncDetails ? '同步 S3' :
+      const aliases = node === fonts.globalFace ? '正文字体 全局字体 默认字体 鸿蒙黑体' :
+        node === fonts.face ? '正文字体 跟随全局 单篇文稿' :
+        node === fonts.toggle ? '管理字体 字体收藏 鸿蒙黑体 HarmonyOS Sans SC 小米 MiSans' :
+        group === syncDetails ? '同步 S3' :
         group === gS3 ? '图片 图床 S3 对象存储' : name === '版心宽度' ? '栏宽' : ''
       const fieldAlias = name.includes('存储桶') ? 'bucket' : name.includes('服务地址') ? 'endpoint' :
         name.includes('区域') ? 'region' : ''
@@ -247,12 +272,31 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     }
     body.scrollTop = 0
   }
+  results.onkeydown = (e) => {
+    if (e.isComposing || !(e.target instanceof HTMLButtonElement)) return
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    e.preventDefault()
+    const next = e.key === 'ArrowDown' ? e.target.nextElementSibling : e.target.previousElementSibling
+    if (next instanceof HTMLButtonElement) next.focus()
+    else if (e.key === 'ArrowUp') search.focus()
+  }
   search.onkeydown = (e) => {
     if (e.isComposing || results.hidden) return
     const first = results.querySelector('button')
     if (e.key === 'Enter' || e.key === 'ArrowDown') e.preventDefault()
     if (e.key === 'Enter') first?.click()
     if (e.key === 'ArrowDown') first?.focus()
+  }
+
+  function focusCategory(id?: string) {
+    if (id === 'tags' && activeCategory === 'general') {
+      const field = gDocTags.querySelector<HTMLInputElement>('.settings-tag-input')
+      gDocTags.scrollIntoView({ block: 'nearest' })
+      if (field) return field.focus()
+      gDocTags.tabIndex = -1
+      return gDocTags.focus()
+    }
+    navButtons.find(b => b.dataset.category === activeCategory)?.focus({ preventScroll: true })
   }
 
   function setCategory(id: string): void {
@@ -344,12 +388,15 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     paintSwitch(statusbarSwitch, prefs.showStatusbar)
     paintSwitch(spell, prefs.spellcheck)
     paintSwitch(fold, prefs.foldMarks !== false)
+    paintSwitch(brush, prefs.brushCursor !== false)
     paintSwitch(recordRecent, prefs.recordRecent)
     general.syncRecentControls()
   }
 
   function resetApp(): void {
     Object.assign(prefs, {
+      favoriteFonts: [...suggestedFonts],
+      defaultFont: DEFAULT_BODY_FONT,
       paper: 'system',
       mode: 'minimal',
       colWidth: 744,
@@ -364,7 +411,10 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       recordRecent: true,
       showStatusbar: true,
       foldMarks: true,
+      brushCursor: true,
     } satisfies SettingsPrefs)
+    fonts.close()
+    paintReading()
     syncReadingSelect(autosave, '0', '关闭')
     exportSel.value = 'html'
     paperSel.value = 'A4'
@@ -409,6 +459,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
 
   function abandon(): void {
     if (el.inert || el.hidden) return
+    fonts.close()
     const snap = openedSnap
     el.hidden = true
     setPageInert(false)
@@ -426,7 +477,10 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     el,
     show(s: Settings, category?: string): void {
       if (!el.hidden) {
-        if (category) setCategory(category)
+        if (category) {
+          setCategory(category)
+          focusCategory(category)
+        }
         return
       }
       openedSnap = {
@@ -462,16 +516,11 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       settingsReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
       setPageInert(true)
       el.hidden = false
-      requestAnimationFrame(() => {
-        if (el.hidden) return
-        if (category === 'tags' && activeCategory === 'general') {
-          const field = gDocTags.querySelector<HTMLInputElement>('.settings-tag-input')
-          gDocTags.scrollIntoView({ block: 'nearest' })
-          if (field) return field.focus()
-          gDocTags.tabIndex = -1
-          return gDocTags.focus()
-        }
-        navButtons.find((b) => b.dataset.category === activeCategory)?.focus({ preventScroll: true })
+      // WebKit 在隐藏的滚动容器上忽略 scrollTop，不能沿用上一次的滚动位置。
+      body.scrollTop = 0
+      // 不依赖绘制帧交接焦点，也不抢走用户刚进入的输入框。
+      queueMicrotask(() => {
+        if (!el.hidden && !el.contains(document.activeElement)) focusCategory(category)
       })
     },
     get clearRecent() { return general.clearRecent },
@@ -485,6 +534,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       h.onPrefsChange(prefs)
     },
     close(): void {
+      fonts.close()
       el.hidden = true
       el.inert = false
       settingsDirty = false

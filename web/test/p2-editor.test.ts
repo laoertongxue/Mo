@@ -113,6 +113,8 @@ assert.ok(/parse_pdf_page_spec/.test(read('../../src-tauri/src/lib.rs')), 'Windo
 // P2-44：macOS Overlay 隐藏原生标题（不再重复「墨」）；平台标记与安全区；窗口标题本地化
 const conf = read('../../src-tauri/tauri.conf.json')
 assert.ok(/"titleBarStyle":\s*"Overlay"/.test(conf) && /"hiddenTitle":\s*true/.test(conf), 'macOS overlay titlebar config missing')
+assert.deepEqual(JSON.parse(conf).app.windows.find(w => w.label === 'main').trafficLightPosition,
+  { x: 18, y: 27 }, 'macOS window controls must align with the tab row')
 assert.ok(/dataset\.platform = os/.test(main), 'platform dataset missing')
 assert.ok(/data-platform='macos'\] #shelf-head/.test(css) && /padding-top:\s*40px/.test(css), 'macOS traffic-light safe area missing')
 assert.ok(/data-tauri-drag-region/.test(read('../index.html')), 'drag region missing')

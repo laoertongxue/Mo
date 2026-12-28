@@ -316,6 +316,32 @@ async function extraPostTests() {
   ok('inline code [[toc]] inside paragraph stays literal', !!blks[2].querySelector('code') && blks[2].querySelector('code').textContent === '[[toc]]' && !blks[2].querySelector('nav.toc-live'), blks[2].innerHTML.slice(0, 120))
   ts.remove()
 }
+// 版心、窄分栏与演示页均按可用内宽平分。用不等长内容避免 auto 布局碰巧通过。
+{
+  const table = '<table><thead><tr><th>时间</th><th>地点</th><th>记录</th></tr></thead><tbody><tr><td>06:35</td><td>南桥</td><td>' +
+    'https://example.invalid/' + 'very-long-name'.repeat(10) + '</td></tr></tbody></table>'
+  const stage = makeExportStage([table])
+  document.getElementById('content').appendChild(stage)
+  const slide = document.createElement('div')
+  slide.className = 'present-page'
+  slide.style.cssText = 'position:absolute;left:-5000px;top:0'
+  slide.innerHTML = table
+  document.body.appendChild(slide)
+  for (const [name, host, offset] of [['export',stage,32],['slide',slide,0]]) {
+    for (const width of [744, 304, 880]) {
+      host.style.width = (width + offset) + 'px'
+      await frame()
+      const t = host.querySelector('table')
+      const cells = Array.from(t.rows).flatMap(r=>Array.from(r.cells))
+      ok(name+' fills line at '+width, near(t.getBoundingClientRect().width,width,1), [host.clientWidth,t.getBoundingClientRect().width])
+      ok(name+' equal columns and wrapping at '+width,
+        cells.every(c=>near(c.getBoundingClientRect().width,width/3,1) && c.scrollWidth<=c.clientWidth+1),
+        cells.map(c=>[r1(c.getBoundingClientRect().width),c.scrollWidth]))
+    }
+  }
+  stage.remove()
+  slide.remove()
+}
 // 表格列宽（mo-cols）在导出舞台也生效，和编辑器拖出来的宽度一致
 {
   const ws = makeExportStage([

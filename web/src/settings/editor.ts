@@ -1,9 +1,15 @@
 import type { SettingsPanelHandlers, SettingsPrefs } from './types'
 import { group, hintEl, rowEl, switchEl } from './controls'
+import { bindModeHint } from '../ui/mode-hints'
 
 export function createEditorSettings(h: SettingsPanelHandlers, prefs: SettingsPrefs, markDirty: () => void) {
   // ---- 编辑器 ----
   const gEditor = group('编辑行为')
+  const brush = switchEl('毛笔光标', () => prefs.brushCursor !== false, v => {
+    prefs.brushCursor = v
+    h.onPrefsChange(prefs)
+  })
+  gEditor.appendChild(rowEl('毛笔光标', hintEl('正文使用毛笔指针和细笔锋。关闭后恢复标准光标。'), brush))
   const spell = switchEl(
     '拼写检查',
     () => prefs.spellcheck,
@@ -37,6 +43,7 @@ export function createEditorSettings(h: SettingsPanelHandlers, prefs: SettingsPr
     const b = document.createElement('button')
     b.type = 'button'
     b.textContent = label
+    bindModeHint(b, id)
     b.onclick = () => {
       h.onEditorAction(id)
       markDirty()
@@ -53,7 +60,7 @@ export function createEditorSettings(h: SettingsPanelHandlers, prefs: SettingsPr
       b.el.setAttribute('aria-pressed', on ? 'true' : 'false')
     }
   }
-  gEditor.appendChild(rowEl('写作视图', hintEl('状态栏右侧常驻；禅会收起书架、顶栏、大纲与状态栏。'), modeRow))
+  gEditor.appendChild(rowEl('写作视图', hintEl('三种模式可同时开启。按 Esc 退出禅模式。'), modeRow))
 
-  return { gEditor, spell, fold, modeButtons, paintEditorModes }
+  return { gEditor, spell, fold, brush, modeButtons, paintEditorModes }
 }

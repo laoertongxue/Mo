@@ -7,6 +7,7 @@ import { editorState, enqueueTabEdit } from '../editor/session'
 import { invoke } from '@tauri-apps/api/core'
 import type { EditOut } from './types'
 import { applyEdit } from '../editor/patch'
+import { inkMark } from './brand'
 
 export const welcomeState = {
   /** 欢迎页只在冷启动空文档出现；点过新建/打开/开始编辑后本会话不再弹出。 */
@@ -33,6 +34,8 @@ $$
 export function wireWelcome(): void {
   const host = ui.welcome
   if (!host) return
+  host.querySelector('#welcome-title')?.replaceChildren(inkMark())
+  document.querySelector('#shelf-head .brand-name')?.replaceChildren(inkMark())
   host.querySelector('[data-welcome="new"]')?.addEventListener('click', () => {
     const t = cur()
     const alreadyEmpty =

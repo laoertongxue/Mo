@@ -62,10 +62,16 @@ import { setDefaultApp } from './desktop'
 import { listen } from '@tauri-apps/api/event'
 import { toolsBar } from '../editor/selection-tools'
 import { slashMenu, wikilinkMenu } from '../editor/completion'
+import { bindModeHint, wireModeHints } from '../ui/mode-hints'
 
 export function wireToolbar() {
   // 顶栏：源码切换。
   ui.sourceBtn?.addEventListener('click', () => void toggleSourceMode())
+  document.querySelector('#leave-readonly')?.addEventListener('click', async () => {
+    if (!readOnly) return
+    await setReadOnly(false)
+    if (!readOnly) (document.documentElement.dataset.view === 'source' ? srcMode : proxy.ta).focus({ preventScroll: true })
+  })
   document.querySelector('#tab-add')?.addEventListener('click', () => void newDoc())
   document.querySelector('#tabs')?.addEventListener(
     'wheel',
@@ -80,9 +86,21 @@ export function wireToolbar() {
   )
   document.querySelector('#icon-sidebar')?.addEventListener('click', () => toggleSidebar())
   document.querySelector('#icon-outline')?.addEventListener('click', toggleOutline)
-  ui.statusFocus?.addEventListener('click', () => toggleFocusMode())
-  ui.statusTypewriter?.addEventListener('click', () => toggleTypewriterMode())
-  ui.statusZen?.addEventListener('click', () => toggleZenMode())
+  wireModeHints()
+  for (const [button, id, toggle] of [
+    [ui.statusFocus, 'focus', toggleFocusMode],
+    [ui.statusTypewriter, 'typewriter', toggleTypewriterMode],
+    [ui.statusZen, 'zen', toggleZenMode],
+  ] as const) {
+    if (!button) continue
+    bindModeHint(button, id)
+    // 鼠标操作保留选区和输入焦点，Tab 导航仍按普通按钮处理。
+    button.addEventListener('mousedown', e => e.preventDefault())
+    button.addEventListener('click', () => toggle())
+  }
+  const exitZen = document.getElementById('zen-exit')
+  exitZen?.addEventListener('mousedown', e => e.preventDefault())
+  exitZen?.addEventListener('click', () => toggleZenMode(false))
   ui.statusChars?.addEventListener('click', () => showWordCount())
   ui.statusSaved?.addEventListener('click', () => {
     if (docState.dirty) void doSave()
@@ -104,9 +122,8 @@ export function wireToolbar() {
     moreMenu.hidden = !open
     moreBtn.setAttribute('aria-expanded', open ? 'true' : 'false')
     if (open) {
-      requestAnimationFrame(() => {
-        if (!moreMenu.hidden) menuItems().at(last ? -1 : 0)?.focus()
-      })
+      // 随菜单一起移交焦点，连续方向键不会在下一帧又跳回首项。
+      menuItems().at(last ? -1 : 0)?.focus()
     } else if (restoreFocus && was) {
       moreBtn.focus({ preventScroll: true })
     }

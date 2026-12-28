@@ -3,10 +3,13 @@ import { Proxy } from '../proxy'
 import { overlay, srcMode } from '../app/dom'
 import { configState } from '../settings/preferences'
 import { editorState } from './session'
+import { bindCandidateTiming } from './mac-candidate'
 
 export let proxy: Proxy
 export function installProxy(handlers: ConstructorParameters<typeof Proxy>[1]) {
   proxy = new Proxy(overlay, handlers)
+  bindCandidateTiming(proxy.ta, () => proxy.ime.isComposing)
+  bindCandidateTiming(srcMode, () => editorState.srcComposing)
   proxy.ta.addEventListener('focus', () => {
     editorState.splitLastSource = false
   })

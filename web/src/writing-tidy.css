@@ -7,6 +7,7 @@
   box-shadow: var(--shadow-menu);
 }
 .writing-tidy select {
+  height: var(--mo-hit);
   font: inherit;
   font-size: 13px;
   padding: 5px 8px;
@@ -43,7 +44,7 @@
   color: var(--fg-dim);
   font-size: 12px;
 }
-.writing-tidy input { margin: 0; accent-color: var(--accent); }
+.writing-tidy input { width: 24px; height: 24px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .writing-tidy label > div {
   display: grid;
   grid-template-columns: 3.5em minmax(0, 1fr);

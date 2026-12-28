@@ -1,8 +1,11 @@
 import type { SettingsPrefs, Settings } from '../ui'
 import { paperPreference, resolvePaper } from './paper'
+import { loadDefaultFont, loadFavoriteFonts } from './fonts'
 
 // --- 前端本地偏好（侧栏 / 版心 / 拼写 / 粘贴上传）-----------------------
 const PREF = {
+  favoriteFonts: 'md-favorite-fonts',
+  defaultFont: 'md-default-font',
   paper: 'md-paper',
   mode: 'md-window-mode',
   col: 'md-col-width',
@@ -17,6 +20,7 @@ const PREF = {
   recordRecent: 'md-record-recent',
   statusbar: 'md-show-statusbar',
   fold: 'md-fold-marks',
+  brushCursor: 'md-brush-cursor',
 }
 
 function loadPrefs(): SettingsPrefs {
@@ -39,6 +43,8 @@ function loadPrefs(): SettingsPrefs {
   const showSidebar = sidebarRaw === null ? mode === 'detailed' : sidebarRaw === '1'
   const startup = read(PREF.startup)
   return {
+    favoriteFonts: loadFavoriteFonts(read(PREF.favoriteFonts)),
+    defaultFont: loadDefaultFont(read(PREF.defaultFont)),
     paper: paperPreference(read(PREF.paper)),
     mode: showSidebar ? 'detailed' : 'minimal',
     colWidth: col === 680 || col === 744 || col === 820 ? col : 744,
@@ -55,11 +61,14 @@ function loadPrefs(): SettingsPrefs {
     recordRecent: read(PREF.recordRecent) !== '0',
     showStatusbar: read(PREF.statusbar) !== '0',
     foldMarks: read(PREF.fold) !== '0',
+    brushCursor: read(PREF.brushCursor) !== '0',
   }
 }
 
 export function savePrefs(): void {
   try {
+    if (configState.prefs.favoriteFonts) localStorage.setItem(PREF.favoriteFonts, JSON.stringify(configState.prefs.favoriteFonts))
+    localStorage.setItem(PREF.defaultFont, configState.prefs.defaultFont)
     localStorage.setItem(PREF.paper, configState.prefs.paper)
     localStorage.setItem(PREF.mode, configState.prefs.showSidebar ? 'detailed' : 'minimal')
     localStorage.setItem(PREF.col, String(configState.prefs.colWidth))
@@ -74,6 +83,7 @@ export function savePrefs(): void {
     localStorage.setItem(PREF.recordRecent, configState.prefs.recordRecent ? '1' : '0')
     localStorage.setItem(PREF.statusbar, configState.prefs.showStatusbar ? '1' : '0')
     localStorage.setItem(PREF.fold, configState.prefs.foldMarks === false ? '0' : '1')
+    localStorage.setItem(PREF.brushCursor, configState.prefs.brushCursor === false ? '0' : '1')
   } catch {
     /* 隐私模式等场景忽略 */
   }

@@ -14,6 +14,8 @@ use super::atomic::atomic_write;
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct TrashEntry {
     pub id: String,
+    #[serde(default)]
+    pub is_draft: bool,
     pub original_path: String,
     pub name: String,
     pub deleted_at: u64,
@@ -138,6 +140,7 @@ where
     let original = super::files::strip_verbatim(&src);
     let entry = TrashEntry {
         id,
+        is_draft: false,
         original_path: original,
         name,
         deleted_at: now,
@@ -170,6 +173,30 @@ where
         ));
     }
     Ok(entry)
+}
+
+// 草稿与回收站同属应用数据目录。先写索引，再原子移动，移动失败时正文仍在原处。
+pub(super) fn move_draft(src: &Path, title: &str) -> Result<(), String> {
+    let size = fs::metadata(src).map_err(|e| e.to_string())?.len();
+    let deleted_at = now_ms();
+    let (id, dir) = allocate_entry_dir(&trash_root(), deleted_at, "draft")?;
+    let result = (|| {
+        let entry = TrashEntry {
+            id,
+            is_draft: true,
+            original_path: String::new(),
+            name: title.to_owned(),
+            size,
+            deleted_at,
+        };
+        let json = serde_json::to_vec(&entry).map_err(|e| e.to_string())?;
+        atomic_write(&dir.join("meta.json"), &json)?;
+        fs::rename(src, dir.join("content")).map_err(|e| format!("草稿移入回收站失败：{e}"))
+    })();
+    if result.is_err() {
+        let _ = fs::remove_dir_all(dir);
+    }
+    result
 }
 
 /// 把文件移入回收站。返回条目信息。
@@ -273,6 +300,12 @@ pub fn restore(id: &str) -> Result<String, String> {
     let src = dir.join("content");
     if !src.exists() {
         return Err("回收站内容已丢失".to_string());
+    }
+    if entry.is_draft {
+        let text = fs::read_to_string(&src).map_err(|e| format!("草稿读取失败：{e}"))?;
+        super::drafts::restore_copy(id, &entry.name, &text)?;
+        let _ = fs::remove_dir_all(&dir);
+        return Ok(String::new());
     }
     let original = PathBuf::from(&entry.original_path);
     let dest = if fs::symlink_metadata(&original).is_ok() {

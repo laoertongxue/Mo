@@ -112,9 +112,7 @@ Var hOptDesktop
 Var hOptAssoc
 Var hOptContext
 Var hOptDefault
-Var hOptTag
 Var hOptImage
-Var OptTagIndex
 
 ; Uninstall registry key of a previous WiX installation,
 ; empty when we are not migrating away from WiX
@@ -286,8 +284,8 @@ Page custom MarkEditorOptionsPage MarkEditorOptionsLeave
 ; because the installation page has useful info that can be used debug any issues with the installer.
 !define MUI_FINISHPAGE_NOAUTOCLOSE
 ; 桌面快捷方式在上一页的安装选项里选；完成页不再重复放一个复选框。
-!define MUI_FINISHPAGE_TITLE "墨 安装完成"
-!define MUI_FINISHPAGE_TEXT "Markdown 已经就位。源码原样写回，块级虚拟化让大文件也保持流畅。"
+!define MUI_FINISHPAGE_TITLE "墨已安装"
+!define MUI_FINISHPAGE_TEXT "打开本地 Markdown 文件，或新建一篇文稿开始写作。"
 ; Show run app after installation.
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "运行墨"
@@ -576,7 +574,7 @@ Section Install
   ; 注册为 .md 可选默认程序（Windows 10/11 仍需用户在系统设置里确认）
   ${If} $OptDefault = 1
     WriteRegStr HKCU "Software\MarkEditor\Capabilities" "ApplicationName" "${PRODUCTNAME}"
-    WriteRegStr HKCU "Software\MarkEditor\Capabilities" "ApplicationDescription" "Markdown editor with block-level virtualization"
+    WriteRegStr HKCU "Software\MarkEditor\Capabilities" "ApplicationDescription" "墨 Mo · 为中文写作设计的本地 Markdown 编辑器"
     WriteRegStr HKCU "Software\MarkEditor\Capabilities" "FileAssociations\.md" "MarkEditor.md"
     WriteRegStr HKCU "Software\RegisteredApplications" "MarkEditor" "Software\MarkEditor\Capabilities"
     WriteRegStr HKCU "Software\Classes\MarkEditor.md" "" "Markdown 文档"
@@ -844,58 +842,40 @@ Function MarkEditorOptionsPage
   System::Call 'gdi32::CreateSolidBrush(i 0x00ffffff) p .r0'
   System::Call 'user32::SetClassLongPtr(p $hOptPage, i -10, p r0) i .r1'
   System::Call 'user32::InvalidateRect(p $hOptPage, p 0, i 1)'
-  ${NSD_CreateLabel} 90u 0 190u 24u "勾选集成项，然后点击下一步。"
+  ${NSD_CreateLabel} 120u 0 172u 24u "勾选集成项，然后点击下一步。"
   Pop $0
 
-  ${NSD_CreateCheckbox} 90u 30u 190u 13u "创建桌面快捷方式"
+  ${NSD_CreateCheckbox} 120u 30u 172u 13u "创建桌面快捷方式"
   Pop $hOptDesktop
   ${If} $OptDesktop = 1
     ${NSD_Check} $hOptDesktop
   ${EndIf}
 
-  ${NSD_CreateCheckbox} 90u 48u 190u 13u "关联 .md / .markdown 文档"
+  ${NSD_CreateCheckbox} 120u 48u 172u 13u "关联 .md / .markdown 文档"
   Pop $hOptAssoc
   ${If} $OptAssoc = 1
     ${NSD_Check} $hOptAssoc
   ${EndIf}
 
-  ${NSD_CreateCheckbox} 90u 66u 190u 13u "右键菜单：用墨打开"
+  ${NSD_CreateCheckbox} 120u 66u 172u 13u "添加右键菜单「用墨打开」"
   Pop $hOptContext
   ${If} $OptContext = 1
     ${NSD_Check} $hOptContext
   ${EndIf}
 
-  ${NSD_CreateCheckbox} 90u 84u 190u 14u "注册为 .md 默认程序"
+  ${NSD_CreateCheckbox} 120u 84u 172u 14u "将墨列为 .md 默认程序候选"
   Pop $hOptDefault
   ${If} $OptDefault = 1
     ${NSD_Check} $hOptDefault
   ${EndIf}
 
-  ${NSD_CreateLabel} 90u 104u 190u 18u "只写当前用户目录，不覆盖默认程序。"
+  ${NSD_CreateLabel} 120u 106u 172u 38u "仅为当前用户安装。需要更改默认程序时，请在 Windows 设置中确认。"
   Pop $0
-
-  ${NSD_CreateLabel} 90u 126u 190u 16u "源码原样写回 · 块级虚拟化 · 大文件不卡"
-  Pop $hOptTag
-  ${NSD_CreateTimer} MarkEditorTagTimer 1200
 
   nsDialogs::Show
 FunctionEnd
 
-Function MarkEditorTagTimer
-  IntOp $OptTagIndex $OptTagIndex + 1
-  ${If} $OptTagIndex = 1
-    StrCpy $0 "极简专注写作 · 详细展开大纲"
-  ${ElseIf} $OptTagIndex = 2
-    StrCpy $0 "公式、图表与 PDF 导出"
-  ${Else}
-    StrCpy $OptTagIndex 0
-    StrCpy $0 "源码原样写回 · 大文件不卡"
-  ${EndIf}
-  SendMessage $hOptTag ${WM_SETTEXT} 0 "STR:$0"
-FunctionEnd
-
 Function MarkEditorOptionsLeave
-  ${NSD_KillTimer} MarkEditorTagTimer
   ${NSD_GetState} $hOptDesktop $OptDesktop
   ${NSD_GetState} $hOptAssoc $OptAssoc
   ${NSD_GetState} $hOptContext $OptContext

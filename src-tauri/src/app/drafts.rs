@@ -2,11 +2,15 @@
 
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
 use super::atomic::atomic_write;
+
+// 欢迎页确认后校验版本和移动正文必须与草稿写入互斥。
+static CHANGES: Mutex<()> = Mutex::new(());
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct DraftInfo {
@@ -15,6 +19,8 @@ pub struct DraftInfo {
     pub path: String,
     pub title: String,
     pub mtime_ms: u64,
+    // 字符串保留亚毫秒精度，避免跨 JS 边界时丢失整数精度。
+    pub revision: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -46,7 +52,28 @@ fn safe_key(key: &str) -> Result<String, String> {
     Ok(key.to_string())
 }
 
+fn listed_key(key: &str) -> bool {
+    key.starts_with("untitled-")
+        || key
+            .strip_prefix('p')
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_hexdigit()))
+}
+
+fn revision(info: &std::fs::Metadata) -> Option<String> {
+    let time = info.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    #[cfg(unix)]
+    let inode = std::os::unix::fs::MetadataExt::ino(info);
+    #[cfg(not(unix))]
+    let inode = 0;
+    Some(format!("{}-{}-{inode}", time.as_nanos(), info.len()))
+}
+
 pub fn write_draft(key: &str, path: &str, title: &str, text: &str) -> Result<(), String> {
+    let _guard = crate::lock(&CHANGES);
+    write_unlocked(key, path, title, text)
+}
+
+fn write_unlocked(key: &str, path: &str, title: &str, text: &str) -> Result<(), String> {
     let key = safe_key(key)?;
     let dir = drafts_root();
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建草稿目录失败：{e}"))?;
@@ -135,6 +162,7 @@ pub fn draft_is_newer(path: &str, draft_mtime_ms: u64) -> bool {
 }
 
 pub fn delete_draft(key: &str) -> Result<(), String> {
+    let _guard = crate::lock(&CHANGES);
     let key = safe_key(key)?;
     let dir = drafts_root();
     for ext in ["json", "md"] {
@@ -145,6 +173,56 @@ pub fn delete_draft(key: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// 只移动确认时列出的草稿。原文路径只参与比对，绝不用作移动源或恢复目标。
+pub fn trash_listed(entry: &DraftInfo) -> Result<(), String> {
+    let _guard = crate::lock(&CHANGES);
+    let key = safe_key(&entry.key)?;
+    if entry.error.is_some() || !listed_key(&key) {
+        return Err("无法清除未识别的草稿".into());
+    }
+    let dir = drafts_root();
+    let file = dir.join(format!("{key}.md"));
+    let info = std::fs::symlink_metadata(&file).map_err(|e| format!("检查草稿失败：{e}"))?;
+    if !info.is_file() {
+        return Err("草稿已移除或不是普通文件".into());
+    }
+    if revision(&info).as_ref() != Some(&entry.revision) {
+        return Err("草稿已变化，已保留供重新确认".into());
+    }
+    let (_, meta) = read_draft(&key)?.ok_or("草稿已不存在")?;
+    let title = if meta.title.is_empty() {
+        "未命名"
+    } else {
+        &meta.title
+    };
+    if meta.mtime_ms != entry.mtime_ms
+        || meta.path != entry.path
+        || title != entry.title
+        || (key.starts_with("untitled-") && !meta.path.is_empty())
+    {
+        return Err("草稿已变化，已保留供重新确认".into());
+    }
+    super::trash::move_draft(&file, title)?;
+    // 列表以正文为准。仅在正文已安全进入回收站后收拾旧索引。
+    let _ = std::fs::remove_file(dir.join(format!("{key}.json")));
+    Ok(())
+}
+
+pub(super) fn restore_copy(id: &str, title: &str, text: &str) -> Result<(), String> {
+    let _guard = crate::lock(&CHANGES);
+    let key = safe_key(&format!("untitled-restored-{id}"))?;
+    for ext in ["md", "json"] {
+        if drafts_root()
+            .join(format!("{key}.{ext}"))
+            .try_exists()
+            .map_err(|e| e.to_string())?
+        {
+            return Err("已恢复过这份草稿，请在首页查看".into());
+        }
+    }
+    write_unlocked(&key, "", title, text)
 }
 
 pub fn list_untitled() -> Result<Vec<DraftInfo>, String> {
@@ -165,14 +243,11 @@ fn untitled_in(dir: &Path) -> Result<Vec<DraftInfo>, String> {
         let Some(key) = name.to_str().and_then(|n| n.strip_suffix(".md")) else {
             continue;
         };
-        let path_key = key
-            .strip_prefix('p')
-            .is_some_and(|hash| !hash.is_empty() && hash.bytes().all(|c| c.is_ascii_hexdigit()));
-        if (!path_key && !key.starts_with("untitled-")) || safe_key(key).is_err() {
+        if !listed_key(key) || safe_key(key).is_err() {
             continue;
         }
-        let meta = match open_draft(dir, key) {
-            Ok(Some((_, meta))) => meta,
+        let (file, meta) = match open_draft(dir, key) {
+            Ok(Some(pair)) => pair,
             Ok(None) => continue,
             Err(error) => {
                 out.push(DraftInfo {
@@ -181,16 +256,22 @@ fn untitled_in(dir: &Path) -> Result<Vec<DraftInfo>, String> {
                     title: "草稿暂时不可读".into(),
                     path: String::new(),
                     mtime_ms: 0,
+                    revision: String::new(),
                 });
                 continue;
             }
         };
-        if !path_key && !meta.path.is_empty() {
+        if key.starts_with("untitled-") && !meta.path.is_empty() {
             continue;
         }
         out.push(DraftInfo {
             key: key.to_string(),
             error: None,
+            revision: file
+                .metadata()
+                .ok()
+                .and_then(|m| revision(&m))
+                .unwrap_or_default(),
             path: meta.path,
             title: if meta.title.is_empty() {
                 "未命名".into()
@@ -214,6 +295,53 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 首页清除只移动草稿_恢复为副本且不覆盖同名新稿() {
+        use crate::app::trash;
+        let d = crate::app::settings::use_test_data_dir("draft_trash_copy");
+        let original = d.join("随笔.md");
+        std::fs::write(&original, "磁盘原件").unwrap();
+        let path = original.to_str().unwrap();
+        write_draft("pabc", path, "随笔", "未保存\n第二段").unwrap();
+        let entry = list_untitled().unwrap().pop().unwrap();
+        trash_listed(&entry).unwrap();
+        assert!(list_untitled().unwrap().is_empty());
+        assert!(trash_listed(&entry).is_err());
+        let item = trash::list().pop().unwrap();
+        assert!(item.is_draft && item.original_path.is_empty());
+        write_draft("pabc", path, "随笔", "新稿").unwrap();
+        assert_eq!(trash::restore(&item.id).unwrap(), "");
+        assert!(trash::list().is_empty());
+        assert_eq!(list_untitled().unwrap().len(), 2);
+        let key = format!("untitled-restored-{}", item.id);
+        let (copy, meta) = read_draft(&key).unwrap().unwrap();
+        assert_eq!(copy, "未保存\n第二段");
+        assert!(meta.path.is_empty());
+        assert_eq!(meta.title, "随笔");
+        assert_eq!(read_draft("pabc").unwrap().unwrap().0, "新稿");
+        assert_eq!(std::fs::read_to_string(original).unwrap(), "磁盘原件");
+        crate::app::settings::clear_test_data_dir();
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn 草稿确认后被改写或回收站不可用时保留正文() {
+        let d = crate::app::settings::use_test_data_dir("draft_trash_guard");
+        let key = "untitled-guard";
+        write_draft(key, "", "未命名", "旧稿").unwrap();
+        let entry = list_untitled().unwrap().pop().unwrap();
+        write_draft(key, "", "未命名", "写到一半的新稿").unwrap();
+        assert!(trash_listed(&entry).is_err());
+        assert!(crate::app::trash::list().is_empty());
+        let entry = list_untitled().unwrap().pop().unwrap();
+        std::fs::write(d.join("trash"), "无法建目录").unwrap();
+        assert!(trash_listed(&entry).is_err());
+        assert_eq!(read_draft(key).unwrap().unwrap().0, "写到一半的新稿");
+        assert_eq!(list_untitled().unwrap().len(), 1);
+        crate::app::settings::clear_test_data_dir();
+        let _ = std::fs::remove_dir_all(d);
+    }
 
     #[test]
     fn 草稿键只接受安全文件名() {

@@ -8,6 +8,7 @@ import { openUrl } from '@tauri-apps/plugin-opener'
 import { srcMode } from './dom'
 import { dragPlain } from '../editor/selection'
 import { renderStats } from './status'
+import { inkMark, MO_MOTTO } from './brand'
 
 export let revealPhrase = '在访达中显示'
 
@@ -54,16 +55,23 @@ export async function showAbout(): Promise<void> {
     ver = ''
   }
   const body = document.createElement('div')
+  body.className = 'mo-about'
+  const name = document.createElement('div')
+  name.className = 'mo-about-name'
+  name.append(inkMark(), 'Mo')
+  const motto = document.createElement('p')
+  motto.className = 'mo-about-motto'
+  motto.textContent = MO_MOTTO
   const p = document.createElement('p')
-  p.textContent = `墨 Mo ${ver} · 为中文写作设计的开源 Markdown 编辑器。文稿保存在本地，可在正文、源码和分栏视图间切换，并导出 PDF、Word、HTML 和 PNG。${ver.includes('-') ? '当前为预发布版，试用前请备份重要文稿。' : ''}`
+  p.textContent = [ver && `v${ver}`, '为中文写作设计的开源 Markdown 编辑器'].filter(Boolean).join(' · ')
   const a = document.createElement('button')
   a.type = 'button'
   a.textContent = '查看版本说明与下载'
   a.onclick = () => void openUrl('https://github.com/laoertongxue/Mo/releases')
-  body.append(p)
-  if (ver === '0.5.0-beta.3') {
+  body.append(name, motto, p)
+  if (ver.includes('-')) {
     const note = document.createElement('p')
-    note.textContent = 'Beta 3 新增设置弹窗、三种写作外观、中文排版预览和 Typora 导航方案。合并表格或改写图片标记前会提示。'
+    note.textContent = '当前为预发布版，请备份重要文稿。'
     body.append(note)
   }
   body.append(a)

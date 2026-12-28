@@ -6,7 +6,7 @@
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: 110px 20px 20px;
+  padding: clamp(46px, 13vh, 130px) 20px 20px;
   background: color-mix(in srgb, var(--fg) 26%, transparent);
   backdrop-filter: blur(2px);
 }
@@ -17,7 +17,7 @@
 
 .command-title {
   margin: 0;
-  padding: 12px 18px 0;
+  padding: 16px 20px 0;
   font-size: 12px;
   color: var(--fg-faint);
 }
@@ -37,7 +37,7 @@
 .command-input {
   flex: none;
   width: 100%;
-  padding: 15px 18px;
+  padding: 10px 20px 14px;
   font-size: 14px;
   color: var(--fg);
   background: transparent;
@@ -54,14 +54,14 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 5px 8px;
+  padding: 5px 10px;
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar) transparent;
 }
 
 .command-group {
   margin: 9px 10px 4px;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 650;
   letter-spacing: 0.06em;
   color: var(--fg-dim);
@@ -75,7 +75,7 @@
   width: 100%;
   padding: 8px 10px;
   text-align: left;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--fg-dim);
   background: transparent;
   border: 1px solid transparent;
@@ -86,13 +86,12 @@
 .command-row:hover,
 .command-row.active {
   color: var(--fg);
-  background: var(--bg);
-  border-color: var(--border-soft);
+  background: var(--pill-hover);
 }
 
 .command-row kbd {
-  font-family: var(--md-mono);
-  font-size: 10.5px;
+  font-family: var(--md-font);
+  font-size: 12px;
   color: var(--fg-faint);
 }
 
@@ -132,8 +131,8 @@
 
 .command-foot {
   flex: none;
-  padding: 8px 14px;
-  font-size: 10.5px;
+  padding: 10px 20px;
+  font-size: 12px;
   color: var(--fg-faint);
   border-top: 1px solid var(--border-soft);
 }
@@ -150,3 +149,15 @@
     max-width: min(var(--reading-dock-w, 248px), 44vw);
   }
 }
+
+/* 选中项和悬停项分开，避免鼠标停留遮蔽键盘目标。 */
+.command-row.active { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+.command-row span, .command-row kbd { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.command-row kbd { flex: none; max-width: 47%; }
+.command-row.active kbd { color: var(--accent); }
+.command-box .command-input:focus-visible { outline: none; border-bottom-color: var(--accent); }
+.command-empty { text-align: center; padding: 30px 12px; font-size: 13px; }
+.command-title { color: var(--accent); font-weight: 600; }
+#fail-toast span, #update-toast span { overflow-wrap: anywhere; }
+#fail-toast button, #update-toast button { flex: none; min-height: 30px; }
+#fail-toast { border-left: 3px solid var(--danger); }

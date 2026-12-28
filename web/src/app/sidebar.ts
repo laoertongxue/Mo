@@ -15,6 +15,7 @@ import { relayoutSoon } from './layout'
 
 // 纯布局部分可先于首个文档执行，不在这里刷新目录或请求大纲数据。
 export function applyWorkspaceGeometry(): void {
+  document.documentElement.dataset.brush = configState.prefs.brushCursor === false ? '0' : '1'
   document.documentElement.dataset.sidebar = configState.prefs.showSidebar ? '1' : '0'
   document.documentElement.dataset.sidebarTab = configState.prefs.sidebarTab
   document.documentElement.dataset.statusbar = configState.prefs.showStatusbar ? '1' : '0'

@@ -108,19 +108,20 @@
 
 /* 矮窗也要留出四行操作、说明和底部状态栏的高度。 */
 #search-panel .panel-list {
-  max-height: clamp(72px, 100vh - 324px, 50vh);
+  max-height: clamp(68px, 100vh - 262px, 46vh);
 }
 
 #search-panel {
   position: fixed;
-  top: 84px;
+  top: 62px;
   right: 24px;
   z-index: 20;
-  width: min(520px, 92vw);
+  width: min(480px, 92vw);
+  padding: 10px;
   background: var(--bg-panel);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px var(--shadow);
+  border-radius: 12px;
+  box-shadow: var(--shadow-menu);
 }
 
 /* 导出 / 上传弹窗共用的模态面板 */
@@ -161,12 +162,13 @@
   right: 16px;
   bottom: 40px;
   z-index: 15;
-  width: 260px;
+  width: min(334px, calc(100vw - 32px));
   background: var(--bg-panel);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 6px 18px var(--shadow);
+  border-radius: 12px;
+  box-shadow: var(--shadow-menu);
 }
+.upload-list { max-height: 40vh; overflow: auto; padding: 6px 10px; }
 
 .upload-head {
   display: flex;
@@ -194,7 +196,8 @@
 .upload-retry {
   flex: none;
   padding: 0 6px;
-  font-size: 11px;
+  min-height: 30px;
+  font-size: 12px;
   color: var(--fg);
   background: var(--bg);
   border: 1px solid var(--border);
@@ -204,9 +207,11 @@
 
 .upload-row {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 3px 10px;
+  padding: 6px 2px;
+  min-height: 34px;
   font-size: 12px;
 }
 
@@ -218,8 +223,11 @@
 
 .upload-state {
   flex: none;
+  max-width: 50%;
+  overflow-wrap: anywhere;
   color: var(--fg-dim);
 }
+.upload-retry:hover { background: var(--accent-soft); color: var(--accent); }
 
 /* --- 右键上下文菜单（段落命令）------------------------------------- */
 #ctx-menu {
@@ -230,19 +238,20 @@
   box-sizing: border-box;
   position: fixed;
   z-index: 40;
-  min-width: min(190px, calc(100vw - 16px));
+  min-width: min(216px, calc(100vw - 16px));
   padding: 4px;
   background: var(--bg-panel);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px var(--shadow);
+  border-radius: 12px;
+  box-shadow: var(--shadow-menu);
   user-select: none;
 }
 
 .ctx-item {
   display: flex;
   width: 100%;
-  align-items: baseline;
+  align-items: center;
+  min-height: var(--mo-hit);
   justify-content: space-between;
   gap: 16px;
   padding: 4px 10px;
@@ -259,8 +268,8 @@
 
 .ctx-item:hover,
 .ctx-item:focus-visible {
-  color: var(--on-accent);
-  background: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .ctx-hint {
@@ -270,7 +279,7 @@
 
 .ctx-item:hover .ctx-hint,
 .ctx-item:focus-visible .ctx-hint {
-  color: var(--on-accent);
+  color: var(--accent);
 }
 
 .ctx-sep {
@@ -290,9 +299,12 @@
 }
 
 .modal-box {
-  min-width: 280px;
-  max-width: 420px;
-  padding: 16px 18px;
+  width: min(410px, calc(100vw - 40px));
+  max-height: calc(100vh - 80px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  padding: 20px 22px;
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -310,7 +322,8 @@
 }
 
 .modal-actions button {
-  padding: 4px 12px;
+  min-height: var(--mo-hit);
+  padding: 5px 14px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg);
@@ -320,7 +333,7 @@
 
 /* 快捷键只滚动列表，搜索和关闭按钮始终可见。 */
 .modal-box.tool-help {
-  width: min(420px, calc(100vw - 32px));
+  width: min(460px, calc(100vw - 40px));
   max-height: calc(100vh - 40px);
   overflow-y: auto;
 }
@@ -362,3 +375,88 @@
 .shortcut-list .shortcut-pin[aria-pressed=true] { color: var(--accent); }
 .shortcut-list .shortcut-assign { font: 12px var(--md-font); }
 .shortcut-list select { max-width: 46%; font-size: 12px; }
+
+/* 查找、替换、筛选三行各自对齐。结果独立滚动，窗口矮时保留操作区。 */
+#search-panel .panel-bar { gap: 6px; border: 0; padding: 3px 2px; }
+#search-panel .panel-input {
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border-color: var(--control-border);
+  border-radius: var(--mo-control);
+  font: 13px var(--md-font);
+}
+#search-panel .panel-count {
+  flex: none;
+  color: var(--fg-dim);
+  font: 12px var(--md-font);
+  font-variant-numeric: tabular-nums;
+}
+#search-panel .panel-count:empty { display: none; }
+#search-panel .panel-bar:first-child button, .upload-close, #wordcount-pop button {
+  width: var(--mo-hit);
+  height: var(--mo-hit);
+  padding: 0;
+  border: 0;
+  border-radius: var(--mo-control);
+  background: transparent;
+  color: var(--fg-dim);
+  font: 17px/1 var(--md-font);
+  cursor: pointer;
+}
+#search-panel .panel-bar:first-child button:enabled:hover,
+.upload-close:hover, #wordcount-pop button:hover { color: var(--fg); background: var(--pill-hover); }
+#search-panel .panel-btn, #sidebar-search .panel-btn { min-height: var(--mo-hit); border-radius: var(--mo-control); }
+#search-panel .panel-btn:disabled { cursor: default; opacity: .5; }
+#search-panel .panel-btn:disabled:hover { color: var(--fg); border-color: var(--border); }
+#search-panel .search-flags button { border-color: transparent; background: transparent; color: var(--fg-dim); }
+#search-panel .search-flags button:is([aria-pressed=true],:hover) { color: var(--accent); background: var(--accent-soft); }
+#search-panel .search-flags .settings-note { font-size: 12px; margin: 0 4px 0 auto; }
+#search-panel .panel-list:not(:empty) {
+  margin-top: 5px;
+  border-top: 1px solid var(--border-soft);
+  padding-top: 5px;
+  overscroll-behavior: contain;
+}
+#search-panel .panel-row { padding: 7px 10px; border-radius: 7px; }
+#search-panel .panel-row.cur { background: var(--accent-soft); color: var(--accent); }
+#search-panel .panel-row:focus-visible { outline-offset: -2px; }
+#search-panel .panel-row-detail { font: 12px var(--md-font); font-variant-numeric: tabular-nums; }
+#sidebar-search .panel-btn { white-space: normal; overflow-wrap: anywhere; text-align: left; }
+#sidebar-search #vault-search { text-align: center; }
+
+/* 文字询问、确认和统计均支持超长路径。 */
+.modal-box > input {
+  height: 36px;
+  font: 14px var(--md-font);
+  border: 1px solid var(--control-border);
+  border-radius: var(--mo-control);
+  padding: 0 10px;
+  background: var(--bg);
+  color: var(--fg);
+  margin-bottom: 18px;
+}
+.modal-actions { margin-top: 8px; }
+.modal-actions button { min-width: 72px; border-radius: var(--mo-control); font: 13px var(--md-font); }
+.modal-actions .confirm-action { color: var(--on-accent); background: var(--accent); border-color: transparent; }
+.modal-actions .confirm-action:hover { filter: brightness(1.09); }
+.modal-actions button:not(.confirm-action):hover { background: var(--pill-hover); }
+#wordcount-pop .modal-box { width: min(342px, 90vw); position: relative; }
+#wordcount-pop h2 { font-size: 16px; line-height: 24px; margin: 0; }
+#wordcount-pop p { color: var(--fg-dim); font-size: 13px; margin: 6px 0 16px; }
+#wordcount-pop button { position: absolute; right: 14px; top: 14px; }
+#wordcount-pop dl { display: grid; grid-template-columns: repeat(2, 1fr); margin: 0; border-top: 1px solid var(--border); }
+#wordcount-pop dl div { display: flex; flex-direction: column-reverse; justify-content: end; padding: 14px 0 0; }
+#wordcount-pop dt { font-size: 12px; color: var(--fg-dim); }
+#wordcount-pop dd { font-size: 24px; font-weight: 550; font-variant-numeric: tabular-nums; margin: 0; }
+
+.modal-box.tool-help:has(.shortcut-list) { width: min(556px, calc(100vw - 40px)); }
+.tool-help h2 { margin-bottom: 16px; }
+.tool-help .shortcut-options { margin-block: 12px 6px; }
+.tool-help :is(.shortcut-options, .shortcut-list) button { min-height: 30px; min-width: 30px; }
+.tool-help :is(.shortcut-options, .shortcut-list) button:enabled:hover { color: var(--accent); background: var(--accent-soft); }
+.shortcut-list .shortcut-assign { background: var(--chip-bg); padding: 4px 9px; }
+.shortcut-list .shortcut-pin { color: var(--fg-dim); }
+.tool-help > button, .mo-about > button { min-height: var(--mo-hit); font-size: 13px; border-radius: var(--mo-control); }
+.tool-help > button:hover, .mo-about > button:hover { color: var(--accent); background: var(--accent-soft); }
+.tool-help .mo-about > p:not(.mo-about-motto) { color: var(--fg-dim); font-size: 13px; }

@@ -1,20 +1,14 @@
 #content { font-family: var(--md-body-font, var(--md-font)); }
 
-.status-chip[aria-pressed='true'] {
-  background: var(--accent-soft, rgba(0,0,0,.08));
-  color: var(--fg);
-}
-
-button.status-chip[aria-pressed='true']::before {
-  background: var(--accent);
-  box-shadow: none;
-}
-
 .md-find {
   position: absolute;
-  background: rgba(255, 214, 10, .45);
+  background: rgba(245, 191, 58, .26);
   pointer-events: none;
   border-radius: 2px;
+}
+.md-find.current {
+  background: rgba(249, 180, 42, .45);
+  box-shadow: inset 0 -2px var(--gold);
 }
 .spell-miss {
   position: absolute;
@@ -99,6 +93,10 @@ img.md-selected { outline: 2px solid var(--accent); outline-offset: 2px; }
   height: 100%;
   cursor: col-resize;
 }
+
+/* 末列的拖动手柄留在表格内侧，避免 3px 的额外横向溢出。 */
+:is(th, td):last-child > .col-resize { right: 0; }
+.col-resize:hover { background: color-mix(in srgb, var(--accent) 26%, transparent); }
 
 .math-inblock {
   display: block;
@@ -252,7 +250,7 @@ img.md-selected { outline: 2px solid var(--accent); outline-offset: 2px; }
 #reading-in-appearance {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
   align-items: center;
   margin-top: 12px;
 }

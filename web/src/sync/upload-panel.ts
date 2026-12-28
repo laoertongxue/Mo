@@ -41,12 +41,14 @@ export function createUploadPanel(onRetry?: (id: string) => void) {
         const n = document.createElement('span')
         n.className = 'upload-name'
         n.textContent = t.name
+        n.title = t.name
         const s = document.createElement('span')
         s.className = 'upload-state' + (t.error ? ' err' : '')
         s.textContent = t.error
           ? `失败：${String(t.error).replace(/^Error:\s*/, '')}`
           : (UPLOAD_STATE_LABEL[t.state] ?? t.state)
         row.appendChild(n)
+        s.title = s.textContent
         row.appendChild(s)
         if (t.state === 'error' && t.id && onRetry) {
           const retry = document.createElement('button')

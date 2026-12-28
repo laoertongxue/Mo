@@ -15,7 +15,7 @@ html[data-sidebar='0'] #sidebar { display: none !important; }
 #shelf-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 8px 6px 16px; }
 .shelf-brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .brand-name { font-family: Georgia, "Times New Roman", "Songti SC", serif; font-size: 21px; font-weight: 700; letter-spacing: -0.01em; color: var(--fg); line-height: 1; }
-.brand-ver { font-family: var(--md-mono); font-size: 11px; color: var(--accent); background: var(--accent-soft); border-radius: 5px; padding: 2px 6px; line-height: 1.3; white-space: nowrap; }
+.brand-ver { font-family: var(--md-mono); font-size: 11px; color: var(--accent); background: var(--accent-soft); border-radius: 5px; padding: 2px 5px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .brand-ver:empty { display: none; }
 .shelf-actions { display: flex; align-items: center; gap: 1px; flex: none; }
 .shelf-actions .icon-btn { width: 28px; height: 28px; border-radius: 8px; color: var(--fg-dim); }
@@ -95,10 +95,12 @@ html[data-sidebar='0'] #sidebar { display: none !important; }
 #mainpane { background: var(--bg); }
 #tabs { max-width: none; flex: 1; min-width: 0; gap: 4px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 #tabs::-webkit-scrollbar { display: none; }
-.tab-main { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; height: 28px; padding: 0 5px 0 9px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; font-weight: inherit; cursor: pointer; text-align: left; }
+/* 末端固定留出 6px 间隔、5px 未保存圆点和 5px 边距，保存时关闭键与新建键不动。 */
+.tab-main { position: relative; display: flex; align-items: center; flex: 1; min-width: 0; height: 28px; padding: 0 16px 0 9px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; font-weight: inherit; cursor: pointer; text-align: left; }
+.tab-main .tab-dot { position: absolute; inset-inline-end: 5px; }
 .tab-main:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .tab-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tab-x { flex: none; width: 22px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 14px; line-height: 1; cursor: pointer; opacity: 0; }
+.tab-x { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 14px; line-height: 1; cursor: pointer; opacity: 0; }
 .tab:hover .tab-x, .tab.cur .tab-x { opacity: 1; color: var(--fg-dim); }
 .tab .tab-x:is(:hover, :focus-visible) { opacity: 1; color: var(--fg); background: var(--pill); }
 .tab-add { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--fg-faint); font-size: 17px; line-height: 1; margin-left: 0; cursor: pointer; }
@@ -134,10 +136,7 @@ html[data-sidebar='0'] #sidebar { display: none !important; }
 .outline-close { color: var(--fg-faint); font-size: 15px; }
 .outline-close:hover { color: var(--fg); }
 
-/* --- 状态栏（弱化）--- */
-
-/* --- 欢迎页 --- */
-/* --- 正文排版：向 ivyNote 靠拢 --- */
+/* --- 正文排版 --- */
 #content { font-family: var(--md-body-font, var(--md-font)); }
 #content h1 { font-size: 34px; line-height: 1.3; font-weight: 700; margin: 2px 0 22px; letter-spacing: -0.015em; }
 #content .blk[data-index='0'] h1 { font-size: 40px; line-height: 1.28; margin: 4px 0 24px; }
@@ -151,7 +150,6 @@ html[data-sidebar='0'] #sidebar { display: none !important; }
 #content blockquote { border-left: 2px solid var(--accent); color: var(--fg-dim); }
 #content mark { background: var(--mark-bg); color: inherit; padding: 0 2px; border-radius: 2px; }
 #content input[type='checkbox'] { accent-color: var(--accent); }
-#content th, #content td { border-bottom-color: var(--border-soft); }
 #content hr { border-top-color: var(--border); }
 #content .markdown-alert { border-radius: 0 10px 10px 0; background: var(--code-bg); }
 #content .markdown-alert-note { border-left-color: var(--accent); }
@@ -218,16 +216,40 @@ html[data-printing='1'] #sidebar { display: none !important; }
 html[data-zen='1'] #docbar { display: none !important; }
 html[data-zen='1'] #mainpane { background: var(--bg); }
 
-/* --- 状态栏右侧：专注 / 打字机 / 禅 --- */
-.status-right { gap: 6px; }
-.status-right .status-chip { color: var(--fg-dim); }
+.status-right { gap: 4px; }
 button.status-chip:hover { background: var(--pill-hover); color: var(--fg); }
-button.status-chip[aria-pressed='true'] {
-  background: var(--accent-soft);
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+
+/* 统一弹窗纸面和遮罩。正文、导出和系统窗口不套用控件样式。 */
+#command-palette, #export-panel, .modal-back, #history-panel, #trash-panel, .settings-backdrop,
+.writing-preview::backdrop, .writing-tidy::backdrop, .sync-review::backdrop {
+  background: var(--mo-shade);
+  backdrop-filter: none;
 }
-button.status-chip[aria-pressed='true']::before {
-  background: var(--accent);
-  box-shadow: none;
+.command-box, .history-box, .trash-box, .modal-box, #export-panel .settings-box,
+.sync-review, .writing-preview, .writing-tidy {
+  border-radius: var(--mo-radius);
+  background: var(--bg-panel);
+  color: var(--fg);
+  box-shadow: var(--mo-lift);
+}
+:is(.modal-box,.settings-page,.tool-help,#search-panel,#sidebar-search) :is(input:not([type="checkbox"]),select):focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent);
+  outline: none;
+}
+#sidebar .panel-empty button, .side-panel-empty button, .history-action,
+.history-row-actions button, #export-panel .export-close {
+  min-height: var(--mo-hit);
+  border-radius: var(--mo-control);
+}
+.history-head h3, .trash-head h3, #export-panel .panel-title { font-size: 16px; }
+.history-empty, .trash-empty { font-size: 13px; padding: 28px 0; color: var(--fg-dim); text-align: center; }
+.history-action:disabled, .history-row-actions button:disabled { opacity: .55; cursor: default; }
+.trash-actions .history-action.ghost:hover { color: var(--danger); border-color: var(--danger); }
+.history-sub, .trash-path, .history-foot, .trash-foot { overflow-wrap: anywhere; }
+.history-toolbar, .history-row-actions, .trash-actions { flex-wrap: wrap; }
+#history-panel .history-head .settings-close, #trash-panel .trash-head .settings-close {
+  width: var(--mo-hit);
+  height: var(--mo-hit);
+  border-radius: 50%;
 }

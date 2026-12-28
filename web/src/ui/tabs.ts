@@ -6,6 +6,16 @@ export type TabInfo = {
   dirty: boolean
 }
 
+/** 缩窗、展开书架或切换视图会改变标签栏宽度，但不会重新渲染标签。 */
+export function observeTabStrip(host: HTMLElement): ResizeObserver {
+  const observer = new ResizeObserver(() => {
+    if (!host.clientWidth || host.scrollWidth <= host.clientWidth) return
+    host.querySelector('.tab.cur')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+  })
+  observer.observe(host)
+  return observer
+}
+
 /** 渲染标签栏。 */
 export function renderTabs(
   host: HTMLElement,

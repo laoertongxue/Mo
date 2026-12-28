@@ -4,7 +4,7 @@ import { applyAutosave } from '../documents/drafts'
 import { maybeStartupNotices } from '../app/updates'
 import { createSettingsPage, type Settings } from '../ui'
 import { configState, savePrefs, applyPaper } from './preferences'
-import { cur, docState } from '../documents/session'
+import { cur, docState, tabs } from '../documents/session'
 import { rememberReading, applyReading, readingDefaults } from './reading'
 import {
   toggleFocusMode,
@@ -27,12 +27,18 @@ import { clearClosedTabs } from '../command-preferences'
 import { refreshBacklinks } from '../library/backlinks'
 
 let tagTarget: { id: string; rev: number } | null = null
+// 设置期间即便系统又打开文件，也不能把原文稿的排版应用到新标签。
+let readingTarget: ReturnType<typeof cur> = null
+let readingChanged = false
 
 export const settingsPanel = lazyPanel(() => createSettingsPage({
   onSave: saveSettings,
   getPrefs: () => configState.prefs,
   onPrefsChange: (p) => {
+    const fontChanged = configState.prefs.defaultFont !== p.defaultFont
     configState.prefs = { ...p, recordRecent: configState.prefs.recordRecent }
+    const active = cur()
+    if (fontChanged && active && !active.reading.fontFamily) applyReading(active.reading)
     applyPaper()
     applyPrefs()
   },
@@ -42,12 +48,10 @@ export const settingsPanel = lazyPanel(() => createSettingsPage({
     configState.settings.recent = recent
     configState.prefs = { ...p }
     applyPaper()
-    const t = cur()
-    if (t) {
-      t.reading = { ...reading }
-      rememberReading(t.path, t.reading)
-      applyReading(t.reading)
-    }
+    if (readingTarget && readingChanged) readingTarget.reading = { ...reading }
+    readingTarget = null
+    const active = cur()
+    if (active) applyReading(active.reading)
     applySettings()
     applyPrefs()
   },
@@ -70,12 +74,14 @@ export const settingsPanel = lazyPanel(() => createSettingsPage({
     const title = docState.docPath.split(/[\\/]/).pop()?.replace(/\.md$/i, '') || '当前笔记'
     return { path: docState.docPath, title: note?.title || title, tags: note?.tags ? [...note.tags] : [] }
   },
-  onGetReading: () => cur()?.reading ?? readingDefaults(),
+  hasDocument: () => !!readingTarget,
+  onGetReading: () => readingTarget?.reading ?? readingDefaults(),
   onSetReading: (r) => {
-    const t = cur()
+    const t = readingTarget
     if (!t) return
     t.reading = { ...r }
-    rememberReading(t.path, t.reading)
+    readingChanged = true
+    if (t !== cur()) return
     applyReading(t.reading)
     updateDocInfo()
   },
@@ -83,6 +89,10 @@ export const settingsPanel = lazyPanel(() => createSettingsPage({
 
 export async function openSettings(category?: string) {
   closeReadingPanel()
+  if (!settingsPanel.visible) {
+    readingTarget = document.getElementById('welcome')?.hidden === false ? null : cur()
+    readingChanged = false
+  }
   settingsPanel.get().show(configState.settings, category)
   requestAnimationFrame(() => editorState.v?.update())
 }
@@ -121,6 +131,10 @@ async function saveSettings(s: Settings, docTags: { path: string; tags: string[]
   }
   configState.prefs.recordRecent = !s.recent_hidden
   settingsPanel.get().commitExportPreferences()
+  if (readingTarget && readingChanged && tabs.includes(readingTarget)) {
+    rememberReading(readingTarget.path, readingTarget.reading)
+  }
+  readingTarget = null
   savePrefs()
   if (cleared || prev.recent_hidden !== s.recent_hidden) void fillWelcomeRecent()
   settingsPanel.get().close()

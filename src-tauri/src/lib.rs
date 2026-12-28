@@ -462,7 +462,9 @@ fn trash_list() -> Vec<app::trash::TrashEntry> {
 #[tauri::command]
 fn trash_restore(id: String, state: tauri::State<AppState>) -> Result<String, String> {
     let path = app::trash::restore(&id)?;
-    grant(&state, &path)?;
+    if !path.is_empty() {
+        grant(&state, &path)?;
+    }
     Ok(path)
 }
 
@@ -1529,6 +1531,13 @@ fn list_untitled_drafts() -> Result<Vec<app::drafts::DraftInfo>, String> {
 }
 
 #[tauri::command]
+async fn trash_draft(entry: app::drafts::DraftInfo) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || app::drafts::trash_listed(&entry))
+        .await
+        .map_err(|e| format!("草稿移入回收站失败：{e}"))?
+}
+
+#[tauri::command]
 fn delete_draft(key: String) -> Result<(), String> {
     app::drafts::delete_draft(&key)
 }
@@ -1839,6 +1848,26 @@ fn save_settings(settings: Settings) -> Result<(), String> {
 #[tauri::command]
 fn app_platform() -> String {
     std::env::consts::OS.to_string()
+}
+
+/// 仅在打开字体管理时查询。返回字体家族和系统本地化名称，不读取字体文件。
+#[tauri::command]
+fn installed_font_families() -> Result<Vec<(String, String)>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let mtm = objc2::MainThreadMarker::new().ok_or("无法在当前线程读取字体列表")?;
+        let manager = objc2_app_kit::NSFontManager::sharedFontManager(mtm);
+        let families = manager.availableFontFamilies();
+        Ok(families
+            .iter()
+            .map(|name| {
+                let label = manager.localizedNameForFamily_face(&name, None);
+                (name.to_string(), label.to_string())
+            })
+            .collect())
+    }
+    #[cfg(not(target_os = "macos"))]
+    Ok(Vec::new())
 }
 
 /// 前端说"关闭前确认的监听已经挂上了"。
@@ -2247,6 +2276,7 @@ pub fn run() {
             read_draft,
             preserve_draft,
             list_untitled_drafts,
+            trash_draft,
             delete_draft,
             search_notes,
             list_folder_notes,
@@ -2262,6 +2292,7 @@ pub fn run() {
             load_settings,
             save_settings,
             app_platform,
+            installed_font_families,
             set_close_ready,
             close_main_window,
             set_read_only,
@@ -2281,6 +2312,14 @@ pub fn run() {
             // 窗口标题按系统语言显示「墨」/「Mo」（配置里的初始标题仅作占位）。
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.set_title(app_display_name());
+                #[cfg(target_os = "macos")]
+                w.with_webview(|webview| {
+                    unsafe extern "C" {
+                        fn mo_sogou(view: *mut std::ffi::c_void);
+                    }
+                    // SAFETY: Tauri 在主线程传入主窗口的 WKWebView。原生端只弱引用该视图。
+                    unsafe { mo_sogou(webview.inner()) };
+                })?;
             }
             Ok(())
         })

@@ -140,3 +140,14 @@ textarea:focus-visible,
     max-width: min(var(--reading-dock-w, 280px), 42vw);
   }
 }
+
+/* 菜单内已经有选中底色，键盘焦点收在选项内，避免贴边裁切。 */
+#ctx-menu .ctx-item:focus-visible, .menu button:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent);
+  outline: none;
+  box-shadow: inset 3px 0 var(--accent);
+}
+.menu button:focus-visible kbd { color: var(--accent); }
+.menu kbd { font-family: var(--md-font); font-size: 12px; }
+.slash-menu button { min-height: var(--mo-hit); }

@@ -28,7 +28,7 @@
   z-index: 30;
 }
 
-/* 默认可编辑细条光标（毛笔笔锋曾在表内/CJK 显成黑渍）。 */
+/* 插入点始终保留 2px 的几何宽度。笔锋只改变绘制，不移动中文候选窗口。 */
 .md-caret {
   position: absolute;
   width: 2px;
@@ -45,6 +45,25 @@
 .md-caret.steady {
   animation: none;
   opacity: 1;
+}
+
+html[data-brush="1"] .md-caret.ink-nib:not(.composing) {
+  background: transparent;
+}
+
+html[data-brush="1"] .md-caret.ink-nib:not(.composing)::before {
+  content: "";
+  position: absolute;
+  inset: 0 -.5px;
+  background: linear-gradient(var(--mo-seal) 0 9%, var(--fg) 9% 100%);
+  clip-path: polygon(9% 0, 91% 0, 84% 46%, 100% 66%, 80% 83%, 15% 100%, 23% 83%, 0 66%, 16% 46%);
+}
+
+@media (pointer: fine) {
+  html[data-brush="1"] #content .blk > :is(p, h1, h2, h3, h4, h5, h6, blockquote, ul, ol) {
+    cursor: url('./brush.svg') 3 22, text;
+  }
+  html[data-brush="1"] #content .blk :is(code, pre, td, th, .katex) { cursor: text; }
 }
 
 @keyframes md-caret-blink {

@@ -22,6 +22,8 @@ export function createSearchPanel(h: SearchPanelHandlers) {
   const el = document.createElement('div')
   el.id = 'search-panel'
   el.hidden = true
+  el.setAttribute('role', 'search')
+  el.setAttribute('aria-label', '查找与替换')
   const bar = document.createElement('div')
   bar.className = 'panel-bar'
   const input = document.createElement('input')
@@ -61,24 +63,26 @@ export function createSearchPanel(h: SearchPanelHandlers) {
   repBar.appendChild(repBtn)
   repBar.appendChild(repAllBtn)
 
-  // 上一个 / 下一个
-  const navBar = document.createElement('div')
-  navBar.className = 'panel-bar'
+  // 导航紧邻关键词。替换框保留独立的键盘操作顺序。
   const prevBtn = document.createElement('button')
-  prevBtn.textContent = '↑ 上一个'
+  prevBtn.textContent = '↑'
+  prevBtn.title = '上一个（Shift + Enter）'
+  prevBtn.setAttribute('aria-label', '上一个匹配项')
   prevBtn.className = 'panel-btn'
   prevBtn.onclick = () => h.onPrev()
   const nextBtn = document.createElement('button')
-  nextBtn.textContent = '↓ 下一个'
+  nextBtn.textContent = '↓'
+  nextBtn.title = '下一个（Enter）'
+  nextBtn.setAttribute('aria-label', '下一个匹配项')
   nextBtn.className = 'panel-btn'
   nextBtn.onclick = () => h.onNext()
-  navBar.appendChild(prevBtn)
-  navBar.appendChild(nextBtn)
+  bar.insertBefore(prevBtn, close)
+  bar.insertBefore(nextBtn, close)
   let caseSensitive = false
   let wholeWord = false
   let useRegex = false
   const flagBar = document.createElement('div')
-  flagBar.className = 'panel-bar'
+  flagBar.className = 'panel-bar search-flags'
   const flagButtons: HTMLButtonElement[] = []
   for (const [key, label] of [
     ['case', '区分大小写'],
@@ -111,15 +115,15 @@ export function createSearchPanel(h: SearchPanelHandlers) {
   const list = document.createElement('div')
   list.className = 'panel-list'
   el.appendChild(bar)
-  el.appendChild(flagBar)
   el.appendChild(repBar)
-  el.appendChild(navBar)
+  el.appendChild(flagBar)
   el.appendChild(list)
   const replaceNote = document.createElement('p')
   replaceNote.id = 'search-replace-note'
   replaceNote.className = 'settings-note'
-  replaceNote.textContent = '只查这一篇。侧栏「筛文件」按文件名。全部替换是一步，撤销可以一起还原。'
-  el.appendChild(replaceNote)
+  replaceNote.textContent = '全部替换可一次撤销'
+  flagBar.appendChild(replaceNote)
+  repAllBtn.setAttribute('aria-describedby', replaceNote.id)
 
   let timer = 0
   input.oninput = () => {
@@ -147,6 +151,7 @@ export function createSearchPanel(h: SearchPanelHandlers) {
   let hitCount = 0
   let current: HTMLElement | undefined
 
+  let emptyMessage = ''
   function setCurrent(idx: number): void {
     current?.classList.remove('cur')
     current?.removeAttribute('aria-current')
@@ -157,7 +162,8 @@ export function createSearchPanel(h: SearchPanelHandlers) {
       current.scrollIntoView({ block: 'nearest' })
     }
     // 截断提示也占一行，但不计入命中数。
-    count.textContent = current ? `${idx + 1}/${hitCount}` : hitCount ? String(hitCount) : ''
+    count.textContent = current ? `${idx + 1}/${hitCount}` : hitCount ? String(hitCount) : emptyMessage
+    prevBtn.disabled = nextBtn.disabled = repBtn.disabled = repAllBtn.disabled = !hitCount
   }
 
   return {
@@ -174,11 +180,12 @@ export function createSearchPanel(h: SearchPanelHandlers) {
       input.select()
     },
     /** 填结果：每项是 {title, detail, onPick}。 */
-    setResults(items: { title: string; detail: string; onPick: () => void }[], total: number): void {
+    setResults(items: { title: string; detail: string; onPick: () => void }[], total: number, message = ''): void {
       clearTimeout(timer)
       list.textContent = ''
       rows.length = 0
       hitCount = total
+      emptyMessage = message
       for (const it of items) {
         const row = document.createElement('button')
         row.type = 'button'

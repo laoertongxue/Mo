@@ -4,6 +4,7 @@ import { openModal } from './modal'
 /** 回收站条目（Rust `app::trash::TrashEntry`）。 */
 export type TrashEntryInfo = {
   id: string
+  is_draft?: boolean
   original_path: string
   name: string
   deleted_at: number
@@ -41,7 +42,7 @@ export function createTrashPanel(h: TrashPanelHandlers) {
   title.id = 'trash-title'
   title.textContent = '回收站'
   const sub = document.createElement('p')
-  sub.textContent = '移入回收站的文件不参与同步；可恢复或彻底删除'
+  sub.textContent = '草稿恢复到首页，文件恢复到原目录。回收站不参与同步。'
   text.appendChild(title)
   text.appendChild(sub)
   const close = document.createElement('button')
@@ -108,7 +109,7 @@ export function createTrashPanel(h: TrashPanelHandlers) {
     if (entries.length === 0) {
       const empty = document.createElement('div')
       empty.className = 'trash-empty'
-      empty.textContent = '回收站是空的。删除当前文件后会先来到这里。'
+      empty.textContent = '回收站是空的。'
       list.appendChild(empty)
       return
     }
@@ -122,7 +123,7 @@ export function createTrashPanel(h: TrashPanelHandlers) {
       name.textContent = entry.name
       const path = document.createElement('span')
       path.className = 'trash-path'
-      path.textContent = entry.original_path
+      path.textContent = entry.is_draft ? '未保存草稿 · 可恢复为独立副本' : entry.original_path
       const meta = document.createElement('span')
       meta.className = 'trash-meta'
       meta.textContent = `${label(entry.deleted_at)} · ${trashSize(entry.size)}`
@@ -152,7 +153,7 @@ export function createTrashPanel(h: TrashPanelHandlers) {
         let error = ''
         try {
           if (remove) {
-            if (!(await askInApp(`彻底删除「${entry.name}」？文件会从墨的回收站消失，不能再放回。`, '彻底删除'))) return
+            if (!(await askInApp(`彻底删除「${entry.name}」？删除后无法恢复。`, '彻底删除'))) return
             if (request !== revision) return
             await h.purge(entry.id)
           } else {
@@ -171,6 +172,10 @@ export function createTrashPanel(h: TrashPanelHandlers) {
           return
         }
         if (request === revision) await load()
+        if (!remove && entry.is_draft && started === session) {
+          count.textContent = '草稿已恢复到首页的「未保存草稿」'
+          return
+        }
         if (!restored || started !== session) return
         try {
           await h.open(restored)

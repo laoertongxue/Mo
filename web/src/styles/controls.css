@@ -1,11 +1,11 @@
 /* --- 设置里的开关 / 大纲计数 / 源码模式位置 --- */
 .switch {
-  width: 30px;
-  height: 16px;
+  width: 40px;
+  height: 24px;
   border-radius: 20px;
   border: 0;
   padding: 0;
-  background: var(--border);
+  background: var(--control-border);
   position: relative;
   flex: none;
   cursor: pointer;
@@ -14,10 +14,10 @@
 .switch::after {
   content: "";
   position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
@@ -28,7 +28,7 @@
 }
 
 .switch.on::after {
-  left: 16px;
+  left: 19px;
 }
 
 .outline-count {
@@ -68,7 +68,7 @@ html[data-mode='minimal'] #srcmode {
 
 /* 多标签：标签多了横向滚动，不裁掉 */
 #topbar .tabs {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   max-width: none;
   overflow-x: auto;
@@ -105,9 +105,9 @@ html[data-mode='minimal'] #srcmode {
 }
 
 .writing-modes button {
-  height: 24px;
-  padding: 0 8px;
-  font-size: 11.5px;
+  min-height: var(--mo-hit);
+  padding: 0 9px;
+  font-size: 13px;
   color: var(--fg-dim);
   background: var(--bg);
   border: 1px solid var(--border);

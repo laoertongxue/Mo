@@ -121,7 +121,7 @@
 
 .history-row:hover,
 .history-row.on {
-  background: var(--bg);
+  background: var(--accent-soft);
 }
 
 .history-time {
@@ -261,11 +261,23 @@
   overflow: auto;
   background: var(--bg-panel);
   font-family: var(--md-mono);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.6;
   color: var(--fg-dim);
   white-space: pre;
 }
+.history-compare pre::before {
+  display: block;
+  position: sticky;
+  inset: 0 auto auto 0;
+  width: 100%;
+  padding-bottom: 6px;
+  background: var(--bg-panel);
+  color: var(--accent);
+  font: 600 12px var(--md-font);
+  content: attr(aria-label);
+}
+.history-body:has(.history-preview:not([hidden])) .history-list { max-height: 20vh; }
 
 .history-compare .same {
   color: var(--fg-faint);
@@ -274,4 +286,14 @@
 .history-compare .changed {
   color: var(--fg);
   background: color-mix(in srgb, var(--accent) 11%, transparent);
+}
+
+.history-box :is(.history-count,.history-meta,.history-foot), .trash-box :is(.trash-meta,.trash-foot) {
+  font: 12px/1.55 var(--md-font);
+  font-variant-numeric: tabular-nums;
+}
+.history-box .history-preview-text { line-height: 1.7; }
+@media (max-height: 540px) {
+  .history-box .history-head, .trash-box .trash-head { padding-block: 12px; }
+  .history-toolbar { padding-block: 6px; }
 }

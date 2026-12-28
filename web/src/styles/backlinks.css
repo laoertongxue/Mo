@@ -65,3 +65,15 @@
   white-space: nowrap;
   max-width: 100%;
 }
+.side-panel-empty button, .panel-empty button {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  color: var(--accent);
+  font: 13px var(--md-font);
+  padding: 6px 10px;
+  border-radius: var(--mo-control);
+  cursor: pointer;
+}
+.side-panel-empty button:hover, .panel-empty button:hover { background: var(--accent-soft); }
+.backlink-title { width: 100%; overflow-wrap: anywhere; }
+.backlink-line { flex: none; }

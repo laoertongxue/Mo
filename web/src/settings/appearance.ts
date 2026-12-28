@@ -1,6 +1,7 @@
 import type { SettingsPanelHandlers, SettingsPrefs } from './types'
 import { group, hintEl, rowEl, switchEl, syncReadingSelect } from './controls'
 import { papers } from './paper'
+import { createFontManager } from './font-manager'
 
 export function createAppearance(h: SettingsPanelHandlers, prefs: SettingsPrefs, markDirty: () => void) {
   const gPaper = group('界面配色')
@@ -35,7 +36,7 @@ export function createAppearance(h: SettingsPanelHandlers, prefs: SettingsPrefs,
   readBox.id = 'reading-in-appearance'
   const readNote = document.createElement('p')
   readNote.className = 'settings-note'
-  readNote.textContent = '以下排版只应用于当前文稿。'
+  readNote.textContent = '字号、行距、段距和版心只应用于当前文稿。'
   const fontSeg = document.createElement('div')
   fontSeg.className = 'reading-font-seg'
   fontSeg.setAttribute('role', 'group')
@@ -70,24 +71,11 @@ export function createAppearance(h: SettingsPanelHandlers, prefs: SettingsPrefs,
     h.onSetReading({ ...h.onGetReading(), colWidth: Number(widthSel.value) })
     paintReading()
   }
-  const faceSel = document.createElement('select')
-  faceSel.setAttribute('aria-label', '正文字体')
-  for (const [value, label] of [
-    ['', '默认字体'],
-    ['Songti SC, SimSun, serif', '宋体'],
-    ['Georgia, "Iowan Old Style", serif', 'Georgia'],
-    ['Palatino, "Palatino Linotype", serif', '帕拉提诺'],
-    ['ui-sans-serif, sans-serif', '黑体'],
-  ] as const) {
-    const o = document.createElement('option')
-    o.value = value
-    o.textContent = label
-    faceSel.appendChild(o)
-  }
-  faceSel.onchange = () => {
-    h.onSetReading({ ...h.onGetReading(), fontFamily: faceSel.value })
-    paintReading()
-  }
+  const fonts = createFontManager(prefs,
+    fontFamily => h.onSetReading({ ...h.onGetReading(), fontFamily }),
+    () => h.onPrefsChange(prefs),
+    markDirty,
+  )
   const lhSel = document.createElement('select')
   lhSel.setAttribute('aria-label', '行距')
   for (const n of [1.4, 1.6, 1.8, 2, 2.2]) {
@@ -120,14 +108,18 @@ export function createAppearance(h: SettingsPanelHandlers, prefs: SettingsPrefs,
       b.el.setAttribute('aria-pressed', on ? 'true' : 'false')
     }
     syncReadingSelect(widthSel, String(r.colWidth), `当前 ${r.colWidth}px`)
-    const face = r.fontFamily || ''
-    syncReadingSelect(faceSel, face, face ? `当前字体（${face.split(',')[0]?.trim()}）` : '当前字体')
+    const hasDocument = h.hasDocument?.() ?? true
+    fonts.paint(r, hasDocument)
+    for (const control of [widthSel, lhSel, gapSel, ...fontButtons.map(b => b.el)]) control.disabled = !hasDocument
     const lh = Number.isFinite(r.lineHeight) ? r.lineHeight : 1.8
     syncReadingSelect(lhSel, String(lh), `当前行距 ${lh}`)
     const gap = Number.isFinite(r.paraGap) ? r.paraGap : 18
     syncReadingSelect(gapSel, String(gap), `当前段距 ${gap}`)
   }
-  readBox.append(readNote, faceSel, fontSeg, lhSel, gapSel, widthSel)
+  const controls = document.createElement('div')
+  controls.className = 'reading-controls'
+  controls.append(fontSeg, lhSel, gapSel, widthSel)
+  readBox.append(fonts.fields, fonts.toggle, fonts.preview, fonts.panel, readNote, controls)
   gAppearance.appendChild(readBox)
 
   // ---- 外观 / 工作区 ----
@@ -162,5 +154,5 @@ export function createAppearance(h: SettingsPanelHandlers, prefs: SettingsPrefs,
   )
   gWorkspace.appendChild(rowEl('显示状态栏', hintEl('底部字数与模式'), statusbarSwitch))
 
-  return { gPaper, paintPaper, gAppearance, gWorkspace, sidebarSwitch, outlineSwitch, statusbarSwitch, paintReading }
+  return { gPaper, paintPaper, gAppearance, gWorkspace, sidebarSwitch, outlineSwitch, statusbarSwitch, paintReading, fonts }
 }

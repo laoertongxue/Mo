@@ -114,31 +114,38 @@
   border-left: 2px solid var(--quote);
 }
 
-#content table {
+/* 跟随所在正文、分栏或幻灯片的内宽。固定布局优先使用 col 和首行指定的列宽。 */
+#content table, .present-page table {
   width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: left;
+}
+#content table {
   margin: 0 0 22px;
-  border-collapse: collapse;
   font-size: 14.5px;
   line-height: 1.7;
 }
-
-#content th,
-#content td {
-  padding: 7px 0;
-  text-align: left;
-  border: 0;
+#content :is(th, td), .present-page :is(th, td) {
+  padding: 7px min(12px, 2%);
+  border: none;
   border-bottom: 1px solid var(--border);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  font-variant-numeric: tabular-nums;
 }
-
-#content th {
+#content th:not([align]), .present-page th:not([align]) { text-align: left; }
+#content th, .present-page th {
+  background: var(--bg-outline);
+  color: var(--fg);
   font-weight: 600;
-  color: var(--fg-dim);
 }
-
-#content th + th,
-#content td + td {
-  padding-left: 28px;
-}
+:is(#content, .present-page) thead > tr:first-child > th:first-child { border-top-left-radius: 7px; }
+:is(#content, .present-page) thead > tr:first-child > th:last-child { border-top-right-radius: 7px; }
+:is(#content, .present-page) :is(td, th) :is(code, a) { white-space: pre-wrap; overflow-wrap: anywhere; }
+:is(#content, .present-page) :is(td, th) pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 #content hr {
   height: 1px;

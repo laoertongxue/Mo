@@ -3,7 +3,7 @@ import { ui, scroller, caretEl, srcMode, content } from '../app/dom'
 import { proxy } from './instance'
 import { renderStats } from '../app/status'
 import { editorState } from './session'
-import { shortcutLabel } from '../shortcuts'
+import { hideModeHint } from '../ui/mode-hints'
 import { tid, docState } from '../documents/session'
 import { invoke } from '@tauri-apps/api/core'
 
@@ -67,6 +67,7 @@ export let typewriterMode = localStorage.getItem(TYPEWRITER_KEY) === '1'
 export let zenMode = false
 
 export function applyTypewriterChrome(): void {
+  scroller.classList.toggle('typewriter', typewriterMode)
   if (ui.statusTypewriter) {
     ui.statusTypewriter.classList.toggle('on', typewriterMode)
     ui.statusTypewriter.textContent = '打字机'
@@ -91,13 +92,39 @@ export function keepTypewriter(rect: DOMRect): void {
   if (Math.abs(scroller.scrollTop - next) > 2) scroller.scrollTop = next
 }
 
+let zenTimeout = 0
+let atBottom = false
+function showExit() {
+  const exit = document.getElementById('zen-exit')
+  if (!exit) return
+  clearTimeout(zenTimeout)
+  exit.classList.add('visible')
+  zenTimeout = window.setTimeout(() => exit.classList.remove('visible'), 2400)
+}
+
+function onZenPointer(e: PointerEvent) {
+  if (e.buttons || e.pointerType === 'touch') return
+  const near = e.clientY >= innerHeight - 64
+  if (near && !atBottom) showExit()
+  atBottom = near
+}
+
 export function applyZenChrome(): void {
+  hideModeHint()
   document.documentElement.dataset.zen = zenMode ? '1' : '0'
   if (ui.statusZen) {
     ui.statusZen.classList.toggle('on', zenMode)
     ui.statusZen.textContent = '禅'
     ui.statusZen.setAttribute('aria-pressed', zenMode ? 'true' : 'false')
-    ui.statusZen.title = zenMode ? '禅（Esc 退出）' : `禅 (${shortcutLabel('CmdOrCtrl+Shift+Enter')})`
+  }
+  clearTimeout(zenTimeout)
+  atBottom = false
+  if (zenMode) {
+    window.addEventListener('pointermove', onZenPointer, { passive: true })
+    showExit()
+  } else {
+    window.removeEventListener('pointermove', onZenPointer)
+    document.getElementById('zen-exit')?.classList.remove('visible')
   }
   requestAnimationFrame(() => editorState.v?.update())
 }
@@ -112,12 +139,18 @@ export function toggleZenMode(on?: boolean): void {
   const tab = tid()
   const index = editorState.activeBlock
   const rect = caretEl.getBoundingClientRect()
+  const restoreEditor = document.activeElement === (want ? ui.statusZen : document.getElementById('zen-exit'))
   zenMode = want
   applyZenChrome()
-  if (index >= 0 && rect.height && !typewriterMode && editorState.viewMode !== 'source') {
+  if (restoreEditor) {
+    const source = editorState.viewMode === 'source' || (editorState.viewMode === 'split' && editorState.splitLastSource)
+    ;(source ? srcMode : proxy.ta).focus({ preventScroll: true })
+  }
+  if (index >= 0 && rect.height && editorState.viewMode !== 'source') {
     requestAnimationFrame(() => {
       if (tab !== docState.curId || index !== editorState.activeBlock || zenMode !== want) return
       drawCaret()
+      if (typewriterMode) return
       const next = caretEl.getBoundingClientRect()
       if (next.height) scroller.scrollTop += next.top - rect.top
     })
@@ -156,6 +189,8 @@ export async function setReadOnly(on: boolean): Promise<void> {
     return
   }
   readOnly = on
+  const badge = document.getElementById('leave-readonly')
+  if (badge) badge.hidden = !on
   proxy.ta.readOnly = on
   srcMode.readOnly = on
   // 只读时不暴露表格列宽手柄/框选（wireTable 只读早退）；退出只读后重挂已挂载块补回接线。

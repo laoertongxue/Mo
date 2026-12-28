@@ -1,8 +1,12 @@
-/**
- * 演示模式：按一级/二级标题切成幻灯片（最小实现）。
- */
+import { openModal } from './ui/modal.ts'
 
-export type PresentSlide = { title: string; body: string; block: number }
+/** 按一、二级标题分页。长页可在正文内滚动，翻页和退出始终留在视口内。 */
+export type PresentSlide = {
+  title: string
+  body: string
+  block: number
+  render?: (target: HTMLElement) => Promise<void>
+}
 
 export type PresentView = {
   el: HTMLElement
@@ -14,21 +18,37 @@ export type PresentView = {
 export function createPresentView(): PresentView {
   const el = document.createElement('div')
   el.id = 'present-view'
+  el.setAttribute('aria-label', '演示模式')
   el.hidden = true
   el.innerHTML = `
-    <div class="present-stage" tabindex="0">
-      <p class="present-kicker"></p>
+    <div class="present-stage" tabindex="0" role="region" aria-label="演示正文">
       <h1 class="present-title"></h1>
       <div class="present-body"></div>
     </div>
     <footer class="present-foot">
-      <span class="present-idx"></span>
-      <span class="present-hint">← → 翻页 · Esc / F5 退出</span>
+      <progress aria-label="演示进度"></progress>
+      <button type="button" data-prev aria-label="上一页" title="上一页（←）">←</button>
+      <span class="present-idx" aria-live="polite" aria-atomic="true"></span>
+      <button type="button" data-next aria-label="下一页" title="下一页（→）">→</button>
+      <button type="button" class="mode-view-close" title="退出演示（Esc 或 F5）">退出演示</button>
     </footer>
   `
   document.body.appendChild(el)
   const stage = el.querySelector<HTMLElement>('.present-stage')!
-  const kicker = el.querySelector<HTMLElement>('.present-kicker')!
+  const progress = el.querySelector('progress')!
+  const prev = el.querySelector<HTMLButtonElement>('[data-prev]')!
+  const next = el.querySelector<HTMLButtonElement>('[data-next]')!
+  let dispose: (() => void) | null = null
+  function close() {
+    el.hidden = true
+    slides = []
+    body.textContent = title.textContent = ''
+    dispose?.()
+    dispose = null
+  }
+  el.querySelector<HTMLButtonElement>('.mode-view-close')!.onclick = close
+  prev.onclick = () => move(-1)
+  next.onclick = () => move(1)
   const title = el.querySelector<HTMLElement>('.present-title')!
   const body = el.querySelector<HTMLElement>('.present-body')!
   const idx = el.querySelector<HTMLElement>('.present-idx')!
@@ -38,20 +58,43 @@ export function createPresentView(): PresentView {
   function paint(): void {
     const s = slides[i]
     if (!s) return
-    kicker.textContent = slides.length > 1 ? `第 ${i + 1} / ${slides.length} 页` : ''
+    progress.max = slides.length
+    progress.value = i + 1
+    const focused = document.activeElement
+    prev.disabled = i === 0
+    next.disabled = i === slides.length - 1
+    if ((focused === prev && prev.disabled) || (focused === next && next.disabled)) stage.focus()
+    stage.scrollTop = 0
     title.textContent = s.title || '（无标题）'
-    body.textContent = s.body
+    // 每次翻页换一个容器，过期的图表或公式只能完成在已分离的旧节点上。
+    if (s.render) {
+      const page = document.createElement('div')
+      page.className = 'present-page'
+      page.setAttribute('aria-busy', 'true')
+      body.replaceChildren(page)
+      void s.render(page).catch(() => {
+        if (page.isConnected) body.textContent = s.body
+      }).finally(() => page.removeAttribute('aria-busy'))
+    } else body.textContent = s.body
     idx.textContent = `${i + 1} / ${slides.length}`
   }
 
   function move(delta: number): void {
     if (!slides.length) return
-    i = Math.max(0, Math.min(slides.length - 1, i + delta))
+    if (!slides[i + delta]) return
+    i += delta
     paint()
   }
 
   el.addEventListener('keydown', (e) => {
-    if (el.hidden) return
+    if (el.hidden || e.isComposing || e.keyCode === 229) return
+    if (e.key === 'F5') {
+      e.preventDefault()
+      e.stopPropagation()
+      close()
+      return
+    }
+    if (e.key === ' ' && e.target !== stage) return
     if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
       e.preventDefault()
       move(1)
@@ -70,6 +113,8 @@ export function createPresentView(): PresentView {
   })
 
   stage.addEventListener('click', (e) => {
+    if (!window.getSelection()?.isCollapsed || e.detail === 0) return
+    if ((e.target as Element).closest('pre,table,details,video,a')) return
     const rect = stage.getBoundingClientRect()
     if (e.clientX > rect.left + rect.width * 0.55) move(1)
     else move(-1)
@@ -84,12 +129,9 @@ export function createPresentView(): PresentView {
       i = 0
       el.hidden = false
       paint()
-      stage.focus()
+      dispose ??= openModal(el, close, stage)
     },
-    close() {
-      el.hidden = true
-      slides = []
-    },
+    close,
     get visible() {
       return !el.hidden
     },

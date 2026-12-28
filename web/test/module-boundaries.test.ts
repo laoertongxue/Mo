@@ -1,6 +1,6 @@
 // 用构建工具的 TypeScript 解析器检查真实依赖，忽略编译时类型和按需加载边。
 import assert from 'node:assert/strict'
-import { readdirSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { posix } from 'node:path'
 import { parseSync } from 'vite'
 import { sourceFile } from './sources.ts'
@@ -24,6 +24,10 @@ for (const file of files.filter((f) => f.endsWith('.ts'))) {
       continue
     const name = node.source?.value
     if (!name?.startsWith('.') || name.endsWith('.css')) continue
+    if (name.endsWith('.svg?raw')) {
+      assert.ok(existsSync(new URL(name.slice(0, -4), new URL(file, root))), 'Missing SVG: ' + name)
+      continue
+    }
     const target = posix.join(posix.dirname(file), name.endsWith('.ts') ? name : name + '.ts')
     assert.notEqual(target, 'main.ts', file + ' must not depend on startup')
     if (file.startsWith('ui/'))

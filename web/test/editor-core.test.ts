@@ -51,7 +51,10 @@ const exporterTs = read('../src/exporter.ts')
 assert.ok(/sanitizeHtmlDocument\(html\)/.test(exporterTs), 'printHtml must sanitize before writing iframe')
 const postTs = read('../src/render-post.ts')
 assert.ok(/if \(src\) \{/.test(postTs), 'enhanceWikilinks must treat empty/missing src as no source')
-assert.ok(/querySelectorAll\('table'\)\]\.forEach\(\(table, ti\)/.test(postTs), 'export table widths must cover every table in block')
+assert.ok(/applyTableWidths\(el, src\)/.test(postTs), 'export shares the editor column layout')
+const tableDom = read('../src/table-dom.ts')
+assert.ok(tableDom.includes("el.querySelectorAll('table')") && tableDom.includes('tableColWidths(src, ti)'),
+  'export table widths must cover every table in block')
 
 // ---- main.ts 关键接线守卫 ----
 const replaceAllFn = functionSource('editor/search', 'replaceAll')

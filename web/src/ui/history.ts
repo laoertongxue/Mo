@@ -70,7 +70,8 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
   const capture = document.createElement('button')
   capture.type = 'button'
   capture.className = 'history-action'
-  capture.textContent = '保存当前版本'
+  capture.textContent = '留存磁盘版本'
+  capture.title = '记录文件上次保存的内容，不包含未保存的修改'
   const refresh = document.createElement('button')
   refresh.type = 'button'
   refresh.className = 'history-action ghost'
@@ -85,6 +86,8 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
   bin.onclick = () => {
     trashMode = !trashMode
     bin.textContent = trashMode ? '返回版本列表' : '版本回收站'
+    capture.hidden = trashMode
+    footNote.textContent = trashMode ? '放回后可在版本列表中查看，不会修改文稿' : defaultNote
     void load()
   }
   toolbar.appendChild(capture)
@@ -125,6 +128,8 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
   compare.hidden = true
   const compareLeft = document.createElement('pre')
   const compareRight = document.createElement('pre')
+  compareLeft.setAttribute('aria-label', '历史版本')
+  compareRight.setAttribute('aria-label', '当前文稿')
   compare.appendChild(compareLeft)
   compare.appendChild(compareRight)
   for (const [a, b] of [
@@ -133,6 +138,8 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
   ]) {
     a.onscroll = () => {
       if (b.scrollTop !== a.scrollTop) b.scrollTop = a.scrollTop
+      // 一边有更长的行时，另一边触底不能把正在拖动的一边拉回去。
+      if (a.scrollLeft !== b.scrollLeft && a.scrollLeft <= b.scrollWidth - b.clientWidth) b.scrollLeft = a.scrollLeft
     }
   }
   preview.appendChild(previewHead)
@@ -144,7 +151,9 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
   const foot = document.createElement('div')
   foot.className = 'history-foot'
   const footNote = document.createElement('span')
-  footNote.textContent = '版本只在本机 · 保留策略见设置'
+  const defaultNote = '版本仅保存在本机。留存磁盘版本不包含未保存的修改。'
+  footNote.textContent = defaultNote
+  footNote.setAttribute('role', 'status')
   foot.appendChild(footNote)
 
   box.appendChild(head)
@@ -156,6 +165,20 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
   let path = ''
   let versions: HistoryVersionInfo[] = []
   let previewId = ''
+  let generation = 0
+  let comparison = 0
+
+  function clearPreview() {
+    comparison++
+    preview.hidden = compare.hidden = true
+    previewId = ''
+    previewText.textContent = ''
+    compareLeft.replaceChildren()
+    compareRight.replaceChildren()
+    previewRestore.onclick = null
+    previewRestore.disabled = previewCompare.disabled = true
+    list.querySelector('.on')?.classList.remove('on')
+  }
 
   function hide(): void {
     if (el.hidden) return
@@ -163,9 +186,10 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
     const d = dispose
     dispose = null
     d?.()
-    preview.hidden = true
-    compare.hidden = true
-    previewId = ''
+    generation++
+    clearPreview()
+    list.replaceChildren()
+    versions = []
   }
 
   function dateLabel(ts: number): string {
@@ -179,7 +203,7 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
     })
   }
 
-  function render(previewTextValue = ''): void {
+  function render(): void {
     list.textContent = ''
     count.textContent = versions.length ? `${versions.length} 个版本` : ''
     if (versions.length === 0) {
@@ -187,13 +211,14 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
       empty.className = 'history-empty'
       empty.textContent = trashMode
         ? '回收站里没有版本。删掉的版本会留在这里，可以放回。'
-        : '还没有版本。保存一次当前文件后，下一次保存前会自动留一版。'
+        : '还没有历史版本。下次保存时会保留上一版，也可以现在留存磁盘版本。'
       list.appendChild(empty)
       return
     }
     for (const v of versions) {
       const row = document.createElement('div')
       row.className = 'history-row'
+      row.dataset.version = v.id
       if (v.id === previewId) row.classList.add('on')
       const when = document.createElement('span')
       when.className = 'history-time'
@@ -220,7 +245,7 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
       const del = document.createElement('button')
       del.type = 'button'
       del.textContent = trashMode ? '放回' : '删除'
-      del.className = 'danger'
+      if (!trashMode) del.className = 'danger'
       del.onclick = (e) => {
         e.stopPropagation()
         if (trashMode) void putBack(v.id)
@@ -235,15 +260,22 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
       row.onclick = () => void openPreview(v.id)
       list.appendChild(row)
     }
-    if (previewTextValue) previewText.textContent = previewTextValue
   }
 
   async function load(): Promise<void> {
-    if (!path) return
+    if (!path || el.hidden) return
+    const request = ++generation
+    clearPreview()
+    list.replaceChildren()
+    count.textContent = '正在读取…'
     try {
-      versions = trashMode ? await h.trashed(path) : await h.list(path)
+      const rows = trashMode ? await h.trashed(path) : await h.list(path)
+      if (generation !== request) return
+      versions = rows
       render()
     } catch (e) {
+      if (generation !== request) return
+      count.textContent = ''
       versions = []
       list.textContent = ''
       const err = document.createElement('div')
@@ -254,23 +286,30 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
   }
 
   async function openPreview(id: string): Promise<void> {
+    clearPreview()
+    const request = comparison
+    const row = [...list.children].find(e => (e as HTMLElement).dataset.version === id)
+    row?.classList.add('on')
     try {
       previewId = id
       preview.hidden = false
       previewText.hidden = false
       compare.hidden = true
-      previewTitle.textContent = '历史版本预览'
+      previewTitle.textContent = '正在读取版本…'
       const text = await h.read(path, id)
-      if (previewId !== id) return
+      if (previewId !== id || comparison !== request) return
+      previewTitle.textContent = '历史版本预览'
       previewText.textContent = text
+      previewText.scrollTop = 0
+      previewRestore.disabled = previewCompare.disabled = false
       previewRestore.onclick = () => void restoreVersion(id)
-      render()
     } catch (e) {
-      footNote.textContent = `读取版本失败：${String(e)}`
+      if (previewId !== id || comparison !== request) return
+      previewTitle.textContent = '版本暂时不可用'
+      previewText.textContent = `读取版本失败：${String(e)}`
     }
   }
 
-  let comparison = 0
   async function compareVersion(id: string): Promise<void> {
     const gen = ++comparison
     try {
@@ -301,54 +340,66 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
       previewTitle.textContent = '历史 −' + removed + ' 行  /  当前 +' + added + ' 行'
       append()
     } catch (e) {
+      if (previewId !== id || gen !== comparison) return
       footNote.textContent = `对比失败：${String(e)}`
     }
   }
 
   async function restoreVersion(id: string): Promise<void> {
+    const request = generation
     if (!(await askInApp('恢复这个版本？当前内容会变成未保存修改，可以撤销。', '恢复'))) return
+    if (generation !== request) return
     try {
       await h.restore(path, id)
+      if (generation !== request) return
       footNote.textContent = '恢复的版本还没有写入文件'
       preview.hidden = true
       previewId = ''
       await load()
     } catch (e) {
-      footNote.textContent = `恢复失败：${String(e)}`
+      if (generation === request) footNote.textContent = `恢复失败：${String(e)}`
     }
   }
 
   async function removeVersion(id: string): Promise<void> {
+    const request = generation
     const ok = await askInApp('把这个版本移入版本回收站？文件还在，可以再放回。', '移入回收站')
-    if (!ok) return
+    if (!ok || generation !== request) return
     try {
       await h.remove(path, id)
-      if (previewId === id) preview.hidden = true
-      await load()
+      if (generation !== request) return
       footNote.textContent = '已移入版本回收站'
+      await load()
     } catch (e) {
-      footNote.textContent = `删除失败：${String(e)}`
+      if (generation === request) footNote.textContent = `删除失败：${String(e)}`
     }
   }
 
   async function putBack(id: string): Promise<void> {
+    const request = generation
     try {
       await h.untrash(path, id)
-      await load()
+      if (generation !== request) return
       footNote.textContent = '已放回版本列表'
+      await load()
     } catch (e) {
-      footNote.textContent = `放回失败：${String(e)}`
+      if (generation === request) footNote.textContent = `放回失败：${String(e)}`
     }
   }
 
   capture.onclick = async () => {
-    if (!path) return
+    if (!path || capture.disabled) return
+    const request = generation
+    capture.disabled = true
     try {
       await h.capture(path)
+      if (generation !== request) return
+      footNote.textContent = '已留存磁盘版本'
       await load()
-      footNote.textContent = '已保存当前版本'
     } catch (e) {
-      footNote.textContent = `保存版本失败：${String(e)}`
+      if (generation === request) footNote.textContent = `保存版本失败：${String(e)}`
+    } finally {
+      capture.disabled = false
     }
   }
   refresh.onclick = () => void load()
@@ -356,10 +407,9 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
     if (previewId) void compareVersion(previewId)
   }
   previewClose.onclick = () => {
-    preview.hidden = true
-    compare.hidden = true
-    previewId = ''
-    render()
+    const trigger = list.querySelector<HTMLButtonElement>('.history-row.on button')
+    clearPreview()
+    trigger?.focus({ preventScroll: true })
   }
   el.onclick = (e) => {
     if (e.target === el) hide()
@@ -370,8 +420,10 @@ export function createHistoryPanel(h: HistoryPanelHandlers) {
     show(docPath: string, label: string): void {
       path = docPath
       sub.textContent = label
-      preview.hidden = true
-      previewId = ''
+      trashMode = false
+      capture.hidden = false
+      bin.textContent = '版本回收站'
+      footNote.textContent = defaultNote
       el.hidden = false
       if (!dispose) dispose = openModal(el, hide)
       void load()

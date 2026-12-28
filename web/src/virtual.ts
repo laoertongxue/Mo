@@ -229,86 +229,19 @@ const TABLE_MARGIN = 22
 const HTML_FONT = 15
 const HTML_LINE_H = HTML_FONT * 1.5
 
-/**
- * 按内容比例估每列可容纳的字符数（复刻 Chrome auto table layout 的列宽分配）：
- * - 各列 max-content 之和 ≤ 表宽：剩余宽按 max-content 占比分给每列；
- * - 放不下：从 min-content（1 个汉字 + 内边距）起，按 (max-min) 占比压缩。
- * 旧后端没有 table_col_chars 时退回等宽列。
- */
+// 与正文的 table-layout: fixed 及 padding-inline: min(12px, 2%) 保持一致。
 function tableColumnCpl(b: BlockMeta, cols: number, colW: number): number[] {
-  const equal = Math.max(4, (colW / cols - (28 * (cols - 1)) / cols) / TABLE_FONT)
-  const padOf = (i: number) => (i === 0 ? 0 : 28)
-  const given = b.table_col_widths && b.table_col_widths.length === cols ? b.table_col_widths : null
-  // 实际列宽（mo-cols / colgroup）优先：指定列用给定值（>0）；auto 列按内容比例分剩余宽。
-  if (given && given.every((w) => w > 0)) {
-    const sum = given.reduce((a, v) => a + v, 0)
-    // table-layout:fixed + width:100%：指定宽度之和 != 表宽时 Chrome 按比例缩放/分配多余宽。
-    const widths = sum > 0 && Math.abs(sum - colW) > 0.5 ? given.map((v) => (v / sum) * colW) : given
-    return widths.map((w, i) => Math.max(1, (w - padOf(i)) / TABLE_FONT))
-  }
-  const colChars = b.table_col_chars
-  if (!colChars || colChars.length !== cols) {
-    if (given) {
-      const known = given.map((w) => (w > 0 ? w : 0))
-      const sumKnown = known.reduce((a, v) => a + v, 0)
-      const unknown = known.filter((w) => w === 0).length
-      const rest = Math.max(0, colW - sumKnown)
-      return known.map((w, i) => {
-        const outer = w > 0 ? (sumKnown > colW ? (w / sumKnown) * colW : w) : unknown > 0 ? rest / unknown : 0
-        return Math.max(1, (outer - padOf(i)) / TABLE_FONT)
-      })
-    }
-    return Array.from({ length: cols }, () => equal)
-  }
-  const rows = b.table_rows ?? 0
-  const rowChars = b.table_row_chars ?? []
-  const rowBreaks = b.table_row_breaks ?? []
-  // max-content 取列内最宽的一行：带 <br> 的单元格最宽行 ≈ 总字符 / 行数（有普通单元格时不缩）。
-  const maxChars = colChars.map((max) => {
-    let hasPlain = false
-    let brPeak = 0
-    for (let r = 0; r < rows && r < rowChars.length; r++) {
-      if (rowChars[r] !== max || max <= 0) continue
-      const br = rowBreaks[r] ?? 0
-      if (br > 0) brPeak = Math.max(brPeak, Math.ceil(max / (br + 1)))
-      else hasPlain = true
-    }
-    return !hasPlain && brPeak > 0 ? brPeak : Math.max(0, max)
+  const given = b.table_col_widths?.length === cols ? b.table_col_widths : []
+  const sum = given.reduce((total, w) => total + Math.max(0, w), 0)
+  const free = cols - given.filter(w => w > 0).length
+  // 无指定宽度时平分整表；指定部分列后，其余列平分剩余空间。
+  const auto = free ? Math.max(0, colW - sum) / free : 0
+  const scale = !free && sum > 0 ? Math.max(1, colW / sum) : 1
+  const pad = 2 * Math.min(12, colW * .02)
+  return Array.from({ length: cols }, (_, i) => {
+    const width = given[i] > 0 ? given[i] * scale : auto
+    return Math.max(1, Math.floor((width - pad) / TABLE_FONT))
   })
-  const maxOuter = maxChars.map((n, i) => n * TABLE_FONT + padOf(i))
-  const minOuter = colChars.map((n, i) => (n > 0 ? TABLE_FONT : 0) + padOf(i))
-  const sumMax = maxOuter.reduce((a, v) => a + v, 0)
-  const sumMin = minOuter.reduce((a, v) => a + v, 0)
-  let widths: number[]
-  if (sumMax <= colW) {
-    widths = maxOuter.map((v) => (sumMax > 0 ? v + ((colW - sumMax) * v) / sumMax : colW / cols))
-  } else if (sumMin >= colW) {
-    widths = minOuter.map((v) => (sumMin > 0 ? (v / sumMin) * colW : colW / cols))
-  } else {
-    const room = colW - sumMin
-    const span = sumMax - sumMin
-    widths = maxOuter.map((v, i) => (span > 0 ? minOuter[i] + (room * (v - minOuter[i])) / span : colW / cols))
-  }
-  if (given) {
-    const knownSum = given.reduce((a, v) => a + (v > 0 ? v : 0), 0)
-    const unknownIdx: number[] = []
-    given.forEach((v, i) => {
-      if (!(v > 0)) unknownIdx.push(i)
-    })
-    if (unknownIdx.length === 0) {
-      widths = knownSum > colW && knownSum > 0 ? given.map((v) => (v / knownSum) * colW) : given.slice()
-    } else {
-      const rest = Math.max(0, colW - knownSum)
-      const weights = unknownIdx.map((i) => Math.max(1, maxOuter[i] ?? 0))
-      const wsum = weights.reduce((a, v) => a + v, 0)
-      const next = given.slice()
-      unknownIdx.forEach((i, k) => {
-        next[i] = wsum > 0 ? (rest * weights[k]) / wsum : rest / unknownIdx.length
-      })
-      widths = next
-    }
-  }
-  return widths.map((w, i) => Math.max(1, (w - padOf(i)) / TABLE_FONT))
 }
 
 /**
@@ -321,7 +254,7 @@ function estimateTableHeight(b: BlockMeta, m: EstimateMetrics): number {
   const rowChars = b.table_row_chars
   if (!b.table_rows || !rowChars || rowChars.length === 0) {
     const maxCell = Math.max(1, b.max_cell_chars ?? Math.max(0, b.est_chars ?? b.chars))
-    const cellCpl = Math.max(4, (colW / cols - (28 * (cols - 1)) / cols) / TABLE_FONT)
+    const cellCpl = tableColumnCpl(b, cols, colW)[0]
     const cellLines = Math.max(1, Math.ceil(maxCell / cellCpl))
     const bodyRows = Math.max(0, b.lines - 2)
     return TABLE_LINE_H + TABLE_ROW_PAD + bodyRows * (cellLines * TABLE_LINE_H + TABLE_ROW_PAD) + TABLE_MARGIN
@@ -350,7 +283,7 @@ function estimateTableHeight(b: BlockMeta, m: EstimateMetrics): number {
         if (peak >= rc && (capable < 0 || peak < (colChars[capable] ?? 0) || (peak === colChars[capable] && colCpl[i] < colCpl[capable]))) capable = i
       }
       // 都不行（比任一列峰值都长：colspan 跨列单元格）→ 按整表宽折行。
-      driverCpl = exact >= 0 ? colCpl[exact] : capable >= 0 ? colCpl[capable] : Math.max(4, (colW - 28) / TABLE_FONT)
+      driverCpl = exact >= 0 ? colCpl[exact] : capable >= 0 ? colCpl[capable] : Math.max(1, Math.floor((colW - 2 * Math.min(12, colW * .02)) / TABLE_FONT))
     }
     const lines = Math.max(1, Math.ceil(rc / driverCpl)) + br
     total += lines * TABLE_LINE_H + TABLE_ROW_PAD

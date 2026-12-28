@@ -38,6 +38,8 @@ export type SidebarTab = 'files' | 'search' | 'backlinks'
 
 /** 前端本地偏好（不进 Rust Settings；存在 localStorage，换机器不迁移）。 */
 export type SettingsPrefs = {
+  favoriteFonts?: string[]
+  defaultFont: string
   paper: import('./paper').Paper
   mode: WindowMode
   colWidth: number
@@ -57,13 +59,14 @@ export type SettingsPrefs = {
   showStatusbar: boolean
   /** 光标离开行内标记后收起。默认开。 */
   foldMarks: boolean
+  brushCursor: boolean
 }
 
 /** 阅读排版是**当前文档**的视图状态，不进全局设置。 */
 export type ReadingView = {
   fontSize: number
   colWidth: number
-  fontFamily: string
+  fontFamily: string // 空字符串跟随全局，否则固定使用这一篇的字体。
   lineHeight: number
   paraGap: number
 }
@@ -88,11 +91,14 @@ export type SettingsPanelHandlers = {
   /** 当前已打开且有路径的笔记标签；无路径时返回 null。 */
   onGetDocTags: () => { path: string; title: string; tags: string[] } | null
   onGetReading: () => ReadingView
+  hasDocument?: () => boolean
   onSetReading: (r: ReadingView) => void
 }
 
 /** 阅读设置独立浮层：只作用于当前文档，不进入应用设置。 */
 export type ReadingPopoverHandlers = {
+  getFavoriteFonts?: () => string[] | undefined
+  getDefaultFont?: () => string
   getReading: () => ReadingView
   getDefaults: () => ReadingView
   getLabel: () => string

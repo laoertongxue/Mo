@@ -1,4 +1,5 @@
 import { lazyPanel } from '../ui/lazy-panel'
+import { fillWelcomeRecent } from '../app/actions'
 import {
   gotoTab,
   closeTab,
@@ -36,7 +37,11 @@ export const historyPanel = lazyPanel(() => createHistoryPanel({
 
 export const trashPanel = lazyPanel(() => createTrashPanel({
   list: () => invoke<TrashEntryInfo[]>('trash_list'),
-  restore: (id) => invoke<string>('trash_restore', { id }),
+  restore: async (id) => {
+    const path = await invoke<string>('trash_restore', { id })
+    if (!path) await fillWelcomeRecent()
+    return path
+  },
   purge: (id) => invoke('trash_purge', { id }),
   open: (path) => openDoc(path, true).then(() => undefined),
 }))

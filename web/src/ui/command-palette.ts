@@ -4,6 +4,8 @@ export type CommandItem = {
   id: string
   label: string
   hint?: string
+  /** 路径仍用于搜索和悬停，行尾只显示具有区分度的目录。 */
+  filePath?: string
   group: string
   run: () => void
 }
@@ -113,10 +115,13 @@ export function createCommandPalette(initialCommands: CommandItem[]) {
       }
       const label = document.createElement('span')
       label.textContent = item.label
+      label.title = item.label
       row.appendChild(label)
       if (item.hint) {
         const hint = document.createElement('kbd')
-        hint.textContent = item.hint
+        const folders = item.filePath?.split(/[\\/]/).filter(Boolean).slice(0, -1)
+        hint.textContent = folders?.length ? folders.slice(-2).join(' / ') : item.hint
+        hint.title = item.hint
         row.appendChild(hint)
       }
       row.onclick = () => run(item)
@@ -165,6 +170,10 @@ export function createCommandPalette(initialCommands: CommandItem[]) {
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
       move(-1)
+    } else if (e.key === 'PageDown' || e.key === 'PageUp') {
+      e.preventDefault()
+      const visible = Math.max(1, Math.floor(list.clientHeight / (list.querySelector('.command-row')?.clientHeight || 36)) - 1)
+      move(e.key === 'PageDown' ? visible : -visible)
     } else if (e.key === 'Enter') {
       e.preventDefault()
       const item = filtered[active]

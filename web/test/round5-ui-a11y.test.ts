@@ -19,7 +19,8 @@ function between(src: string, a: string, b: string): string {
 }
 
 // 1. 设置页「打开回收站」走 abandon：释放 #app.inert 并归还焦点
-const trashOpen = between(ui, "openTrash.textContent = '打开回收站…'", "section.appendChild(rowEl('文件回收站'")
+const trashOpen = between(ui, "openTrash.textContent = '打开回收站…'", "section.appendChild(rowEl('回收站'")
+assert.match(ui, /rowEl\('回收站', hintEl\('[^']*文件和草稿'\), openTrash\)/)
 assert.ok(/abandon\(\)/.test(trashOpen) && /h\.onOpenTrash\(\)/.test(trashOpen), 'trash entry must abandon settings (release inert)')
 
 // 2. 打印分页选择器使用真实类名
@@ -51,7 +52,7 @@ const readingPaint = between(ui, 'function paintReading(): void {', 'readBox.app
 assert.ok(/aria-pressed/.test(readingPaint), 'settings reading font buttons need aria-pressed')
 const popoverPaint = between(ui, 'function paint(): void {\n    docked = h.isDocked()', 'widthSel.value = String(reading.colWidth)')
 assert.ok(/aria-pressed/.test(popoverPaint), 'reading popover font buttons need aria-pressed')
-for (const label of ['版心宽度', '正文字体', '行距', '段间距']) {
+for (const label of ['版心宽度', '全局默认字体', '当前文稿字体', '行距', '段间距']) {
   assert.ok(ui.includes(`setAttribute('aria-label', '${label}')`), `settings reading select missing aria-label: ${label}`)
 }
 

@@ -5,7 +5,7 @@
  * 导出舞台只是克隆 HTML，不经过 onMount，所以要在生成舞台后显式跑一遍。
  */
 import { foldEqIn, inlineOccurrences, dataSrcRange } from './eq-fold.ts'
-import { tableColWidths } from './markup-edit.ts'
+import { applyTableWidths } from './table-dom.ts'
 
 export type ExportTocItem = { level: number; text: string }
 
@@ -124,29 +124,6 @@ export type FinalizeExportOptions = {
   toc?: ExportTocItem[]
 }
 
-/** 导出台里的表格也要套上编辑器拖出来的列宽（Markdown 表靠 `mo-cols` 注释，HTML 表靠 colgroup）。 */
-function applyExportTableWidths(el: HTMLElement, src: string): void {
-  ;[...el.querySelectorAll('table')].forEach((table, ti) => {
-    const widths = tableColWidths(src, ti)
-    if (!widths.length) return
-    table.style.tableLayout = 'fixed'
-    const cols = table.querySelectorAll('colgroup col')
-    if (cols.length) {
-      cols.forEach((colEl, i) => {
-        const w = widths[i]
-        if (w && colEl instanceof HTMLElement) colEl.style.width = `${w}px`
-      })
-      return
-    }
-    table.querySelectorAll('tr').forEach((tr) => {
-      ;[...tr.children].forEach((cell, i) => {
-        const w = widths[i]
-        if (w && cell instanceof HTMLElement) cell.style.width = `${w}px`
-      })
-    })
-  })
-}
-
 /** 导出/打印/PNG 舞台的统一后处理。幂等：重复调用不会二次包 mark/anchor。 */
 export function finalizeExportStage(stage: HTMLElement, opts: FinalizeExportOptions = {}): void {
   // [[toc]] 必须先替换：先跑双链会把 [[toc]] 变成 data-wiki="toc" 的锚点，目录就认不出来了。
@@ -156,6 +133,6 @@ export function finalizeExportStage(stage: HTMLElement, opts: FinalizeExportOpti
     const src = opts.sources?.[Number.isFinite(i) ? i : k] ?? null
     enhanceWikilinks(el, src ?? '')
     foldEqIn(el, src ?? '')
-    if (src) applyExportTableWidths(el, src)
+    if (src && el.querySelector('table')) applyTableWidths(el, src)
   })
 }

@@ -4,9 +4,11 @@
 
 ## 版本与发布
 
-当前开发版本为 **0.5.0-beta.3**。应用版本同时记录在 package.json、package-lock.json、src-tauri/Cargo.toml、src-tauri/Cargo.lock 和 src-tauri/tauri.conf.json。推送版本标签前请确保五处一致。
+当前正式版本为 **0.5.0**。应用版本同时记录在 package.json、package-lock.json、src-tauri/Cargo.toml、src-tauri/Cargo.lock 和 src-tauri/tauri.conf.json。推送版本标签前请确保五处一致。
 
-发布标签采用 v 加完整版本号。带连字符的预发布标签生成 GitHub Pre-release，保留稳定版的 Latest 指向。操作前将说明写入 `docs/releases/<标签>.md`。工作流校验六个安装包并生成 SHA256SUMS.txt，签名状态随构建结果写入发布页。仅推送 main 会触发 CI。
+发布标签采用 v 加完整版本号。带连字符的预发布标签生成 GitHub Pre-release，保留稳定版的 Latest 指向。操作前将说明写入 `docs/releases/<标签>.md`。工作流校验六个安装包并生成 SHA256SUMS.txt，签名状态随构建结果写入发布页。推送 main 和标签均会触发 CI。发布工作流在标签推送时创建 Release，正式标签会更新 Latest。
+
+本版标签为 `v0.5.0`。[版本说明](releases/v0.5.0.md)与[使用指南](guide.md)随源码发布。macOS 分别构建 Apple Silicon 和 Intel 磁盘映像。Windows 生成 MSI 和自定义 NSIS 两种安装器。Linux 生成 DEB 与 AppImage。
 
 ## 快速开始
 
@@ -75,7 +77,7 @@ web/src/            前端入口与可复用的文本、渲染和排版算法
   styles/           按功能拆分的样式
   diagnostics/      自检与性能统计
 web/test/           前端单元测试
-docs/               截图、当前问题清单（2026-12-16）、历史归档、审查原文与调整方案
-scripts/            本地打包辅助脚本
+docs/               使用指南、示例文稿、截图、版本说明与历史验收资料
+scripts/            图标生成、构建验证与本地打包脚本
 .github/workflows/  CI（三平台测试 / 打包）+ Release 发布
 ```

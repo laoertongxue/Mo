@@ -10,6 +10,7 @@ import { applySettings, openSettings } from '../settings/controller'
 import { configState, initLibraryLayout } from '../settings/preferences'
 import { invoke } from '@tauri-apps/api/core'
 import type { Settings } from '../ui'
+import { observeTabStrip } from '../ui/tabs'
 import { applyRevealPhrase } from './help'
 import { isMac } from '../shortcuts'
 import { resolveStartupSource } from '../shell-flow'
@@ -368,6 +369,7 @@ export async function main() {
   // 只在启动时量一次的话，滚动容器的 padding 会比顶栏矮一截（实测 53 vs 71）：
   // 文档顶部被顶栏盖住，顶部那一条还点不到（右键菜单弹不出来、Ctrl+1 不生效都是它引起的）。
   new ResizeObserver(() => syncTopbarHeight()).observe(document.querySelector<HTMLElement>('#topbar')!)
+  observeTabStrip(document.getElementById('tabs')!)
   // 应用已运行时再双击 .md → 单实例插件 → Rust 发事件 → 这里打开。
   void listenOpenRequests()
   void listenClose()

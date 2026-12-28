@@ -10,6 +10,7 @@ import {
   READING_DOCK_MIN,
 } from './reading'
 import { createReadingPopover } from '../ui'
+import { configState } from './preferences'
 import { cur } from '../documents/session'
 import { updateDocInfo } from '../app/status'
 import { editorState } from '../editor/session'
@@ -26,6 +27,8 @@ let readingDockWidth = 332
 export let readingDocked = false
 
 export const readingPanel = lazyPanel(() => createReadingPopover({
+  getFavoriteFonts: () => configState.prefs.favoriteFonts,
+  getDefaultFont: () => configState.prefs.defaultFont,
   getReading: () => cur()?.reading ?? readingDefaults(),
   getDefaults: readingDefaults,
   getLabel: docLabel,

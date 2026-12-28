@@ -6,7 +6,7 @@
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  padding: clamp(36px, 8vh, 92px) 24px 32px;
+  padding: clamp(36px, 5vh, 68px) 24px 28px;
   background: var(--bg);
 }
 
@@ -20,26 +20,43 @@ html[data-view="wysiwyg"] #workarea:has(#welcome:not([hidden])) + #statusbar .st
   flex: none;
   width: min(360px, 100%);
   margin: auto;
-  padding-bottom: min(8vh, 80px);
+  padding-bottom: min(5vh, 60px);
 }
-.welcome-brand { text-align: center; margin-bottom: 24px; }
+.welcome-sheet:has(.welcome-recent:not(:empty)) { padding-bottom: 0; }
+.mo-mark { display: block; height: 1em; width: 1em; color: var(--fg); }
+.brand-name .mo-mark { font-size: 26px; }
+.welcome-brand { text-align: center; margin-bottom: 24px; user-select: none; }
+.welcome-brand > * { pointer-events: none; }
 .welcome-brand h1 {
   margin: 0;
-  font: 600 40px/1.25 var(--md-serif);
+  font: 600 54px/1 var(--md-serif);
   color: var(--fg);
 }
+.welcome-brand .mo-mark { margin-inline: auto; }
 .welcome-brand p {
-  margin: 12px 0 0;
-  font-size: 14px;
+  margin: 14px 0 0;
+  font: 15px/1.6 var(--md-serif);
+  letter-spacing: .12em;
+  text-indent: .12em;
   color: var(--fg-dim);
 }
+.mo-about { text-align: center; }
+.mo-about-name {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  font: 38px/1.1 Georgia, var(--md-serif);
+}
+.mo-about-name .mo-mark { font-size: 48px; }
+.mo-about .mo-about-motto { font: 16px/1.6 var(--md-serif); letter-spacing: .1em; color: var(--fg); }
 .welcome-sheet button { font: inherit; cursor: pointer; color: var(--fg); border: 0; background: none; }
 .welcome-sheet button:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
 .welcome-actions {
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--paper);
-  box-shadow: 0 12px 32px var(--shadow);
+  box-shadow: 0 5px 18px var(--shadow);
   overflow: hidden;
 }
 .welcome-actions button {
@@ -57,29 +74,63 @@ html[data-view="wysiwyg"] #workarea:has(#welcome:not([hidden])) + #statusbar .st
 .welcome-actions button:hover,
 .welcome-actions button:focus-visible { background: var(--accent-soft); }
 .welcome-actions kbd { font: 11px var(--md-mono); color: var(--fg-dim); }
-.welcome-recent h2 { margin: 20px 0 6px; color: var(--fg-dim); font-size: 13px; font-weight: 600; }
-.welcome-recent-row { display: flex; align-items: center; gap: 6px; }
-.welcome-recent button {
+.welcome-list-head, .welcome-recent-row, .welcome-feedback {
   display: flex;
-  width: 100%;
-  align-items: baseline;
+  align-items: center;
+  gap: 8px;
+  padding: 0 19px;
+  min-height: 36px;
+}
+.welcome-list-head {
+  margin-top: 16px;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border-soft);
+}
+.welcome-list-head h2 { margin: 0; color: var(--fg-dim); font-size: 13px; font-weight: 600; }
+.welcome-feedback { margin-top: 10px; justify-content: space-between; color: var(--fg-dim); font-size: 12px; overflow-wrap: anywhere; }
+.welcome-feedback button { flex: none; }
+.welcome-recent-row { border-radius: 7px; position: relative; }
+.welcome-recent-row:hover, .welcome-recent-row:focus-within { background: var(--pill-hover); }
+.welcome-recent-row > button:first-child, .welcome-recent > button {
+  display: flex;
+  flex: 1;
+  align-items: center;
   gap: 12px;
   min-width: 0;
-  font-size: 14px;
-  padding: 8px;
+  min-height: 36px;
+  font-size: 13px;
+  padding: 6px 0;
   border-radius: 6px;
   text-align: left;
 }
-.welcome-recent button:hover { background: var(--accent-soft); }
-.welcome-recent .welcome-recent-del {
+.welcome-recent .welcome-recent-del, .welcome-recent .welcome-clear, .welcome-feedback button {
   flex: none;
-  width: auto;
-  font-size: 13px;
-  color: var(--danger);
+  color: var(--fg-dim);
+  font-size: 12px;
+  min-height: 28px;
+  padding: 0 7px;
+  margin-right: -7px;
+  border-radius: 6px;
 }
-.welcome-recent .welcome-recent-del:hover { background: var(--alert-caution-bg); }
-.welcome-recent span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.welcome-recent small { margin-left: auto; max-width: 46%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; direction: rtl; color: var(--fg-dim); font-size: 12px; }
+.welcome-recent .welcome-clear, .welcome-feedback button { color: var(--accent); }
+.welcome-recent .welcome-recent-del { width: 28px; font: 17px/1 var(--md-font); padding: 0; }
+.welcome-recent button:disabled { opacity: .48; cursor: default; }
+.welcome-recent .welcome-clear:enabled:hover, .welcome-feedback button:hover { background: var(--accent-soft); }
+.welcome-recent .welcome-recent-del:enabled:hover { color: var(--danger); background: var(--alert-caution-bg); }
+.welcome-recent span, .welcome-recent small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.welcome-recent small { flex: none; margin-left: auto; max-width: 38%; color: var(--fg-dim); font-size: 12px; }
+@media (hover: hover) {
+  /* 操作位在文字右侧的留白处，悬停或切换焦点时名称和时间不横跳。 */
+  .welcome-recent .welcome-recent-del { position: absolute; right: -13px; margin: 0; }
+  .welcome-recent-row:not(:hover):not(:focus-within) .welcome-recent-del {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
 @media (max-height: 640px) {
   #welcome { padding: 36px 20px 18px; }
   .welcome-sheet { padding-bottom: 0; }

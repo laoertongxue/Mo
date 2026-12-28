@@ -1,4 +1,5 @@
 import type { ReadingPopoverHandlers } from '../settings/types'
+import { bodyFontCss, syncFontChoices } from '../settings/fonts'
 
 /** 当前文档的阅读排版浮层：和应用设置彻底分开。 */
 export function createReadingPopover(h: ReadingPopoverHandlers) {
@@ -100,18 +101,7 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
   const faceText = document.createElement('span')
   faceText.textContent = '正文字体'
   const fontFace = document.createElement('select')
-  for (const [value, label] of [
-    ['', '默认'],
-    ['Songti SC, SimSun, serif', '宋体'],
-    ['Georgia, "Iowan Old Style", serif', 'Georgia'],
-    ['Palatino, "Palatino Linotype", serif', '帕拉提诺'],
-    ['ui-sans-serif, sans-serif', '黑体'],
-  ] as const) {
-    const o = document.createElement('option')
-    o.value = value
-    o.textContent = label
-    fontFace.appendChild(o)
-  }
+  fontFace.setAttribute('aria-label', '正文字体')
   fontFace.onchange = () => {
     reading = { ...reading, fontFamily: fontFace.value }
     paint()
@@ -218,11 +208,12 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
       b.el.setAttribute('aria-pressed', on ? 'true' : 'false')
     }
     widthSel.value = String(reading.colWidth)
-    fontFace.value = reading.fontFamily || ''
+    const defaultFont = h.getDefaultFont?.()
+    syncFontChoices(fontFace, reading.fontFamily || '', h.getFavoriteFonts?.(), defaultFont)
     lh.value = String(reading.lineHeight || 1.8)
     gap.value = String(reading.paraGap || 18)
     previewText.style.fontSize = `${reading.fontSize}px`
-    if (reading.fontFamily) previewText.style.fontFamily = reading.fontFamily
+    previewText.style.fontFamily = bodyFontCss(reading.fontFamily, defaultFont)
     const scale = reading.colWidth === 680 ? 82 : reading.colWidth === 744 ? 90 : 100
     previewText.style.width = `${scale}%`
     previewMeta.textContent = `${reading.fontSize}px · 版心 ${reading.colWidth}px`

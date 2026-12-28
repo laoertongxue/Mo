@@ -69,6 +69,10 @@ export function wireShortcuts() {
   document.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229 || modalStack.length || textEntryFocused()) return
     if (modalLayerOpen() && !(e.key === 'F5' && presentView.visible)) return
+    if (e.repeat && (e.key === 'F8' || e.key === 'F9')) {
+      e.preventDefault()
+      return
+    }
     if (e.key === 'F5') {
       e.preventDefault()
       if (presentView.visible) closeModeViews()
@@ -235,7 +239,7 @@ export function wireShortcuts() {
     }
     if (k === 'enter' && e.shiftKey) {
       e.preventDefault()
-      toggleZenMode()
+      if (!e.repeat) toggleZenMode()
       return
     }
     if (k === ',') {

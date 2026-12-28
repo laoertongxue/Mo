@@ -27,7 +27,8 @@ const shortcuts = functionSource('app/help', 'showShortcuts')
 const uiHook = main.slice(main.indexOf("const uiShot = params.get('ui')"), main.indexOf("// ?verify=1"))
 
 // P3-05：设置里写作视图文案与状态栏一致 + 按钮有选中态/aria-pressed
-assert.ok(/状态栏右侧常驻；禅会收起书架、顶栏、大纲与状态栏/.test(settingsUi), 'writing-view hint outdated')
+assert.ok(settingsUi.includes('三种模式可同时开启') && settingsUi.includes('Esc 退出禅模式') &&
+  settingsUi.includes('bindModeHint(b, id)'), 'writing modes must explain combinations and show the same shortcut hints')
 assert.ok(/paintEditorModes/.test(settingsUi) && /getEditorModes/.test(settingsUi) && /aria-pressed/.test(settingsUi), 'settings mode buttons need paint state')
 const modeHandlers = main.slice(main.indexOf('createSettingsPage({'), main.indexOf('getEditorModes:') + 160)
 assert.ok(/getEditorModes: \(\) => \(\{ focus: focusMode, typewriter: typewriterMode, zen: zenMode \}\)/.test(modeHandlers), 'main must expose live editor modes')

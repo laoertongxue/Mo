@@ -412,6 +412,7 @@ export function openCommandPalette(filesOnly = false): void {
       group: '切换标签',
       label: tabTitle(t) + (t.dirty ? ' •' : ''),
       hint: t.path ? (filesOnly ? t.path : pathLabel(t.path)) : '未保存',
+      filePath: filesOnly ? t.path : undefined,
       run: () => void gotoTab(t.id),
     })
   }
@@ -421,8 +422,9 @@ export function openCommandPalette(filesOnly = false): void {
   const noteCommand = (note: typeof notes[number]): CommandItem => ({
     id: `note-${note.path}`,
     group: '笔记库文件',
-    label: `文件：${note.title || pathLabel(note.path)}`,
+    label: filesOnly ? note.title || pathLabel(note.path) : `文件：${note.title || pathLabel(note.path)}`,
     hint: note.path,
+    filePath: note.path,
     run: () => {
       if (library.getNotes() === notes || library.findByPath(note.path)) openShelfDoc(note.path)
       else renderStats('笔记库已更新，请重新搜索')
@@ -452,8 +454,9 @@ export function openCommandPalette(filesOnly = false): void {
       staticAndContext.push({
         id: `recent-${index}`,
         group: '最近打开',
-        label: `打开最近：${pathLabel(path)}`,
+        label: filesOnly ? pathLabel(path) : `打开最近：${pathLabel(path)}`,
         hint: path,
+        filePath: path,
         run: () => openRecentDocument(index),
       })
     })

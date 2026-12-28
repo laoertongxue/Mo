@@ -122,6 +122,9 @@ function syncInlineReveal(): boolean {
 /** 画光标，并把代理 textarea 挪到光标处（IME 候选窗的锚点）。 */
 export function drawCaret(fromRetry = false) {
   const blk = editorState.v?.nodeAt(editorState.activeBlock)
+  // 只给普通文本加笔锋，保持表格、代码、公式和选区的原始插入边界。
+  const prose = blk?.firstElementChild?.matches('p, h1, h2, h3, h4, h5, h6, blockquote, ul, ol')
+  caretEl.classList.toggle('ink-nib', !!prose || (editorState.wholeDoc && editorState.v?.metaCount() === 0))
   if (editorState.wholeDoc && editorState.v?.metaCount() === 0 && editorState.viewMode !== 'source' && !readOnly) {
     // 空文档没有可测量的块；第一行也要给光标、预编辑文字和 IME 候选框一个锚点。
     const style = getComputedStyle(content)

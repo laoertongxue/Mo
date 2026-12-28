@@ -1,4 +1,20 @@
-/* 纸白继承基础配色，主题仅覆盖颜色，切换时不改变版心和文字度量。 */
+/* 界面的墨色、纸色和小面积朱印不进入打印与导出容器。 */
+:root[data-paper="light"]:not([data-native-print]) {
+  --fg: #192422;
+  --fg-dim: #52605c;
+  --fg-faint: #606c68;
+  --bg-outline: #f6f7f5;
+  --bg-bar: #f6f7f5;
+  --border: #dfe4e1;
+  --border-soft: #eaeeeb;
+  --control-border: #c7d0cc;
+  --accent: #24584d;
+  --accent-soft: #e6f0eb;
+  --cell-outline: var(--accent);
+  --pill-hover: #edf1ef;
+  --pill: #e3eae6;
+  --chip-bg: var(--bg-outline);
+}
 :root[data-paper="warm"]:not([data-native-print]) {
   --bg: #faf5e9;
   --paper: #faf5e9;
@@ -15,6 +31,7 @@
   --control-border: #b3a58f;
   --accent: #77502c;
   --accent-soft: #f1e3c9;
+  --cell-outline: var(--accent);
   --code-bg: #f0e9db;
   --code-line: #e6dbca;
   --quote: #d5c5a9;
@@ -34,6 +51,8 @@
 }
 
 :root[data-paper="dark"]:not([data-native-print]) {
+  --mo-seal: #f4866e;
+  --mo-shade: rgb(0 6 5 / 54%);
   color-scheme: dark;
   --bg: #1b1e20;
   --paper: #1b1e20;
@@ -48,9 +67,9 @@
   --border: #41484a;
   --border-soft: #343a3c;
   --control-border: #737e80;
-  --accent: #8ad6ae;
+  --accent: #9bd4be;
   --on-accent: #13251d;
-  --accent-soft: #293f35;
+  --accent-soft: #2b403a;
   --code-bg: #252a2e;
   --code-line: #343b40;
   --quote: #54665d;
@@ -64,7 +83,7 @@
   --gold: #edbd6c;
   --danger: #ff9b92;
   --danger-muted: #f7aca3;
-  --cell-outline: #ffada6;
+  --cell-outline: var(--accent);
   --alert-note-bg: #202e32;
   --alert-tip-bg: #203029;
   --alert-important-bg: #2f283d;
@@ -133,16 +152,17 @@
   .paper-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-/* 书架收起时，正文视图只留一条工具栏。多标签仍能左右滚动。 */
-html[data-sidebar="0"][data-view="wysiwyg"] #topbar { padding-right: 198px; }
-html[data-sidebar="0"][data-view="wysiwyg"] #docbar {
-  position: absolute; top: 10px; right: 14px; z-index: 21;
+/* 收起书架后，正文、源码与分栏共用一行。新建键始终跟随标签组。 */
+html[data-sidebar="0"] #topbar { padding-right: 198px; }
+html[data-sidebar="0"] #docbar {
+  position: absolute; top: 7px; right: 14px; z-index: 21;
   min-height: 34px; padding: 0; background: transparent;
 }
-html[data-sidebar="0"][data-view="wysiwyg"] #crumb { display: none; }
-html[data-sidebar="0"][data-view="wysiwyg"] #tabs .tab:only-child:not(:hover) { background: none; }
-html[data-sidebar="0"][data-view="wysiwyg"] #tabs:has(> .tab:only-child) { flex: 0 1 auto; }
-html[data-sidebar="0"][data-view="wysiwyg"] #tabs .tab:only-child { max-width: min(340px, 40vw); }
+/* 单行模式下，34px 的动作区居中于 50px 的 macOS 标题栏。 */
+html[data-platform="macos"][data-sidebar="0"] #docbar { top: 8px; }
+html[data-sidebar="0"] #crumb { display: none; }
+html[data-sidebar="0"] #tabs .tab:only-child:not(:hover) { background: none; }
+html[data-sidebar="0"] #tabs .tab:only-child { max-width: min(340px, 40vw); }
 html[data-view="wysiwyg"] #workarea:has(#welcome:not([hidden])) + #statusbar { visibility: hidden; }
 
 #reading-in-appearance .settings-note { flex-basis: 100%; }

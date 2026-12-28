@@ -12,6 +12,7 @@ export function askText(message: string, value: string, okLabel: string): Promis
     box.setAttribute('aria-labelledby', text.id)
     const input = document.createElement('input')
     input.type = 'text'
+    input.setAttribute('aria-labelledby', text.id)
     input.value = value
     input.style.width = '100%'
     const actions = document.createElement('div')
@@ -35,8 +36,12 @@ export function askText(message: string, value: string, okLabel: string): Promis
     ok.type = 'button'
     ok.textContent = okLabel
     ok.onclick = () => finish(input.value)
+    ok.className = 'confirm-action'
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') finish(input.value)
+      if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return
+      e.preventDefault()
+      e.stopPropagation()
+      finish(input.value)
     })
     actions.append(cancel, ok)
     box.append(text, input, actions)
@@ -78,6 +83,7 @@ export function askInApp(message: string, okLabel: string): Promise<boolean> {
     ok.type = 'button'
     ok.textContent = okLabel
     ok.onclick = () => finish(true)
+    ok.className = 'confirm-action'
     actions.append(cancel, ok)
     box.append(text, actions)
     back.appendChild(box)

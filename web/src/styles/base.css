@@ -6,6 +6,12 @@
  * 默认纸白为导出的独立配色，暖纸和夜墨只覆盖界面。
  */
 :root {
+  --mo-seal: #c93e2d;
+  --mo-shade: rgb(20 30 28 / 28%);
+  --mo-radius: 14px;
+  --mo-control: 8px;
+  --mo-hit: 32px;
+  --mo-lift: 0 18px 58px rgb(19 29 26 / 14%), 0 3px 10px var(--shadow);
   --md-font-size: 16.5px;
   --md-line-h: calc(var(--md-font-size) * 1.8);
   --md-code-size: 13.5px;

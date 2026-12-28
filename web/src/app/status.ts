@@ -151,7 +151,9 @@ export function updateCrumb(): void {
     el.title = ''
     return
   }
-  el.textContent = formatCrumb(docState.docPath, configState.notesRootCanon || configState.settings.notes_root || '')
+  const folder = formatCrumb(docState.docPath, configState.notesRootCanon || configState.settings.notes_root || '')
+  const parts = folder.split(/\s*\/\s*/).filter(Boolean)
+  el.textContent = parts.length > 3 ? '… / ' + parts.slice(-2).join(' / ') : folder
   el.title = docState.docPath
 }
 

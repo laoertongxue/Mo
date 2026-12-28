@@ -1,6 +1,8 @@
 import type { ReadingView } from '../ui'
 import { layoutState, relayoutSoon } from '../app/layout'
 import { cur } from '../documents/session'
+import { bodyFontCss } from './fonts'
+import { configState } from './preferences'
 
 // --- 当前文档的阅读排版 --------------------------------------------------
 // 阅读字号/版心不是全局设置：按文件路径记住，切换标签时各自恢复。
@@ -71,8 +73,7 @@ export function applyReading(r: ReadingView, relayout = true): void {
   document.documentElement.style.setProperty('--md-col-w', `${r.colWidth}px`)
   document.documentElement.style.setProperty('--md-line-h', `calc(var(--md-font-size) * ${r.lineHeight || 1.8})`)
   document.documentElement.style.setProperty('--md-gap', `${r.paraGap || 18}px`)
-  if (r.fontFamily) document.documentElement.style.setProperty('--md-body-font', r.fontFamily)
-  else document.documentElement.style.removeProperty('--md-body-font')
+  document.documentElement.style.setProperty('--md-body-font', bodyFontCss(r.fontFamily, configState.prefs.defaultFont))
   layoutState.lastColWidth = r.colWidth
   if (relayout) relayoutSoon(80)
 }

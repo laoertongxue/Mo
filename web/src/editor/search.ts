@@ -118,12 +118,14 @@ async function runSearch(query: string, keepIndex = 0) {
         onPick: () => undefined,
       })
     }
-    searchPanel.setResults(rows, hits.length)
-    paintFindMarks()
+    searchPanel.setResults(rows, hits.length, hits.length ? '' : '无匹配')
     if (searchState.searchCur >= 0) {
       await showHit(searchState.searchCur)
     }
-    if (!stale()) searchPanel.setCurrent(searchState.searchCur)
+    if (!stale()) {
+      searchPanel.setCurrent(searchState.searchCur)
+      paintFindMarks()
+    }
   } catch (e) {
     if (stale()) return
     const msg = String(e).replace(/^Error:\s*/, '')
@@ -131,6 +133,7 @@ async function runSearch(query: string, keepIndex = 0) {
     searchState.searchBind = null
     searchState.searchCur = -1
     paintFindMarks()
+    searchPanel.setResults([], 0, msg.includes('正则无效') ? '正则无效' : '查找失败')
     if (msg.includes('表达式太慢')) reportFailure('表达式太慢，已停止')
     else if (msg.includes('正则无效')) reportFailure(msg)
     else reportFailure(`搜索失败：${msg}`)
@@ -164,10 +167,12 @@ async function selectHit(i: number) {
   if (!binding) return
   if (!valid(binding)) return runSearch(search.get().input.value)
   if (searchState.searchHits.length === 0) return
+  const b = binding
   const n = searchState.searchHits.length
   searchState.searchCur = ((i % n) + n) % n
   search.get().setCurrent(searchState.searchCur)
   await showHit(searchState.searchCur)
+  if (valid(b)) paintFindMarks()
 }
 
 /**

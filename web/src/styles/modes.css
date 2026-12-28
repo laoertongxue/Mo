@@ -44,12 +44,15 @@
   text-align: left;
   cursor: pointer;
 }
-.slash-menu button.on,
 .slash-menu button:hover {
-  background: var(--bg-outline);
+  background: var(--pill-hover);
 }
+.slash-menu button.on { background: var(--accent-soft); color: var(--accent); box-shadow: inset 3px 0 var(--accent); }
+.slash-menu button span, .slash-menu kbd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slash-menu kbd {
-  font: 11px var(--md-mono);
+  flex: none;
+  max-width: 44%;
+  font: 12px var(--md-font);
   color: var(--fg-dim);
 }
 .slash-empty {
@@ -124,6 +127,16 @@ html[data-view='wysiwyg'] #srcmode {
   display: none !important;
 }
 
+/* 文末也给光标下方留出滚动空间，不改变块坐标或导出画布。 */
+@media screen {
+  html:not([data-printing]):not([data-native-print]) #scroller.typewriter::after {
+    content: "";
+    display: block;
+    height: 55%;
+    pointer-events: none;
+  }
+}
+
 /* ---- 禅模式：藏掉 chrome，只留正文 ---- */
 html[data-zen='1'] #topbar,
 html[data-zen='1'] #sidebar,
@@ -141,19 +154,30 @@ html[data-zen='1'] #mainpane {
   width: 100%;
 }
 
-html[data-zen='1']::after {
-  content: 'Esc 退出禅模式';
-  position: fixed;
+#zen-exit {
+  display: none;
+  z-index: 50;
   left: 50%;
   bottom: 18px;
   transform: translateX(-50%);
-  z-index: 50;
-  padding: 6px 12px;
-  border-radius: 999px;
-  font-size: 12px;
   color: var(--fg-dim);
-  background: color-mix(in srgb, var(--paper) 88%, transparent);
-  border: 1px solid var(--border-soft);
+  cursor: pointer;
+  gap: 8px;
+}
+html[data-zen='1'] #zen-exit {
+  display: flex;
+  opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  opacity: 0.85;
+  transition: opacity 240ms ease, visibility 0s linear 240ms;
+}
+html[data-zen='1'] #zen-exit:is(.visible, :hover, :focus-visible) {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+html[data-zen='1'] #zen-exit:hover { color: var(--accent); }
+@media (prefers-reduced-motion: reduce) {
+  html[data-zen='1'] #zen-exit { transition: none; }
 }

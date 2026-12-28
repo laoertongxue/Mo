@@ -38,3 +38,13 @@
 #content .blk[data-index] :is(.md-mermaid:hover, .md-mermaid:focus-within, .md-mermaid-error)::after {
   visibility: visible;
 }
+#content .blk .diagram-zoom {
+  min-height: 30px;
+  padding-inline: 10px;
+  border-radius: 7px;
+}
+#content .blk .md-mermaid-error {
+  border-inline-start: 3px solid var(--danger);
+  background: var(--alert-caution-bg);
+  border-radius: 0 9px 9px 0;
+}
