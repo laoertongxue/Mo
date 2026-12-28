@@ -1,10 +1,10 @@
 # 墨 · 使用指南
 
-[返回首页](../README.md) · [0.5.0 正式版说明](releases/v0.5.0.md) · [下载与校验](https://github.com/laoertongxue/Mo/releases)
+[返回首页](../README.md) · [0.5.1 正式版说明](releases/v0.5.1.md) · [下载与校验](https://github.com/laoertongxue/Mo/releases)
 
 ## 写作窗口与设置
 
-[![简洁正文视图](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.0/docs/screenshot.png)](screenshot.png)
+[![简洁正文视图](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.1/docs/screenshot.png)](screenshot.png)
 
 初次使用时，普通文稿只显示一行顶部工具与正文，底部保留保存状态和字数。选择笔记库后可展开书架。已保存的书架与大纲偏好继续生效。收起书架时顶部仍有重新打开的按钮。窄窗口中的大纲按钮打开快速跳转。
 
@@ -14,19 +14,31 @@
 
 正文默认使用毛笔指针和细笔锋。需要标准光标时，可在「设置 → 编辑器」关闭「毛笔光标」。这项偏好只影响本机写作界面。
 
-[![设置弹窗与暖纸预览](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.0/docs/screenshots/settings.png)](screenshots/settings.png)
+[![设置弹窗与暖纸预览](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.1/docs/screenshots/settings.png)](screenshots/settings.png)
+
+### 给当前文稿选择排版
+
+打开「更多 → 外观与阅读」，在「阅读排版」里切换预设。选择预设不会改变已经选好的字体。可以接着手动调整其中一项，点「完成」保存。打开有独立排版记录的文件时，墨会恢复该篇的偏好。
+
+| 预设 | 字号 | 行高倍数 | 段距 | 版心宽度 |
+| --- | ---: | ---: | ---: | ---: |
+| 紧凑 | 15 px | 1.6 | 12 px | 640 px |
+| 日常（默认） | 16.5 px | 1.8 | 16 px | 680 px |
+| 舒展 | 18 px | 1.9 | 20 px | 744 px |
+
+「满行约几字」按版心宽度和字号估算。窗口缩窄、打开大纲或分栏后，实际能排下的字数会变化。想恢复旧版常用的排版，可以先选「日常」，再把段距改为 18、版心改为 744。
 
 ### 选择正文字体
 
-从「外观」打开「字体管理」，先选「全局默认」或「当前文稿」，再搜索字体。点星号可加入常用。文稿设置为「跟随全局」时才会随全局选择一起变化。macOS 可读取系统字体家族，Windows 与 Linux 通过预设列表检测常用字体。字体文件不随墨分发。
+从「外观」打开「字体管理」，先选「全局默认」或「当前文稿」，再搜索字体。鼠标悬停会更新样张。在搜索框按 ↓ 进入结果，用 ↑ 或 ↓ 试看，按回车选定。点星号可加入常用。按 Esc 收起字体管理，点「取消」可放弃本轮修改。文稿设置为「跟随全局」时才会随全局选择一起变化。macOS 可读取系统字体家族，Windows 与 Linux 通过预设列表检测常用字体。字体文件不随墨分发。
 
-[![全局与单篇字体选择](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.0/docs/screenshots/fonts.png)](screenshots/fonts.png)
+[![全局与单篇字体选择](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.1/docs/screenshots/fonts.png)](screenshots/fonts.png)
 
 ### 选择写作模式
 
 状态栏右侧的文字按钮可以叠加。例如，同时开启专注和打字机，当前段落保持清晰，打字时光标行尽量留在编辑区域中部。禅模式收起工具栏，按 Esc 或将鼠标移到窗口底部，点击退出提示即可恢复。
 
-[![专注与打字机同时开启](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.0/docs/screenshots/modes.png)](screenshots/modes.png)
+[![专注与打字机同时开启](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.1/docs/screenshots/modes.png)](screenshots/modes.png)
 
 ## 从 Typora 迁移
 
@@ -47,29 +59,31 @@
 - 开启系统「减弱动态效果」后，从欢迎页选择「新建文档」即可直接输入。
 - 文件名与首个一级标题相同时，PDF 和 HTML 只显示一次标题。不同名时保留文件名页眉。
 - 打印任务清单时，已完成项使用深色勾号，即使不打印背景也能辨认。
-- macOS 打印和存储为 PDF 时，短首段会尽量与小标题留在同一页。长段和媒体仍可独立分页。
+- macOS 打印和存储为 PDF 时，短首段、短列表或短引用会尽量与小标题留在同一页。长段和媒体仍可独立分页。
 
-macOS 安装包尚未公证，系统可能阻止首次打开。安装前请阅读[发布页](https://github.com/laoertongxue/Mo/releases/tag/v0.5.0)的签名说明并备份文稿。
+macOS 安装包尚未公证，系统可能阻止首次打开。安装前请阅读[发布页](https://github.com/laoertongxue/Mo/releases/tag/v0.5.1)的签名说明并备份文稿。
 
 ## 第一次使用
 
 从「打开文件」选择一个 Markdown 副本，或者从「写出第一段」进入示例。打开已有文稿后即可输入。切换到源码检查原始标记，使用分栏同时查看两种视图。文稿保存在本地，选择笔记库文件夹是可选操作。
 
-在「设置」中确认自动保存是否开启。首次写作请先给文稿命名并保存。要跨设备试用同步，请先备份并使用独立目录。启动时应用会向 GitHub 查询稳定版更新。若原来使用 Beta 版，请先保存文件、退出旧版，再按原安装方式升级。
+在「设置」中确认自动保存是否开启。首次写作请先给文稿命名并保存。要跨设备试用同步，请先备份并使用独立目录。启动时应用会向 GitHub 查询稳定版更新。升级前请保存文件并退出旧版。若启动时提示未能完成加载，可点「重新加载」重试。
 
 ## 预览和演示
 
 在命令面板里搜索「演示模式」或按 F5。一级、二级标题各开始一页，长页可在正文中滚动。表格跟随版心宽度，默认均分各列。按左右键翻页，按 Esc 或 F5 退出。
 
-[![表格和引用的演示效果](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.0/docs/screenshots/present.png)](screenshots/present.png)
+[![演示时的章节标题与等宽表格](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.1/docs/screenshots/present.png)](screenshots/present.png)
 
 ## 中文输入与交付
+
+支持自动间距的系统会为汉字与英文、数字之间留出视觉空隙。切换字体、预设或配色时，墨会保留文稿原有的空格与标点。代码块保留原始间距。需要实际插入空格或调整标点时，请使用「整理中文排版…」并预览差异。
 
 - 在普通段落的段首退格或段尾按 Delete 可以连接相邻普通段落。连续删除按完整字符处理，组合表情和组合音标不拆开。标题、列表和代码等结构块保留原有编辑规则。
 - 在「更多 → 整理中文排版…」中查看每行原文与建议。有选区时默认只处理选区；还可选择全文或当前块。暂时不处理的行可以取消勾选。预览期间文稿发生变化时需要重新预览。
 - 复制给公众号或知乎时，裸网址末尾的中文句号等标点会尽量放在链接外。若标点就是地址的一部分，请使用显式 Markdown 链接。
 
-[![中文排版对照](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.0/docs/screenshots/typography.png)](screenshots/typography.png)
+[![中文排版对照](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.1/docs/screenshots/typography.png)](screenshots/typography.png)
 
 - 拼音组字时使用输入法的候选键或空格确认，按 Esc 取消。若直接出现字母，请检查当前输入源和中英文模式，再切回正文。0.5.0 改进了 macOS 搜狗拼音快速空格选词的按键处理。若出现重复字符，请在临时文稿复现，并记录系统版本、输入法版本和操作顺序。
 - 在「导出」中选 Word 可继续改稿。DOCX 会请求保留嵌入图片的原始质量，图多时文件较大。已在 macOS WPS 验证跨页表头、中文修改、另存与重开，其他办公软件的分页可能不同。
@@ -203,7 +217,7 @@ EXE 安装器提供桌面快捷方式、关联 .md、加入右键菜单和注册
 
 在「关于墨」中查看本机版本，选择「查看版本说明与下载」可打开 GitHub 发布页。
 
-[![墨 0.5.0 的关于窗口](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.0/docs/screenshots/about.png)](screenshots/about.png)
+[![墨 0.5.1 的关于窗口](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.1/docs/screenshots/about.png)](screenshots/about.png)
 
 ## 使用限制
 

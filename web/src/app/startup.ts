@@ -315,8 +315,9 @@ export async function main() {
   syncSrcButtons()
   updateDocInfo()
   updateWelcome()
-  welcomeState.shellReady = true
   syncTopbarHeight()
+  document.getElementById('app')!.removeAttribute('aria-busy')
+  welcomeState.shellReady = true
   // 首屏先等面板与字体就绪。以实际版心宽度为准：宽屏上侧栏变化不一定改变折行。
   let lastColumnWidth = content.clientWidth
   const viewport = new ResizeObserver(() => {

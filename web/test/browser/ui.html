@@ -22,6 +22,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
 
 async function main() {
+
   {
     const { ImeGuard } = await import('/src/ime.ts')
     const ta = document.createElement('textarea')
@@ -418,6 +419,17 @@ async function main() {
   const narrow=document.createElement('div')
   narrow.style.cssText='position:fixed;inset:0;width:760px;height:480px;overflow:hidden'
   const shell=new DOMParser().parseFromString(await (await fetch('/index.html')).text(),'text/html')
+  // 首帧回归：模块迟到时，裸 HTML 中的控件也不能挤在左上角。
+  ok('stylesheet blocks first render independently of the JS entry',
+    !!shell.head.querySelector('link[rel=stylesheet][href*="style.css"]'))
+  const bootApp = shell.getElementById('app')
+  ok('toolbar, status and zen controls are hidden before scripts run',
+    bootApp?.hidden && bootApp.contains(shell.getElementById('statusbar')) && bootApp.contains(shell.getElementById('zen-exit')))
+  const mount = document.getElementById('app')
+  mount.setAttribute('aria-busy', 'true')
+  ok('startup permits measurement without painting or hit testing', mount.offsetWidth > 0 &&
+    getComputedStyle(mount).opacity === '0' && getComputedStyle(mount).pointerEvents === 'none')
+  mount.removeAttribute('aria-busy')
   const welcome=shell.querySelector('#welcome')
   welcome.hidden=false
   narrow.append(welcome)

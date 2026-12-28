@@ -136,6 +136,18 @@ async function main() {
   scroller.scrollTop = midScroll
   await settle(v, 180)
 
+  // 不能先按旧滚动位置卸载中部锚点，再等异步渲染补回。
+  const start = v.viewportBlock()
+  const existing = v.nodeAt(start)
+  scroller.style.width = '410px'
+  v.relayout()
+  ok('narrow reflow retains live anchor node immediately', existing && v.nodeAt(start) === existing && v.viewportBlock() === start)
+  await settle(v)
+  ok('anchor remains after replacements arrive', v.viewportBlock() === start && !!v.nodeAt(start))
+  scroller.style.removeProperty('width')
+  v.relayout()
+  await settle(v)
+
   // 滚到底：最后一块可见、顶端块不在 DOM
   scroller.scrollTop = scroller.scrollHeight
   scroller.dispatchEvent(new Event('scroll'))

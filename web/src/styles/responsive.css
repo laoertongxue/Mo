@@ -63,11 +63,10 @@ html[data-platform='macos'][data-sidebar='0'] #topbar { padding-left: 90px; }
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    /* 不能给原本没有动效的元素加过渡。哪怕只延后一帧，也会量到旧行高和旧可见性。 */
+    transition: none !important;
     scroll-behavior: auto !important;
   }
-  /* 首页隐藏正文时只改变可见性。即使 0.01ms 的过渡也会让 WebKit 拒绝首键焦点。 */
-  #scroller, #overlay, .md-proxy { transition-property: none !important; }
   .md-caret { animation: none !important; opacity: 1 !important; }
   .tree-chev { transition: none !important; }
 }

@@ -3,11 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="墨 Mo 为中文写作而生。在本地 Markdown 文稿中直接写作，按篇选择字体，预览中文排版，使用可组合的写作模式，导出 PDF、Word、HTML 和 PNG。" />
+    <meta name="description" content="墨 Mo 是为中文写作与排版设计的开源 Markdown 编辑器。用本地文件写作，为每篇文章选择字体与阅读排版，预览中英文间距和标点调整，导出 PDF、Word、HTML 或 PNG。" />
     <title>墨</title>
+    <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <div id="app">
+    <!-- 模块下载前也不让原始工具栏、状态栏和禅模式按钮参与首帧。 -->
+    <div id="app" hidden aria-busy="true">
       <div id="workarea">
         <aside id="sidebar" aria-label="书架">
           <div id="shelf-head" data-tauri-drag-region>
@@ -138,6 +140,10 @@
 
       <div id="ime-strip" hidden>正在输入</div>
       <button type="button" id="zen-exit" aria-label="退出禅模式" aria-keyshortcuts="Escape"><kbd>Esc</kbd> 退出禅模式</button>
+    </div>
+    <div id="startup-error" role="alert" hidden style="padding: 96px 24px; text-align: center">
+      <p>墨未能完成启动，请重新加载。</p>
+      <button type="button">重新加载</button>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

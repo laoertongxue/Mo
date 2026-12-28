@@ -64,6 +64,10 @@ export async function runWritingTests(testDocument, pagedDocument) {
   try {
     while (!welcomeState.shellReady || !cur()?.path) await wait(100)
     await wait(400)
+    ck(!document.getElementById('app').hidden && getComputedStyle(document.getElementById('app')).opacity === '1' &&
+      getComputedStyle(document.getElementById('zen-exit')).display === 'none' &&
+      document.getElementById('statusbar').getBoundingClientRect().bottom === innerHeight,
+      'ready frame shows a fully positioned shell without a false zen hint')
     const t = cur(),
       tab = t.id
     if (t.path !== testDocument) throw Error('bad path')
@@ -224,7 +228,30 @@ export async function runWritingTests(testDocument, pagedDocument) {
     fontSearch.dispatchEvent(new Event('input', { bubbles: true }))
     const family = fontManager.querySelector('[data-font="PingFang SC"]')
     ck(!!family, 'installed macOS family available by name')
+    family.focus()
+    ck(popup.querySelector('.font-sample span').style.fontFamily.includes('PingFang SC') &&
+      fontChoice.value === currentFont && cur().reading.fontFamily === currentFont &&
+      localStorage.getItem('md-reading-views') === savedReading, 'keyboard font audition only changes sample')
+    family.blur()
+    ck(popup.querySelector('.font-sample span').style.fontFamily.includes('HarmonyOS Sans SC'), 'blur restores inherited preview')
     family.click()
+    const presets = popup.querySelectorAll('.reading-presets button')
+    const params = [[15,1.6,12,640],[16.5,1.8,16,680],[18,1.9,20,744]]
+    for (const i of [0,2,1]) {
+      presets[i].click()
+      await wait(150)
+      const r = cur().reading
+      ck([r.fontSize,r.lineHeight,r.paraGap,r.colWidth].join() === params[i].join() &&
+        r.fontFamily.includes('PingFang SC') && presets[i].getAttribute('aria-pressed') === 'true' &&
+        (await read()) === currentText && localStorage.getItem('md-reading-views') === savedReading,
+        'preset retains document font, text and persisted settings ' + i)
+    }
+    const gap = popup.querySelector('.reading-controls select[aria-label="段间距"]')
+    gap.value = '0'
+    gap.dispatchEvent(new Event('change',{bubbles:true}))
+    ck(document.documentElement.style.getPropertyValue('--md-gap') === '0px' &&
+      !popup.querySelector('.reading-presets button[aria-pressed=true]'), 'zero gap survives explicit setting')
+    presets[1].click()
     ck(fontChoice.value.includes('PingFang SC') && cur().reading.fontFamily === fontChoice.value &&
       popup.querySelector('.font-sample span').style.fontFamily.includes('PingFang SC') &&
       (await read()) === currentText, 'local font preview changes no Markdown')

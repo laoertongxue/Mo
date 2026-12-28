@@ -1,6 +1,7 @@
 import type { ReadingView } from '../ui'
 import { layoutState, relayoutSoon } from '../app/layout'
 import { cur } from '../documents/session'
+import { readingPresets } from './typography'
 import { bodyFontCss } from './fonts'
 import { configState } from './preferences'
 
@@ -49,13 +50,8 @@ function saveReadingViews(): void {
 }
 
 export function readingDefaults(): ReadingView {
-  return {
-    fontSize: 16.5,
-    colWidth: 744,
-    fontFamily: '',
-    lineHeight: 1.8,
-    paraGap: 18,
-  }
+  const { fontSize, colWidth, lineHeight, paraGap } = readingPresets[1]
+  return { fontSize, colWidth, lineHeight, paraGap, fontFamily: '' }
 }
 
 export function readingForPath(path: string): ReadingView {
@@ -72,7 +68,7 @@ export function applyReading(r: ReadingView, relayout = true): void {
   document.documentElement.style.setProperty('--md-font-size', `${r.fontSize}px`)
   document.documentElement.style.setProperty('--md-col-w', `${r.colWidth}px`)
   document.documentElement.style.setProperty('--md-line-h', `calc(var(--md-font-size) * ${r.lineHeight || 1.8})`)
-  document.documentElement.style.setProperty('--md-gap', `${r.paraGap || 18}px`)
+  document.documentElement.style.setProperty('--md-gap', `${r.paraGap ?? readingPresets[1].paraGap}px`)
   document.documentElement.style.setProperty('--md-body-font', bodyFontCss(r.fontFamily, configState.prefs.defaultFont))
   layoutState.lastColWidth = r.colWidth
   if (relayout) relayoutSoon(80)

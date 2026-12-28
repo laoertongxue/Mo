@@ -37,7 +37,9 @@ html[data-view="wysiwyg"] #workarea:has(#welcome:not([hidden])) + #statusbar .st
   margin: 14px 0 0;
   font: 15px/1.6 var(--md-serif);
   letter-spacing: .12em;
-  text-indent: .12em;
+  /* 固定标语末尾的全角句号留有右侧空白，按可见字面微调中线。 */
+  text-indent: .62em;
+  text-wrap: balance;
   color: var(--fg-dim);
 }
 .mo-about { text-align: center; }
@@ -49,7 +51,7 @@ html[data-view="wysiwyg"] #workarea:has(#welcome:not([hidden])) + #statusbar .st
   font: 38px/1.1 Georgia, var(--md-serif);
 }
 .mo-about-name .mo-mark { font-size: 48px; }
-.mo-about .mo-about-motto { font: 16px/1.6 var(--md-serif); letter-spacing: .1em; color: var(--fg); }
+.mo-about .mo-about-motto { font: 16px/1.6 var(--md-serif); letter-spacing: .1em; text-indent: .6em; color: var(--fg); }
 .welcome-sheet button { font: inherit; cursor: pointer; color: var(--fg); border: 0; background: none; }
 .welcome-sheet button:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
 .welcome-actions {

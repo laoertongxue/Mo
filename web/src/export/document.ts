@@ -174,14 +174,14 @@ export async function preparePrintStage(): Promise<{ stage: HTMLElement; cleanup
 }
 
 // WebKit 的原生打印可能在两个 flow-root 之间忽略 break-after。
-// 只把标题和短首段作为一组，长段和媒体仍允许各自分页。
+// 短首段、短列表和短引用可与标题成组，长内容和媒体仍允许各自分页。
 export function groupPrintHeadings(stage: HTMLElement) {
   const pairs: [HTMLElement, HTMLElement][] = []
   for (const block of stage.querySelectorAll<HTMLElement>(':scope > .blk')) {
     if (!block.firstElementChild?.matches('h1,h2,h3,h4,h5,h6')) continue
     const next = block.nextElementSibling
     if (!(next instanceof HTMLElement) || !next.matches('.blk') ||
-        next.childElementCount !== 1 || !next.firstElementChild?.matches('p') ||
+        next.childElementCount !== 1 || !next.firstElementChild?.matches('p,ul,ol,blockquote') ||
         next.querySelector('img,svg,video,canvas') || block.offsetHeight + next.offsetHeight > 240) continue
     pairs.push([block, next])
   }

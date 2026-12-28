@@ -1,3 +1,4 @@
+import { defaultMeasure } from './typography'
 import { createFileSettings } from './files'
 import { createImageSettings } from './images'
 import type { SettingsPanelHandlers, SettingsPrefs, Settings, ReadingView } from './types'
@@ -399,7 +400,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       defaultFont: DEFAULT_BODY_FONT,
       paper: 'system',
       mode: 'minimal',
-      colWidth: 744,
+      colWidth: defaultMeasure,
       spellcheck: false,
       autoUpload: true,
       showOutline: false,

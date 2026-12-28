@@ -109,8 +109,8 @@
 }
 
 .settings-nav-label {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--ui-label);
+  font-weight: 550;
 }
 
 .settings-nav-hint {
@@ -119,8 +119,8 @@
   color: var(--fg-faint);
 }
 
-.settings-page .settings-row .hint { font-size: 12px; }
-.settings-page .settings-group-label { font-size: 13px; color: var(--accent); letter-spacing: .02em; }
+.settings-page .settings-row .hint { font-size: var(--ui-caption); }
+.settings-page .settings-group-label { font-size: var(--ui-label); color: var(--fg); letter-spacing: 0; margin-bottom: 4px; }
 .settings-page .settings-note { margin: 0; font-size: 12px; }
 .settings-content {
   flex: 1;
@@ -146,7 +146,6 @@
 
 .settings-category[data-category="export"] .settings-row { gap: 20px; padding: 14px 0; font-size: 14px; }
 .settings-category[data-category="export"] .settings-row select { width: 150px; max-width: 45%; font-size: 13px; padding: 6px 8px; }
-.settings-category[data-category="export"] .settings-group-label { font-size: 13px; letter-spacing: 0; color: var(--accent); }
 .settings-category[data-category="export"] .settings-group + .settings-group { margin-top: 26px; }
 .settings-category[data-category="export"] .settings-row .hint { font-size: 12px; margin-top: 4px; }
 .settings-category[data-category="export"] .page-help { color: var(--fg-dim); margin: 10px 0 0; font-size: 12px; line-height: 1.65; }
@@ -274,8 +273,15 @@
   border-radius: 3px;
   background: var(--accent);
 }
-.settings-page .settings-row { gap: 20px; font-size: 13px; }
-.settings-page .settings-row .hint { margin-top: 3px; line-height: 1.55; }
+.settings-page .settings-group { margin-bottom: 24px; }
+.settings-page .settings-row {
+  gap: 20px;
+  font-size: var(--ui-body);
+  border-bottom: 0;
+  padding-block: 10px;
+}
+.settings-page .settings-row > span:first-child { line-break: strict; }
+.settings-page .settings-row .hint { margin-top: 4px; line-height: 1.55; }
 .settings-page .settings-row :is(select, input:not([type="checkbox"])),
 .settings-page .settings-input-wide, .tool-help .shortcut-options select {
   height: var(--mo-hit);

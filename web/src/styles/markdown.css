@@ -28,49 +28,64 @@
 }
 
 /* --- 块样式：高度必须与 virtual.ts 的 estimateHeight 对得上 --- */
-#content p {
+/* 混排只影响字形间的距离。让源码、组字代理和数学排版保持自己的度量。 */
+:is(#content, .present-page) :is(p, li, h1, h2, h3, h4, h5, h6, th, td),
+.present-title {
+  line-break: strict;
+  text-autospace: normal;
+  overflow-wrap: anywhere;
+}
+:is(#content, .present-page) :is(code, pre, kbd, samp, .katex, .md-mermaid, .md-refdef) {
+  text-autospace: no-autospace;
+  line-break: auto;
+}
+#content :is(p, ul, ol) {
   margin: 0 0 var(--md-gap);
   font-size: var(--md-font-size);
   line-height: var(--md-line-h);
+  color: var(--md-ink);
 }
-
+/* 输入时优先稳定已经排好的行。静态交付时允许浏览器回看上行。 */
+#content .blk > p { text-wrap: stable; }
+#content .md-export-stage .blk > p { text-wrap: pretty; }
+#content strong { color: var(--fg); font-weight: 600; }
+#content :is(h1,h2,h3,h4,h5,h6) {
+  color: var(--fg);
+  font-weight: 600;
+  text-wrap: balance;
+}
 #content h1 {
-  font-size: 32px;
+  font-size: max(30px, calc(var(--md-font-size) * 1.6));
   line-height: 1.32;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  margin: 0 0 24px;
+  letter-spacing: -.012em;
+  margin: 22px 0 14px;
 }
-
+#content .blk[data-index='0'] h1 {
+  font-size: max(34px, calc(var(--md-font-size) * 1.8));
+  line-height: 1.3;
+  margin: 4px 0 20px;
+}
 #content h2 {
-  font-size: 21px;
+  font-size: max(24px, calc(var(--md-font-size) * 1.25));
   line-height: 1.4;
-  font-weight: 650;
-  margin: 22px 0 12px;
+  margin: 24px 0 10px;
 }
-
 #content h3 {
-  font-size: 18px;
+  font-size: max(19px, calc(var(--md-font-size) * 1.12));
   line-height: 1.45;
-  font-weight: 650;
-  margin: 18px 0 10px;
+  margin: 16px 0 8px;
 }
-
-#content h4,
-#content h5,
-#content h6 {
+#content :is(h4,h5,h6) {
   font-size: var(--md-font-size);
   line-height: var(--md-line-h);
-  font-weight: 650;
-  margin: 14px 0 10px;
+  margin: 17px 0 7px;
 }
+#content h5 { color: var(--md-aside); }
+#content h6 { color: var(--md-aside); font-weight: 500; }
 
 #content ul,
 #content ol {
-  margin: 0 0 var(--md-gap);
   padding-left: 22px;
-  font-size: var(--md-font-size);
-  line-height: var(--md-line-h);
 }
 
 #content li {
@@ -85,8 +100,8 @@
   line-height: var(--md-code-line-h);
   overflow-x: auto;
   background: var(--code-bg);
-  border: 1px solid var(--code-line);
-  border-radius: 8px;
+  border: 0;
+  border-radius: 10px;
 }
 
 #content code {
@@ -94,7 +109,7 @@
   font-size: 0.86em;
   padding: 1px 5px;
   background: var(--code-bg);
-  border: 1px solid var(--code-line);
+  border: 0;
   border-radius: 4px;
 }
 
@@ -107,12 +122,14 @@
 
 #content blockquote {
   margin: 0 0 22px;
-  padding: 2px 0 2px 18px;
-  color: var(--fg-dim);
+  padding: 4px 0 4px 18px;
+  color: var(--md-aside);
   font-size: 16px;
   line-height: 1.8;
-  border-left: 2px solid var(--quote);
+  border-left: 2px solid var(--accent);
 }
+#content blockquote p { color: inherit; }
+#content blockquote > p:last-child { margin-bottom: 0; }
 
 /* 跟随所在正文、分栏或幻灯片的内宽。固定布局优先使用 col 和首行指定的列宽。 */
 #content table, .present-page table {
@@ -124,6 +141,7 @@
 }
 #content table {
   margin: 0 0 22px;
+  color: var(--md-ink);
   font-size: 14.5px;
   line-height: 1.7;
 }
@@ -198,6 +216,7 @@
 
 #content .markdown-alert p {
   margin: 0;
+  color: inherit;
   font-size: 14.5px;
   line-height: 1.7;
 }

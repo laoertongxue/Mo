@@ -27,9 +27,14 @@ export function createFontManager(
   const preview = document.createElement('div')
   preview.className = 'font-sample'
   const sample = document.createElement('span')
-  sample.textContent = MO_MOTTO + ' Mo 0123'
+  sample.textContent = MO_MOTTO
+  const mixed = document.createElement('span')
+  mixed.className = 'font-mixed'
+  const code = document.createElement('code')
+  code.textContent = 'note.md'
+  mixed.append('沿河散步，写完第3章。Mo 0123　', code)
   const caption = document.createElement('small')
-  preview.append(sample, caption)
+  preview.append(sample, caption, mixed)
   const toggle = document.createElement('button')
   toggle.type = 'button'
   toggle.className = 'font-manage'
@@ -96,17 +101,27 @@ export function createFontManager(
     if (!hasDocument) face.replaceChildren(new Option('请先打开文稿', ''))
     globalTarget.setAttribute('aria-pressed', String(global))
     docTarget.setAttribute('aria-pressed', String(!global))
-    sample.style.fontFamily = bodyFontCss(selected(), base)
-    sample.style.fontSize = r.fontSize + 'px'
-    sample.style.lineHeight = String(r.lineHeight)
-    caption.textContent = global && r.fontFamily ? '全局预览 · 本篇仍使用' + fontLabel(r.fontFamily) :
-      r.fontFamily ? '仅此文稿' : hasDocument ? '跟随全局' : '全局预览'
+    preview.style.fontSize = r.fontSize + 'px'
+    preview.style.lineHeight = String(r.lineHeight)
+    showSample()
     for (const button of results.querySelectorAll<HTMLButtonElement>('[data-font]')) {
       button.setAttribute('aria-pressed', String(fontStack(button.dataset.font!) === selected()))
     }
   }
 
+  // 悬停和键盘浏览仅试排样张，不触发正文重排或写入偏好。
+  function showSample(candidate?: FontFamily) {
+    if (!reading) return
+    const family = bodyFontCss(candidate ? fontStack(candidate[0]) : selected(), defaultFont())
+    sample.style.fontFamily = mixed.style.fontFamily = family
+    caption.textContent = candidate ? '试看 · ' + candidate[1] :
+      global && reading.fontFamily ? '全局预览 · 本篇仍使用' + fontLabel(reading.fontFamily) :
+      reading.fontFamily ? '仅此文稿' : !face.disabled ? '跟随全局' : '全局预览'
+    caption.title = caption.textContent
+  }
+
   function render() {
+    showSample()
     const matches = matchingFonts(fonts, search.value, pinned())
     results.replaceChildren()
     results.scrollTop = 0
@@ -124,6 +139,8 @@ export function createFontManager(
           use.append(secondary)
         }
         use.setAttribute('aria-pressed', String(selected() === fontStack(name)))
+        use.onmouseenter = use.onfocus = () => showSample([name, label])
+        use.onmouseleave = use.onblur = () => showSample()
         use.onclick = () => choose(fontStack(name))
         const star = document.createElement('button')
         star.type = 'button'
@@ -190,6 +207,7 @@ export function createFontManager(
   function close(keepScope = false) {
     ++request
     if (!keepScope) global = false
+    showSample()
     toggle.setAttribute('aria-expanded', 'false')
     panel.hidden = true
     search.value = ''
@@ -209,7 +227,15 @@ export function createFontManager(
   search.onchange = e => e.stopPropagation()
   panel.onkeydown = e => {
     if (e.isComposing || e.keyCode === 229) return
-    if (e.key === 'Escape') {
+    const row = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-font]')
+    if (row && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault()
+      const prev = e.key === 'ArrowUp'
+      const next = prev ? row.parentElement?.previousElementSibling : row.parentElement?.nextElementSibling
+      if (!next && prev) search.focus()
+      else if (next instanceof HTMLButtonElement) next.focus()
+      else next?.querySelector<HTMLButtonElement>('[data-font]')?.focus()
+    } else if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
       close(true)

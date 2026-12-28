@@ -12,15 +12,18 @@
   --mo-control: 8px;
   --mo-hit: 32px;
   --mo-lift: 0 18px 58px rgb(19 29 26 / 14%), 0 3px 10px var(--shadow);
+  --ui-caption: 12px;
+  --ui-body: 13px;
+  --ui-label: 14px;
   --md-font-size: 16.5px;
   --md-line-h: calc(var(--md-font-size) * 1.8);
   --md-code-size: 13.5px;
   --md-code-line-h: calc(var(--md-code-size) * 1.72);
-  --md-gap: 18px;
-  --md-col-w: 744px;
+  --md-gap: 16px;
+  --md-col-w: 680px;
   --md-font: -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
   --md-serif: "Songti SC", "Source Han Serif SC", "Noto Serif SC", "Palatino Linotype", serif;
-  --md-mono: "Cascadia Code", Consolas, "Courier New", monospace;
+  --md-mono: "SFMono-Regular", Menlo, "Cascadia Code", Consolas, "Courier New", monospace;
 }
 
 :root, .md-export-stage {
@@ -33,6 +36,8 @@
   --desk: #f6f8fa;
   --paper: #ffffff;
   --fg: #1d1f20;
+  --md-ink: #242827;
+  --md-aside: #525b58;
   --fg-dim: #54595e;
   --fg-faint: #6b7176;
   --border: #e6e8ea;
@@ -98,6 +103,11 @@ button {
   font-family: inherit;
 }
 
+/* 首次排版需要真实的元素尺寸和代理焦点，不能在测量时 display:none。 */
+#app[aria-busy="true"] {
+  opacity: 0;
+  pointer-events: none;
+}
 #app {
   display: flex;
   flex-direction: column;

@@ -80,6 +80,17 @@
     padding: 0 16px !important;
   }
 
+  html[data-printing='1'] #print-root :is(p, li) {
+    orphans: 2;
+    widows: 2;
+  }
+  html[data-printing='1'] #print-root :is(pre, pre code) {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  html[data-printing='1'] #print-root tr { break-inside: avoid; }
+  html[data-printing='1'] #print-root thead { display: table-header-group; }
+
   html[data-printing='1'] #print-root img,
   html[data-printing='1'] #print-root svg,
   html[data-printing='1'] #print-root table {

@@ -30,10 +30,10 @@ const samples: Sample[] = [
   // 默认字号同一段：可见 49 字 → 2 行
   { name: 'paragraphDefault', meta: { kind: KIND.PARAGRAPH, lines: 1, chars: 89, est_chars: 49 }, actual: 79, tol: 2 },
   // 引用单行 / 折行 / 两段 / 两源码行同一段
-  { name: 'quoteSingle', meta: { kind: KIND.QUOTE, lines: 1, chars: 8, est_chars: 5 }, actual: 74 },
-  { name: 'quoteWrapped', meta: { kind: KIND.QUOTE, lines: 1, chars: 52, est_chars: 50 }, actual: 103 },
-  { name: 'quoteTwoPara', meta: { kind: KIND.QUOTE, lines: 3, chars: 19, est_chars: 12 }, actual: 121 },
-  { name: 'quoteTwoSourceLinesOnePara', meta: { kind: KIND.QUOTE, lines: 2, chars: 33, est_chars: 29 }, actual: 74 },
+  { name: 'quoteSingle', meta: { kind: KIND.QUOTE, lines: 1, chars: 8, est_chars: 5 }, actual: 60 },
+  { name: 'quoteWrapped', meta: { kind: KIND.QUOTE, lines: 1, chars: 52, est_chars: 50 }, actual: 89 },
+  { name: 'quoteTwoPara', meta: { kind: KIND.QUOTE, lines: 3, chars: 19, est_chars: 12 }, actual: 107 },
+  { name: 'quoteTwoSourceLinesOnePara', meta: { kind: KIND.QUOTE, lines: 2, chars: 33, est_chars: 29 }, actual: 60 },
   // callout：单行 / 折行 / 多段 / 两源码行同段
   { name: 'alertOne', meta: { kind: KIND.ALERT, lines: 1, chars: 17, est_chars: 5 }, actual: 93 },
   { name: 'alertLong', meta: { kind: KIND.ALERT, lines: 1, chars: 65, est_chars: 50 }, actual: 118 },
@@ -87,7 +87,7 @@ assert.equal(estimateHeight(legacyTable, 50, m), 3 * (14.5 * 1.7 + 14 + 1) + 22)
 // 边界：空块、est_chars=0、首块 H1、只有列表项但没有 est_chars
 assert.ok(Number.isFinite(estimateHeight({ kind: KIND.PARAGRAPH, lines: 0, chars: 0, est_chars: 0, u16_start: 0, start_line: 1 }, CPL, m)))
 assert.ok(Number.isFinite(estimateHeight({ kind: KIND.QUOTE, lines: 0, chars: 0, est_chars: 0, u16_start: 0, start_line: 1 }, CPL, m)))
-assert.equal(estimateHeight({ kind: KIND.H1, lines: 1, chars: 6, est_chars: 6, u16_start: 0, start_line: 1 }, CPL, m, true), 40 * 1.28 + 4 + 24)
+assert.equal(estimateHeight({ kind: KIND.H1, lines: 1, chars: 6, est_chars: 6, u16_start: 0, start_line: 1 }, CPL, m, true), 34 * 1.3 + 4 + 20)
 assert.equal(estimateHeight({ kind: KIND.LIST, lines: 3, chars: 50, list_items: 3, list_depth: 1, u16_start: 0, start_line: 1 }, CPL, m), 3 * 29.7 + 6 + 18)
 
 // list_depth 生效：同样的 5 项，扁平只加基础 margin；嵌套多一个 ul 底部 margin 冒泡（gap - 2）
@@ -170,9 +170,9 @@ const r3: Sample[] = [
   { name: 'fmBig', meta: { kind: KIND.CODE, lines: 22, chars: 307, est_chars: 286, front_matter: true }, actual: 27, tol: 1 },
   { name: 'frontMatter', meta: { kind: KIND.CODE, lines: 5, chars: 47, est_chars: 43, front_matter: true }, actual: 27, tol: 1 },
   // EST-08 quote / alert：para_chars 逐段 ceil（不是源码行推 paraBreaks）
-  { name: 'quoteShort', meta: { kind: KIND.QUOTE, lines: 5, chars: 41, est_chars: 32, para_chars: [13, 17] }, actual: 121, tol: 1 },
-  { name: 'quote', meta: { kind: KIND.QUOTE, lines: 4, chars: 25, est_chars: 18, para_chars: [11, 5] }, actual: 121, tol: 1 },
-  { name: 'quoteLong', meta: { kind: KIND.QUOTE, lines: 3, chars: 567, est_chars: 562, para_chars: [280, 280] }, actual: 478, tol: 1 },
+  { name: 'quoteShort', meta: { kind: KIND.QUOTE, lines: 5, chars: 41, est_chars: 32, para_chars: [13, 17] }, actual: 107, tol: 1 },
+  { name: 'quote', meta: { kind: KIND.QUOTE, lines: 4, chars: 25, est_chars: 18, para_chars: [11, 5] }, actual: 107, tol: 1 },
+  { name: 'quoteLong', meta: { kind: KIND.QUOTE, lines: 3, chars: 567, est_chars: 562, para_chars: [280, 280] }, actual: 464, tol: 1 },
   { name: 'alertLong', meta: { kind: KIND.ALERT, lines: 3, chars: 367, est_chars: 352, para_chars: [70, 280] }, actual: 266, tol: 1 },
   { name: 'callout', meta: { kind: KIND.ALERT, lines: 3, chars: 40, est_chars: 21, para_chars: [8, 11] }, actual: 118, tol: 1 },
   { name: 'alertShort', meta: { kind: KIND.ALERT, lines: 1, chars: 15, est_chars: 3, para_chars: [3] }, actual: 93, tol: 1 },
@@ -184,16 +184,16 @@ const r3: Sample[] = [
   { name: 'htmlLong280', meta: { kind: KIND.HTML, lines: 1, chars: 291, est_chars: 280 }, actual: 135, tol: 1 },
   { name: 'htmlLong70', meta: { kind: KIND.HTML, lines: 1, chars: 74, est_chars: 70 }, actual: 45, tol: 1 },
   // 长标题折行（此前固定按 1 行算）
-  { name: 'headingLongH2', meta: { kind: KIND.H2, lines: 1, chars: 33, est_chars: 30 }, actual: 110, tol: 1 },
-  { name: 'headingLongH3', meta: { kind: KIND.H3, lines: 1, chars: 52, est_chars: 48 }, actual: 83, tol: 1 },
+  { name: 'headingLongH2', meta: { kind: KIND.H2, lines: 1, chars: 33, est_chars: 30 }, actual: 68, tol: 1 },
+  { name: 'headingLongH3', meta: { kind: KIND.H3, lines: 1, chars: 52, est_chars: 48 }, actual: 79, tol: 1 },
 ]
 for (const s of r3) {
   const got = estimateHeight(mk(s), CPL, m, false)
   const diff = got - s.actual
   assert.ok(Math.abs(diff) <= (s.tol ?? 1), `${s.name}: est ${got.toFixed(2)} vs actual ${s.actual} (diff ${diff.toFixed(2)})`)
 }
-// 首块 H1 40px：27 字 → 2 行（实测 130）
-assert.ok(Math.abs(estimateHeight(mk({ name: 'x', meta: { kind: KIND.H1, lines: 1, chars: 29, est_chars: 27 }, actual: 0 }), CPL, m, true) - 130) <= 1)
+// 首块 H1 34px：27 字 → 2 行
+assert.ok(Math.abs(estimateHeight(mk({ name: 'x', meta: { kind: KIND.H1, lines: 1, chars: 29, est_chars: 27 }, actual: 0 }), CPL, m, true) - 112) <= 1)
 // 旧后端：有 front_matter 字段前仍按 CODE 源码行估（展开态也就是这个高度）
 assert.equal(estimateHeight({ kind: KIND.CODE, lines: 5, chars: 47, est_chars: 43, u16_start: 0, start_line: 1 }, CPL, m), 5 * 23.22 + 52)
 
@@ -274,9 +274,9 @@ const r4: Sample[] = [
   { name: 'mermaidOneLine', meta: { kind: KIND.CODE, lines: 1, chars: 30, est_chars: 16, heavy_kind: 2, heavy_content_h: 247 }, actual: 265, tol: 1 },
   { name: 'mermaidOneLineLR', meta: { kind: KIND.CODE, lines: 1, chars: 24, est_chars: 10, heavy_kind: 2, heavy_content_h: 71 }, actual: 89, tol: 1 },
   // Quote / Alert 的非段落块（代码块/嵌套列表）走 quote_blocks 结构
-  { name: 'quoteCode', meta: { kind: KIND.QUOTE, lines: 5, chars: 32, est_chars: 17, quote_blocks: [{ kind: 0, chars: 4 }, { kind: 1, lines: 1 }] }, actual: 149, tol: 1 },
-  { name: 'quoteCodeTwo', meta: { kind: KIND.QUOTE, lines: 8, chars: 60, est_chars: 25, quote_blocks: [{ kind: 0, chars: 2 }, { kind: 1, lines: 2 }, { kind: 0, chars: 2 }] }, actual: 220, tol: 1 },
-  { name: 'quoteList', meta: { kind: KIND.QUOTE, lines: 4, chars: 20, est_chars: 7, quote_blocks: [{ kind: 0, chars: 2 }, { kind: 2, loose: false, items: [{ blocks: [{ kind: 0, chars: 1 }] }, { blocks: [{ kind: 0, chars: 1 }] }] }] }, actual: 153, tol: 1 },
+  { name: 'quoteCode', meta: { kind: KIND.QUOTE, lines: 5, chars: 32, est_chars: 17, quote_blocks: [{ kind: 0, chars: 4 }, { kind: 1, lines: 1 }] }, actual: 153, tol: 1 },
+  { name: 'quoteCodeTwo', meta: { kind: KIND.QUOTE, lines: 8, chars: 60, est_chars: 25, quote_blocks: [{ kind: 0, chars: 2 }, { kind: 1, lines: 2 }, { kind: 0, chars: 2 }] }, actual: 206, tol: 1 },
+  { name: 'quoteList', meta: { kind: KIND.QUOTE, lines: 4, chars: 20, est_chars: 7, quote_blocks: [{ kind: 0, chars: 2 }, { kind: 2, loose: false, items: [{ blocks: [{ kind: 0, chars: 1 }] }, { blocks: [{ kind: 0, chars: 1 }] }] }] }, actual: 157, tol: 1 },
   { name: 'alertCode', meta: { kind: KIND.ALERT, lines: 4, chars: 30, est_chars: 9, quote_blocks: [{ kind: 0, chars: 2 }, { kind: 1, lines: 1 }] }, actual: 169, tol: 1 },
   { name: 'alertList', meta: { kind: KIND.ALERT, lines: 2, chars: 16, est_chars: 3, quote_blocks: [{ kind: 2, loose: false, items: [{ blocks: [{ kind: 0, chars: 1 }] }, { blocks: [{ kind: 0, chars: 1 }] }] }] }, actual: 150, tol: 1 },
   // 表格实际列宽（mo-cols / colgroup）：长内容 + 拖窄列；auto 列按内容比例分剩余宽

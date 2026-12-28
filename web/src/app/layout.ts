@@ -1,3 +1,4 @@
+import { drawCaret } from '../editor/actions'
 import { updateWholeBand } from './actions'
 import { ui } from './dom'
 import { configState } from '../settings/preferences'
@@ -36,5 +37,7 @@ export function relayoutSoon(wait = 30): void {
     // relayout 已读取挂载块高度、按真实段落校准并更新视口。
     editorState.v?.relayout()
     if (editorState.wholeDoc) updateWholeBand()
+    // 只重画投影。字号或列宽变动不产生键盘事件，代理框仍可能停在旧行。
+    else if (editorState.viewMode === 'wysiwyg' && editorState.activeBlock >= 0) drawCaret()
   }, wait)
 }

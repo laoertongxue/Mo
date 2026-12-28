@@ -285,7 +285,7 @@ html[data-mode='detailed'] .save-state {
   border-radius: 8px;
   background: transparent;
   color: var(--fg);
-  font-size: 12.5px;
+  font-size: var(--ui-body);
   text-align: left;
   cursor: pointer;
 }
@@ -301,9 +301,7 @@ html[data-mode='detailed'] .save-state {
 }
 
 .menu-sep {
-  height: 1px;
-  background: var(--border-soft);
-  margin: 5px 4px;
+  height: 10px;
 }
 
 /* --- 上下文栏（详细模式）--- */

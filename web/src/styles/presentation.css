@@ -67,7 +67,8 @@ html[data-platform='macos'] .mode-view-bar { padding-left: 96px; }
 .present-title {
   flex: none;
   margin: auto 0 22px;
-  font: 700 clamp(30px, 4vw, 48px)/1.32 var(--md-serif);
+  font: 600 clamp(30px, 3.6vw, 44px)/1.32 var(--md-serif);
+  text-wrap: balance;
 }
 .present-title::before {
   content: "";
@@ -80,8 +81,8 @@ html[data-platform='macos'] .mode-view-bar { padding-left: 96px; }
 .present-body {
   flex: none;
   margin-bottom: auto;
-  font: clamp(17px, 2.2vw, 22px)/1.8 var(--md-body-font, var(--md-font));
-  color: var(--fg-dim);
+  font: clamp(17px, 2.2vw, 22px)/1.75 var(--md-body-font, var(--md-font));
+  color: var(--md-ink);
   white-space: pre-wrap;
 }
 .present-foot {
@@ -117,7 +118,11 @@ html[data-platform='macos'] .mode-view-bar { padding-left: 96px; }
 .present-page .blk + .blk { margin-top: .8em; }
 .present-page :is(h1,h2,h3,h4,h5,h6,ul,ol,p,pre,blockquote) { margin-block: 0; }
 .present-page :is(h1,h2,h3,h4,h5,h6,strong) { color: var(--fg); }
-.present-page blockquote { margin-inline: 0; border-left: 3px solid var(--accent); padding-left: 1em; }
+.present-page :is(h1,h2,h3,h4,h5,h6) { font-size: 1.16em; line-height: 1.4; font-weight: 600; text-wrap: balance; }
+.present-page .blk:has(> :is(h1,h2,h3,h4,h5,h6)) + .blk { margin-top: .35em; }
+.present-page p { text-wrap: pretty; }
+.present-page blockquote { margin-inline: 0; border-left: 2px solid var(--accent); padding-left: .9em; color: var(--md-aside); }
+.present-page :not(pre) > code { font: .86em var(--md-mono); background: var(--code-bg); padding: .1em .3em; border-radius: 4px; }
 .present-page :is(img,video,svg) { max-width: 100%; height: auto; }
 .present-page pre { overflow: auto; font-size: .85em; background: var(--code-bg); padding: 1em; border-radius: 10px; }
 .present-page table { font-size: .85em; line-height: 1.6; }

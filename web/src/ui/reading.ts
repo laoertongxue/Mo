@@ -1,4 +1,5 @@
 import type { ReadingPopoverHandlers } from '../settings/types'
+import { columnWidths } from '../settings/typography'
 import { bodyFontCss, syncFontChoices } from '../settings/fonts'
 
 /** 当前文档的阅读排版浮层：和应用设置彻底分开。 */
@@ -81,7 +82,7 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
   const widthText = document.createElement('span')
   widthText.textContent = '版心宽度'
   const widthSel = document.createElement('select')
-  for (const w of [680, 744, 820]) {
+  for (const w of columnWidths) {
     const o = document.createElement('option')
     o.value = String(w)
     o.textContent = `${w}px`
@@ -139,7 +140,7 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
   gapText.textContent = '段间距'
   const gap = document.createElement('input')
   gap.type = 'range'
-  gap.min = '8'
+  gap.min = '0'
   gap.max = '36'
   gap.step = '2'
   let gapTimer = 0
@@ -211,10 +212,11 @@ export function createReadingPopover(h: ReadingPopoverHandlers) {
     const defaultFont = h.getDefaultFont?.()
     syncFontChoices(fontFace, reading.fontFamily || '', h.getFavoriteFonts?.(), defaultFont)
     lh.value = String(reading.lineHeight || 1.8)
-    gap.value = String(reading.paraGap || 18)
+    gap.value = String(reading.paraGap ?? 16)
     previewText.style.fontSize = `${reading.fontSize}px`
     previewText.style.fontFamily = bodyFontCss(reading.fontFamily, defaultFont)
-    const scale = reading.colWidth === 680 ? 82 : reading.colWidth === 744 ? 90 : 100
+    previewText.style.lineHeight = String(reading.lineHeight)
+    const scale = Math.min(100, reading.colWidth / 820 * 100)
     previewText.style.width = `${scale}%`
     previewMeta.textContent = `${reading.fontSize}px · 版心 ${reading.colWidth}px`
   }

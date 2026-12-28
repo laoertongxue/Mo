@@ -157,19 +157,65 @@
 }
 #reading-in-appearance > .font-manage { align-self: flex-end; min-height: 34px; }
 .font-sample {
-  display: flex;
-  scroll-margin-block-start: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 4px 12px;
-  flex: 1 0 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  flex: 0 0 100%;
+  align-items: baseline;
   min-width: 0;
-  padding: 7px 0 10px;
-  color: var(--fg);
+  scroll-margin-block-start: 8px;
+  padding: 11px 16px;
+  background: var(--paper);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--mo-control);
+  color: var(--md-ink);
   overflow-wrap: anywhere;
+  text-autospace: normal;
 }
-.font-sample small { font: 12px var(--md-font); color: var(--fg-faint); }
+.font-sample small {
+  font: var(--ui-caption)/1.5 var(--md-font);
+  color: var(--fg-dim);
+  max-width: 18em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.font-mixed { grid-column: 1 / -1; }
+.font-mixed code {
+  font: .86em var(--md-mono);
+  text-autospace: no-autospace;
+  background: var(--code-bg);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.reading-presets {
+  display: flex;
+  align-items: center;
+  flex: 0 0 100%;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: var(--ui-caption);
+  color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+.reading-presets > span:first-child { margin-right: 8px; }
+.reading-measure { margin-left: auto; }
+.reading-presets button {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-dim);
+  font: var(--ui-body) var(--md-font);
+  min-height: var(--mo-hit);
+  padding-inline: 12px;
+  cursor: pointer;
+}
+.reading-presets button:enabled:hover { background: var(--pill-hover); }
+.reading-presets button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.reading-presets button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (max-width: 700px) {
+  .font-sample { grid-template-columns: 1fr; }
+  .font-sample small { grid-row: 3; }
+}
 .font-manage, .font-results button {
   font: 13px var(--md-font);
   color: var(--fg);
@@ -187,7 +233,7 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 8px;
   min-width: 0;
-  margin-bottom: 10px;
+  margin-bottom: 0;
 }
 .font-targets {
   display: flex;
@@ -230,23 +276,20 @@
 }
 .font-results, #font-manager .settings-note { grid-column: 1 / -1; }
 .font-results {
-  /* 每行 36px，分隔线 1px。首屏露出完整的 5、4 或 3 行。 */
-  max-height: 186px;
+  /* 常用窗口露出四个完整的字体选项，短窗保留三个。 */
+  max-height: 146px;
   border: 1px solid var(--border);
   border-radius: 8px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-@media (max-height: 780px) {
-  .font-results { max-height: 149px; }
-}
 @media (max-height: 620px) {
-  .font-results { max-height: 112px; }
+  .font-results { max-height: 110px; }
   #font-manager { margin-bottom: 30px; }
 }
 .font-results:empty { display: none; }
 .font-results button { min-height: 36px; }
-.font-results > div + div { border-top: 1px solid var(--border-soft); }
+.font-results button[data-font]:hover { color: var(--accent); }
 .font-results button[data-font] { padding-inline-start: 11px; }
 #font-manager .settings-note { padding-inline: 12px; }
 .font-results > div { display: flex; gap: 6px; align-items: center; }

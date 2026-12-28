@@ -1,6 +1,8 @@
 /* 界面的墨色、纸色和小面积朱印不进入打印与导出容器。 */
 :root[data-paper="light"]:not([data-native-print]) {
   --fg: #192422;
+  --md-ink: #303936;
+  --md-aside: #55645f;
   --fg-dim: #52605c;
   --fg-faint: #606c68;
   --bg-outline: #f6f7f5;
@@ -23,6 +25,8 @@
   --bg-panel: #fffaf0;
   --bg-outline: #f2ecde;
   --fg: #372e25;
+  --md-ink: #453a2e;
+  --md-aside: #685744;
   --fg-dim: #605347;
   --fg-faint: #716353;
   --fg-icon-muted: #736553;
@@ -61,6 +65,8 @@
   --bg-panel: #232729;
   --bg-outline: #171a1c;
   --fg: #e3e5e3;
+  --md-ink: #d2d9d5;
+  --md-aside: #acbbb5;
   --fg-dim: #b7bfbc;
   --fg-faint: #9da7a4;
   --fg-icon-muted: #a5aeac;

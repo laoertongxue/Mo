@@ -63,7 +63,7 @@ export async function showAbout(): Promise<void> {
   motto.className = 'mo-about-motto'
   motto.textContent = MO_MOTTO
   const p = document.createElement('p')
-  p.textContent = [ver && `v${ver}`, '为中文写作设计的开源 Markdown 编辑器'].filter(Boolean).join(' · ')
+  p.textContent = [ver && `v${ver}`, '为中文写作与排版设计的开源 Markdown 编辑器'].filter(Boolean).join(' · ')
   const a = document.createElement('button')
   a.type = 'button'
   a.textContent = '查看版本说明与下载'

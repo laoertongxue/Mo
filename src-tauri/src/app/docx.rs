@@ -41,12 +41,18 @@ pub fn export_docx(text: &str, doc_dir: &Path) -> Vec<u8> {
     } else {
         ""
     };
+    // 行距使用倍数，避免更换中文字体或混排上标时固定行高裁切。间距由 Word 排版，不向文本补空格。
     let mut styles = format!(
-        r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:rPr>{east_asia}<w:sz w:val="22"/></w:rPr></w:style>"#,
+        r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:widowControl/><w:kinsoku/><w:autoSpaceDE/><w:autoSpaceDN/><w:spacing w:after="100" w:line="336" w:lineRule="auto"/></w:pPr><w:rPr>{east_asia}<w:sz w:val="22"/></w:rPr></w:style>"#,
     );
     for (idx, size) in [36, 30, 27, 25, 24, 23].into_iter().enumerate() {
         let level = idx + 1;
-        styles.push_str(&format!(r#"<w:style w:type="paragraph" w:styleId="Heading{level}"><w:name w:val="heading {level}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="{idx}"/></w:pPr><w:rPr><w:b/><w:sz w:val="{size}"/></w:rPr></w:style>"#));
+        let (before, after) = match level {
+            1 => (360, 180),
+            2 => (320, 120),
+            _ => (240, 80),
+        };
+        styles.push_str(&format!(r#"<w:style w:type="paragraph" w:styleId="Heading{level}"><w:name w:val="heading {level}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="{before}" w:after="{after}" w:line="288" w:lineRule="auto"/><w:outlineLvl w:val="{idx}"/></w:pPr><w:rPr><w:b/><w:sz w:val="{size}"/></w:rPr></w:style>"#));
     }
     styles.push_str("</w:styles>");
     for (i, (name, _)) in images.iter().enumerate() {
@@ -429,7 +435,7 @@ fn para(inner: &str, kind: &str) -> String {
         return format!(r#"<w:p><w:pPr><w:pStyle w:val="Heading{level}"/></w:pPr>{inner}</w:p>"#);
     }
     let ppr = match kind {
-        "code" => r#"<w:pPr><w:shd w:val="clear" w:fill="F4F4F4"/></w:pPr>"#,
+        "code" => r#"<w:pPr><w:shd w:val="clear" w:fill="F4F4F4"/><w:autoSpaceDE w:val="0"/><w:autoSpaceDN w:val="0"/><w:spacing w:line="276" w:lineRule="auto"/></w:pPr>"#,
         "li" => r#"<w:pPr><w:ind w:left="420"/></w:pPr>"#,
         _ => "",
     };
@@ -1149,6 +1155,10 @@ fn word_heading_and_repeating_table_header() {
         r#"<w:pStyle w:val="Heading6"/>"#,
         r#"<w:outlineLvl w:val="5"/>"#,
         "<w:keepNext/>",
+        "<w:widowControl/>",
+        "<w:kinsoku/>",
+        r#"<w:spacing w:after="100" w:line="336" w:lineRule="auto"/>"#,
+        r#"w:before="320" w:after="120""#,
         "word/styles.xml",
         "<w:tblGrid>",
         r#"<w:jc w:val="center"/>"#,

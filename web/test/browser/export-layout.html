@@ -10,6 +10,7 @@ import 'katex/dist/katex.min.css'
 import { makeExportStage, printHtml, elementToPng } from '/src/exporter.ts'
 import { stageDocumentHtml } from '/src/export-html.ts'
 import { finalizeExportStage } from '/src/render-post.ts'
+import { estimateHeight, KIND } from '/src/virtual.ts'
 import { domToSource } from '/src/caret.ts'
 import { renderMath } from '/src/render-math.ts'
 
@@ -133,7 +134,7 @@ async function scenario(label, vars, expect) {
   ok(`${label}: PNG stage font/size/line-height/family`, pngM.fontSize === expect.fontSize && pngM.lineHeight === expect.lineHeight && (!expect.fontIncludes || pngM.fontFamily.includes(expect.fontIncludes)), JSON.stringify(pngM))
   ok(`${label}: PNG stage h1→h2 gap matches editor`, near(pngM.gapH1H2, editor.gapH1H2, 1.5), `png=${pngM.gapH1H2} editor=${editor.gapH1H2}`)
   ok(`${label}: PNG stage h2→h3 gap matches editor`, near(pngM.gapH2H3, editor.gapH2H3, 1.5), `png=${pngM.gapH2H3} editor=${editor.gapH2H3}`)
-  ok(`${label}: PNG stage gaps in expected range (h1→h2≈50, h2→h3≈34)`, near(pngM.gapH1H2, 50, 1.5) && near(pngM.gapH2H3, 34, 1.5), `${pngM.gapH1H2}/${pngM.gapH2H3}`)
+  ok(`${label}: PNG stage gaps in expected range (h1→h2≈44, h2→h3≈26)`, near(pngM.gapH1H2, 44, 1.5) && near(pngM.gapH2H3, 26, 1.5), `${pngM.gapH1H2}/${pngM.gapH2H3}`)
   checkPost(`${label} PNG`, png, { src: true })
   png.remove()
 
@@ -244,10 +245,42 @@ async function selectAllCss() {
   for (const el of [...content.querySelectorAll(':scope > *')]) el.remove()
 }
 
+function typography() {
+  const text = '第3章PDF（Mo）打开note.md，记录今日气温。'
+  const fixture = makeExportStage([
+    '<h1>河岸来信</h1>', '<h2>渡口</h2>', '<h3>小城</h3>', '<blockquote><p>船开了</p></blockquote>',
+    '<p>' + text + '</p>', '<pre><code>' + text + '</code></pre>',
+    '<p>' + 'abcdefghij'.repeat(60) + '</p>',
+  ])
+  content.append(fixture)
+  const nodes = [...fixture.children]
+  const para = nodes[4].firstElementChild
+  const code = nodes[5].querySelector('code')
+  const range = document.createRange()
+  range.selectNodeContents(para)
+  ok('visual spacing keeps the exact mixed text, including punctuation', range.toString() === text && code.textContent === text)
+  if (CSS.supports('text-autospace', 'normal')) {
+    ok('only prose receives mixed-script spacing', getComputedStyle(para).textAutospace === 'normal' && getComputedStyle(code).textAutospace === 'no-autospace')
+  }
+  ok('long tokens wrap without overflowing', nodes[6].scrollWidth <= nodes[6].clientWidth + 1)
+  ok('quoted paragraph has a single ending gap', getComputedStyle(nodes[3].querySelector('p')).marginBottom === '0px')
+  for (const size of [16.5, 24, 32]) {
+    fixture.style.setProperty('--md-font-size', size + 'px')
+    fixture.style.setProperty('--md-line-h', size * 1.8 + 'px')
+    const m = { lineH: size * 1.8, gap: 16, codeLineH: 23.22, colW: 680, fontSize: size }
+    for (const [i, kind] of [KIND.H1, KIND.H2, KIND.H3, KIND.QUOTE].entries()) {
+      const expected = estimateHeight({kind, chars:4, lines:1}, 680 / size, m, i === 0)
+      ok('typography metrics match rendered block ' + size + '/' + kind, near(nodes[i].offsetHeight, expected, 1), nodes[i].offsetHeight + '/' + expected)
+    }
+  }
+  fixture.remove()
+}
+
 async function main() {
-  // 默认排版（根内联无变量 → 样式表默认 16.5/29.7/18/744）
+  typography()
+  // 默认排版（根内联无变量 → 样式表默认 16.5/29.7/16/680）
   await scenario('default', {}, {
-    colW: 744,
+    colW: 680,
     fontSize: '16.5px',
     lineHeight: '29.7px',
     varChecks: [],

@@ -65,7 +65,7 @@ assert.ok(/aria-selected/.test(applyPrefs) && /classList\.toggle\('on', on\)/.te
 // P3-11：减弱动效
 assert.ok(/@media \(prefers-reduced-motion: reduce\)/.test(css), 'reduced-motion media query missing')
 assert.ok(/\.md-caret\s*\{[^}]*animation:\s*none\s*!important/.test(css), 'caret blink must stop in reduced motion')
-assert.ok(/animation-iteration-count:\s*1\s*!important/.test(css) && /transition-duration:\s*0\.01ms\s*!important/.test(css), 'global motion damping missing')
+assert.ok(/animation-iteration-count:\s*1\s*!important/.test(css) && /\*, \*::before, \*::after\s*\{[^}]*transition:\s*none\s*!important/.test(css), 'global motion damping missing')
 
 // P3-12：旧主题组件/旧色板/旧 820 断点清理；重复的关键选择器归并；token 化
 for (const dead of ['data-theme', '.theme-card', '.code-theme-card', '.menu-code-themes', '.theme-cards-named', 'max-width: 820px', '#7c9a84', '#ff7b72', '#0969da', '#8250df', '#cf222e', '#fff3a3']) {

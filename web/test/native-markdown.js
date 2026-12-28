@@ -87,6 +87,16 @@ async function edit() {
       prep.cleanup()
     }
   }
+  for (const [lead, expected] of [['- 南桥\n- 渡口', true], ['> 一叶扁舟', true], ['- 长列表\n'.repeat(24), false]]) {
+    await reset('## 渡口\n\n' + lead)
+    const prep = await preparePrintStage()
+    try {
+      groupPrintHeadings(prep.stage)
+      ck('print heading with ' + lead.slice(0, 4), !!prep.stage.querySelector('.print-heading-group') === expected)
+    } finally {
+      prep.cleanup()
+    }
+  }
   for (const [name, src] of Object.entries(cases)) {
     const orig = src + '\n\n尾段哨兵。'
     await reset(orig)

@@ -1,4 +1,5 @@
 import type { SettingsPanelHandlers, SettingsPrefs } from './types'
+import { columnWidths, matchesPreset, readingPresets, withPreset } from './typography'
 import { group, hintEl, rowEl, switchEl, syncReadingSelect } from './controls'
 import { papers } from './paper'
 import { createFontManager } from './font-manager'
@@ -34,9 +35,31 @@ export function createAppearance(h: SettingsPanelHandlers, prefs: SettingsPrefs,
   const gAppearance = group('阅读排版')
   const readBox = document.createElement('div')
   readBox.id = 'reading-in-appearance'
-  const readNote = document.createElement('p')
-  readNote.className = 'settings-note'
-  readNote.textContent = '字号、行距、段距和版心只应用于当前文稿。'
+  const readNote = document.createElement('span')
+  readNote.textContent = '仅此文稿'
+  const styles = document.createElement('div')
+  styles.className = 'reading-presets'
+  styles.setAttribute('role', 'group')
+  styles.setAttribute('aria-label', '当前文稿排版预设')
+  const presetButtons = readingPresets.map(preset => {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.textContent = preset.label
+    b.title = `${preset.fontSize}px · 行距 ${preset.lineHeight} · 段距 ${preset.paraGap}px · 版心 ${preset.colWidth}px`
+    b.onclick = () => {
+      const view = h.onGetReading()
+      if (matchesPreset(view, preset)) return
+      h.onSetReading(withPreset(view, preset))
+      markDirty()
+      paintReading()
+    }
+    styles.append(b)
+    return b
+  })
+  const measure = document.createElement('span')
+  measure.className = 'reading-measure'
+  styles.prepend(readNote)
+  styles.append(measure)
   const fontSeg = document.createElement('div')
   fontSeg.className = 'reading-font-seg'
   fontSeg.setAttribute('role', 'group')
@@ -54,6 +77,7 @@ export function createAppearance(h: SettingsPanelHandlers, prefs: SettingsPrefs,
     b.setAttribute('aria-pressed', 'false')
     b.onclick = () => {
       h.onSetReading({ ...h.onGetReading(), fontSize: value })
+      markDirty()
       paintReading()
     }
     fontSeg.appendChild(b)
@@ -61,7 +85,7 @@ export function createAppearance(h: SettingsPanelHandlers, prefs: SettingsPrefs,
   }
   const widthSel = document.createElement('select')
   widthSel.setAttribute('aria-label', '版心宽度')
-  for (const w of [680, 744, 820]) {
+  for (const w of columnWidths) {
     const o = document.createElement('option')
     o.value = String(w)
     o.textContent = `版心 ${w}`
@@ -78,7 +102,7 @@ export function createAppearance(h: SettingsPanelHandlers, prefs: SettingsPrefs,
   )
   const lhSel = document.createElement('select')
   lhSel.setAttribute('aria-label', '行距')
-  for (const n of [1.4, 1.6, 1.8, 2, 2.2]) {
+  for (const n of [1.4, 1.6, 1.8, 1.9, 2, 2.2]) {
     const o = document.createElement('option')
     o.value = String(n)
     o.textContent = `行距 ${n}`
@@ -90,7 +114,7 @@ export function createAppearance(h: SettingsPanelHandlers, prefs: SettingsPrefs,
   }
   const gapSel = document.createElement('select')
   gapSel.setAttribute('aria-label', '段间距')
-  for (const n of [8, 12, 18, 24, 32]) {
+  for (const n of [0, 8, 12, 16, 18, 20, 24, 32]) {
     const o = document.createElement('option')
     o.value = String(n)
     o.textContent = `段距 ${n}`
@@ -110,6 +134,12 @@ export function createAppearance(h: SettingsPanelHandlers, prefs: SettingsPrefs,
     syncReadingSelect(widthSel, String(r.colWidth), `当前 ${r.colWidth}px`)
     const hasDocument = h.hasDocument?.() ?? true
     fonts.paint(r, hasDocument)
+    for (const [i, button] of presetButtons.entries()) {
+      button.disabled = !hasDocument
+      button.setAttribute('aria-pressed', String(hasDocument && matchesPreset(r, readingPresets[i])))
+    }
+    measure.textContent = hasDocument ? `满行约 ${Math.floor(r.colWidth / r.fontSize)} 字` : '打开文稿后可调整'
+    measure.title = '按版心宽度和字号估算全角字数，实际随窗口和字体变化'
     for (const control of [widthSel, lhSel, gapSel, ...fontButtons.map(b => b.el)]) control.disabled = !hasDocument
     const lh = Number.isFinite(r.lineHeight) ? r.lineHeight : 1.8
     syncReadingSelect(lhSel, String(lh), `当前行距 ${lh}`)
@@ -119,7 +149,7 @@ export function createAppearance(h: SettingsPanelHandlers, prefs: SettingsPrefs,
   const controls = document.createElement('div')
   controls.className = 'reading-controls'
   controls.append(fontSeg, lhSel, gapSel, widthSel)
-  readBox.append(fonts.fields, fonts.toggle, fonts.preview, fonts.panel, readNote, controls)
+  readBox.append(fonts.fields, fonts.toggle, fonts.preview, fonts.panel, styles, controls)
   gAppearance.appendChild(readBox)
 
   // ---- 外观 / 工作区 ----

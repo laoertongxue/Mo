@@ -1,7 +1,7 @@
 {
   "name": "mo",
-  "version": "0.5.0",
-  "description": "Mo is a local-first Markdown editor for Chinese writing. Edit in place or in split view, choose a typeface per document and export to PDF, DOCX, HTML or PNG.",
+  "version": "0.5.1",
+  "description": "Mo is a local-first Markdown editor for Chinese writing. Choose a reading layout and font for each document, edit in place or beside the source, and export to PDF, Word, HTML or PNG.",
   "private": true,
   "type": "module",
   "license": "MIT",

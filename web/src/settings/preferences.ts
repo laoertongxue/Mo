@@ -1,4 +1,5 @@
 import type { SettingsPrefs, Settings } from '../ui'
+import { columnWidths, defaultMeasure } from './typography'
 import { paperPreference, resolvePaper } from './paper'
 import { loadDefaultFont, loadFavoriteFonts } from './fonts'
 
@@ -47,7 +48,7 @@ function loadPrefs(): SettingsPrefs {
     defaultFont: loadDefaultFont(read(PREF.defaultFont)),
     paper: paperPreference(read(PREF.paper)),
     mode: showSidebar ? 'detailed' : 'minimal',
-    colWidth: col === 680 || col === 744 || col === 820 ? col : 744,
+    colWidth: columnWidths.includes(col) ? col : defaultMeasure,
     spellcheck: read(PREF.spell) === '1',
     autoUpload: read(PREF.upload) !== '0',
     showOutline: legacyOutline || outlineRaw === '1',
