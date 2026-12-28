@@ -879,6 +879,30 @@ export async function runWritingTests(testDocument, pagedDocument) {
     const chartReady = () => !!editorState.v.nodeAt(1)?.querySelector('.md-mermaid svg')
     for (let i = 0; i < 100 && !chartReady(); i++) await wait(50)
     ck(chartReady() && (await read()) === chartSource, 'diagram renders after preedit with source intact')
+    {
+      // 让组字恰好开始于异步渲染之后，确保未完成的页面不能抢先挂图。
+      const { renderDiagram } = await import('/src/render-diagram.ts')
+      const stage = document.createElement('pre')
+      const code = document.createElement('code')
+      code.className = 'language-mermaid'
+      code.textContent = 'flowchart LR\n  A[起点] --> B[终点]'
+      stage.append(code)
+      const box = document.createElement('div')
+      box.style.cssText = 'position:absolute;left:-10000px;top:0;width:500px'
+      box.append(stage)
+      document.body.append(box)
+      let checks = 0
+      let blocked = false
+      try {
+        await renderDiagram(code, () => true, undefined, async () => {
+          if (++checks === 2) {
+            await wait(75)
+            blocked = box.contains(code) && !box.querySelector('svg')
+          }
+        })
+        ck(blocked && !!box.querySelector('.md-mermaid svg'), 'inflight diagram awaits editor idle before swapping DOM')
+      } finally { box.remove() }
+    }
     await editDiagram(1)
     ck(
       editorState.viewMode === 'split' && srcMode.value.slice(srcMode.selectionStart).startsWith('flowchart'),

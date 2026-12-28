@@ -189,7 +189,7 @@ export async function drawSpan() {
   const ord = spanOrdered(selection.spanSel)
   if (ord && !(ord.b0 === ord.b1 && ord.r0 === ord.r1)) {
     await paintSpanOrd(ord, gen)
-    if (gen === spanPaint) refreshSelectionTools()
+    if (gen === spanPaint) refreshSelectionTools(!selection.dragging && !!toolsBar.hidden)
     return
   }
   if (gen !== spanPaint) return

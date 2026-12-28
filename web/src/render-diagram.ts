@@ -86,6 +86,7 @@ export async function renderDiagram(
   code: HTMLElement,
   current: () => boolean,
   onPreview?: (box: HTMLElement) => void,
+  waitForIdle?: (current: () => boolean) => Promise<void>,
 ): Promise<void> {
   if (!current() || code.hasAttribute(DONE)) return
   const src = code.textContent ?? ''
@@ -94,8 +95,12 @@ export async function renderDiagram(
   const id = `md-mermaid-${++seq}`
   try {
     const mermaid = await loadMermaid()
+    if (waitForIdle) await waitForIdle(current)
     if (!current()) return
     const { svg, bindFunctions } = await mermaid.render(id, src.trim())
+    // 加载库和生成 SVG 都可能跨过一次新的中文组字。替换源码框前再次等待，
+    // 再核对挂载实例，避免候选窗口下方的段落在组字中换位。
+    if (waitForIdle) await waitForIdle(current)
     if (!current()) return
     const box = document.createElement('div')
     box.className = 'md-mermaid'
@@ -109,6 +114,7 @@ export async function renderDiagram(
   } catch (err) {
     // mermaid 只在成功路径清理临时元素，出错时会把它留在 body 里。
     document.getElementById(`d${id}`)?.remove()
+    if (waitForIdle) await waitForIdle(current)
     if (current()) degrade(old, src, err)
   }
 }

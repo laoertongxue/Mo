@@ -69,7 +69,7 @@ export function diagramViewport(
           await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
           await waitForIdle(ready)
           if (!ready()) return
-          await renderDiagram(code, ready, box => previewControls(box, changed))
+          await renderDiagram(code, ready, box => previewControls(box, changed), waitForIdle)
           if (!current() || block.contains(code)) return
           observer.unobserve(pre)
           jobs.delete(pre)

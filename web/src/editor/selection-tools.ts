@@ -24,48 +24,55 @@ export const toolsBar = selectionBar(INLINE_ITEMS, (cmd) => {
   else void runInline(cmd)
 })
 let barFrame = 0
-export function refreshSelectionTools() {
-  if (barFrame) return
-  barFrame = requestAnimationFrame(() => {
-    barFrame = 0
-    if (
-      selection.dragging ||
-      editorState.wholeDoc ||
-      readOnly ||
-      proxy.ime.isComposing ||
-      !hasEditorSelection() ||
-      (document.activeElement !== proxy.ta && !toolsBar.contains(document.activeElement)) ||
-      editorState.viewMode === 'source' ||
-      slashMenu.open ||
-      wikilinkMenu.open
-    ) {
-      toolsBar.hidden = true
-      return
+export function refreshSelectionTools(immediate = false) {
+  // 短拖选松手后，首个工具条与选区同时出现。滚动、移动仍合并到下一帧。
+  if (immediate) {
+    if (barFrame) cancelAnimationFrame(barFrame)
+    paintSelectionTools()
+  } else if (!barFrame) {
+    barFrame = requestAnimationFrame(paintSelectionTools)
+  }
+}
+
+function paintSelectionTools() {
+  barFrame = 0
+  if (
+    selection.dragging ||
+    editorState.wholeDoc ||
+    readOnly ||
+    proxy.ime.isComposing ||
+    !hasEditorSelection() ||
+    (document.activeElement !== proxy.ta && !toolsBar.contains(document.activeElement)) ||
+    editorState.viewMode === 'source' ||
+    slashMenu.open ||
+    wikilinkMenu.open
+  ) {
+    toolsBar.hidden = true
+    return
+  }
+  const host = scroller.getBoundingClientRect()
+  let anchor: DOMRect | undefined
+  for (const mark of overlay.querySelectorAll<HTMLElement>('.md-sel:not(.whole-sel)')) {
+    const r = mark.getBoundingClientRect()
+    if (r.bottom >= host.top && r.top < host.bottom) {
+      anchor = r
+      break
     }
-    const host = scroller.getBoundingClientRect()
-    let anchor: DOMRect | undefined
-    for (const mark of overlay.querySelectorAll<HTMLElement>('.md-sel:not(.whole-sel)')) {
-      const r = mark.getBoundingClientRect()
-      if (r.bottom >= host.top && r.top < host.bottom) {
-        anchor = r
-        break
-      }
-    }
-    if (!anchor) {
-      toolsBar.hidden = true
-      return
-    }
-    const multi = selection.spanSel && selection.spanSel.aBlock !== selection.spanSel.fBlock
-    for (const btn of toolsBar.querySelectorAll<HTMLButtonElement>('button')) {
-      btn.disabled = !!multi && btn.dataset.action === 'link'
-    }
-    toolsBar.hidden = false
-    const x = anchor.left + (anchor.width - toolsBar.offsetWidth) / 2
-    const y = anchor.top - toolsBar.offsetHeight - 8
-    toolsBar.style.left = Math.max(8, Math.min(window.innerWidth - toolsBar.offsetWidth - 8, x)) + 'px'
-    toolsBar.style.top =
-      Math.min(window.innerHeight - toolsBar.offsetHeight - 8, y < host.top ? anchor.bottom + 8 : y) + 'px'
-  })
+  }
+  if (!anchor) {
+    toolsBar.hidden = true
+    return
+  }
+  const multi = selection.spanSel && selection.spanSel.aBlock !== selection.spanSel.fBlock
+  for (const btn of toolsBar.querySelectorAll<HTMLButtonElement>('button')) {
+    btn.disabled = !!multi && btn.dataset.action === 'link'
+  }
+  toolsBar.hidden = false
+  const x = anchor.left + (anchor.width - toolsBar.offsetWidth) / 2
+  const y = anchor.top - toolsBar.offsetHeight - 8
+  toolsBar.style.left = Math.max(8, Math.min(window.innerWidth - toolsBar.offsetWidth - 8, x)) + 'px'
+  toolsBar.style.top =
+    Math.min(window.innerHeight - toolsBar.offsetHeight - 8, y < host.top ? anchor.bottom + 8 : y) + 'px'
 }
 scroller.addEventListener(
   'scroll',
