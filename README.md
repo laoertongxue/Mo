@@ -76,6 +76,8 @@
 
 **[v0.5.1 正式版](docs/releases/v0.5.1.md)**　新增三种单篇排版预设和字体试看，调整中英混排、标题断行和导出分页，修复启动时控件短暂堆在左上角的问题。
 
-历史版本　[v0.5.0](docs/releases/v0.5.0.md) · [Beta 3](docs/releases/v0.5.0-beta.3.md) · [Beta 2](docs/releases/v0.5.0-beta.2.md) · [Beta 1](docs/releases/v0.5.0-beta.1.md) · [全部版本](https://github.com/laoertongxue/Mo/releases)
+以下为历史记录。
+
+[v0.5.0](docs/releases/v0.5.0.md) · [Beta 3](docs/releases/v0.5.0-beta.3.md) · [Beta 2](docs/releases/v0.5.0-beta.2.md) · [Beta 1](docs/releases/v0.5.0-beta.1.md) · [全部版本](https://github.com/laoertongxue/Mo/releases)
 
 [开发与测试](docs/build.md) · [前端架构](docs/frontend-architecture.md) · [MIT 许可证](LICENSE)
