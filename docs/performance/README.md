@@ -14,7 +14,7 @@
 
 ## v0.4.0 · macOS 写作窗口
 
-![三种文稿的启动耗时与滚动时挂载的段落数](long-form.svg)
+[![三种文稿的启动耗时与滚动时挂载的段落数](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.0/docs/performance/long-form.svg)](long-form.svg)
 
 每次测试启动一个新进程，打开一篇刚生成的本地 Markdown 文稿。等正文和书架出现后，让首段获得输入焦点，再从头到尾跳转到 45 个位置。三档共 9 次启动、405 次滚动采样。
 

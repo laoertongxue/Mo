@@ -40,11 +40,11 @@
 
 | 单篇 | 多篇同名 | 八层目录 |
 |---|---|---|
-| ![单篇](one.png) | ![重名](many.png) | ![深层目录](deep.png) |
+| [![单篇](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.0/docs/audit/2026-12-21/recheck/one.png)](one.png) | [![重名](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.0/docs/audit/2026-12-21/recheck/many.png)](many.png) | [![深层目录](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.0/docs/audit/2026-12-21/recheck/deep.png)](deep.png) |
 
 超长路径使用独立滚动区。目标很长时需要滚动才能看完远端地址。删除清单默认展开，确认按钮与清单分开。
 
-![长路径和 13 项删除的重新确认](sync.png)
+[![长路径和 13 项删除的重新确认](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.0/docs/audit/2026-12-21/recheck/sync.png)](sync.png)
 
 ## 五角色复审
 

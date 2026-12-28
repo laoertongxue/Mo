@@ -6,7 +6,7 @@
 
 [下载 v0.5.0 正式版](https://github.com/laoertongxue/Mo/releases/tag/v0.5.0) · [这次更新了什么](docs/releases/v0.5.0.md) · [使用指南](docs/guide.md) · [体验文稿](docs/写作体验试用稿.md) · [反馈问题](https://github.com/laoertongxue/Mo/issues)
 
-![在墨中写一篇江南游记，表格与正文对齐](docs/screenshot.png)
+[![在墨中写一篇江南游记，表格与正文对齐](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.0/docs/screenshot.png)](docs/screenshot.png)
 
 ## 从一篇文章开始
 
@@ -23,11 +23,11 @@
 
 | 暖纸上的字体管理 | 夜墨与章节大纲 |
 | --- | --- |
-| ![全局默认字体、当前文稿字体与本机字体预览](docs/screenshots/fonts.png) | ![夜墨下通过大纲定位章节](docs/screenshots/night.png) |
+| [![全局默认字体、当前文稿字体与本机字体预览](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.0/docs/screenshots/fonts.png)](docs/screenshots/fonts.png) | [![夜墨下通过大纲定位章节](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.0/docs/screenshots/night.png)](docs/screenshots/night.png) |
 
 右下角的三个文字开关可以叠加。**专注**（F8）突出当前段落，**打字机**（F9）让光标行尽量留在视野中央，**禅**（Mac 上按 ⌘⇧↩）暂时收起工具栏、书架和大纲。禅模式的退出提示会自动淡出，按 Esc 或将鼠标移到窗口底部即可退出。
 
-![同时开启专注与打字机](docs/screenshots/modes.png)
+[![同时开启专注与打字机](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.0/docs/screenshots/modes.png)](docs/screenshots/modes.png)
 
 常用 Typora 的作者可以在「帮助 → 快捷键」切换导航方案。两套方案都支持用 `⌘⇧T` 或 `Ctrl+Shift+T` 重开最近关闭的文件。
 
@@ -37,7 +37,7 @@
 
 | 中文排版预览 | 按章节演示 |
 | --- | --- |
-| ![选择要应用的排版差异](docs/screenshots/typography.png) | ![演示时表格按正文宽度均分各列](docs/screenshots/present.png) |
+| [![选择要应用的排版差异](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.0/docs/screenshots/typography.png)](docs/screenshots/typography.png) | [![演示时表格按正文宽度均分各列](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@v0.5.0/docs/screenshots/present.png)](docs/screenshots/present.png) |
 
 默认表格跟随正文可用宽度，列宽平分。若已手动调整部分列，其他列分配剩余宽度。需要分享时，打开「更多 → 导出」。
 
