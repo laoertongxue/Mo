@@ -735,6 +735,11 @@ async function main() {
     sp.setCurrent(0)
     ok('wrapped result has unique current state', list.scrollTop === 0 &&
       list.querySelectorAll('[aria-current=true]').length === 1 && list.firstChild.classList.contains('cur'))
+    list.style.paddingTop = '16px'
+    sp.setCurrent(total - 1)
+    sp.setCurrent(0)
+    ok('wrap restores leading space without moving focus', list.scrollTop === 0 &&
+      document.activeElement === sp.input && list.firstChild.getAttribute('aria-current') === 'true')
     for (const shiftKey of [false, true]) sp.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey }))
     sp.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true }))
     ok('search Enter directions and IME guard', steps.join() === '1,-1')

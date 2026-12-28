@@ -159,7 +159,9 @@ export function createSearchPanel(h: SearchPanelHandlers) {
     if (current) {
       current.classList.add('cur')
       current.setAttribute('aria-current', 'true')
-      current.scrollIntoView({ block: 'nearest' })
+      // 首项上方有留白。nearest 可能只滚到行边缘，回绕时要完整回到列表顶部。
+      if (idx === 0) list.scrollTop = 0
+      else current.scrollIntoView({ block: 'nearest' })
     }
     // 截断提示也占一行，但不计入命中数。
     count.textContent = current ? `${idx + 1}/${hitCount}` : hitCount ? String(hitCount) : emptyMessage
