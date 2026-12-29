@@ -466,8 +466,9 @@ const typeAt = (src: string, caret: number, text: string) => src.slice(0, caret)
   assert.ok(/clearCellRange\(\)/.test(functionSource('editor/activation', 'activateBlock')), 'activating another block clears stale range')
   // Tab：统一 tableNav（内容起点），末格加行后 caret 回调落到新行首格；首格 Shift+Tab 返回 true 吞键
   const tab = functionSource('editor/tables', 'handleTableTab')
-  assert.ok(/tableNav\(editorState\.activeRaw, editorState\.caretRaw, shift \? -1 : 1\)/.test(tab), 'handleTableTab uses tableNav')
-  assert.ok(/tableTargetAt\(editorState\.activeRaw, editorState\.caretRaw\)/.test(tab), 'handleTableTab resolves target table (multi/nested)')
+  assert.ok(tab.includes('const src = ta.value') && tab.includes('proxy.setValue(next, first)'), 'use live input while Tab is pending')
+  assert.ok(/tableNav\(src, pos, shift \? -1 : 1\)/.test(tab), 'handleTableTab uses tableNav')
+  assert.ok(/tableTargetAt\(src, pos\)/.test(tab), 'handleTableTab resolves target table (multi/nested)')
   assert.ok(/tableAddRow\(src, ti\)/.test(tab) && /tableCellStartAtIndex\(next, tableRowCount\(next, ti\) - 1, 0, ti\)/.test(tab), 'add-row Tab puts caret in target table new row first cell')
   assert.ok(/return true\s*\}$/.test(tab), 'first-cell Shift+Tab path returns true (preventDefault, stay in editor)')
   // mutateBlock caret 回调：编辑落地后设置光标并定位代理选区
@@ -528,7 +529,7 @@ const typeAt = (src: string, caret: number, text: string) => src.slice(0, caret)
   assert.ok(/blk\.querySelectorAll\('table'\)\[ti\]/.test(paint), 'paintTableCell uses target table element')
   assert.ok(/tableDataIndex\(editorState\.activeRaw, editorState\.caretRaw, ti\)/.test(paint), 'paintTableCell uses target table index for md cells too')
   const enter = functionSource('editor/keyboard', 'applyTableEnter')
-  assert.ok(/tableDataIndex\(editorState\.activeRaw, at\)/.test(enter) && /htmlTableInfos\(editorState\.activeRaw\)/.test(enter), 'applyTableEnter handles md + HTML cells in containers/nested tables')
+  assert.ok(enter.includes('const src = proxy.ta.value') && /tableDataIndex\(src, at\)/.test(enter) && /htmlTableInfos\(src\)/.test(enter), 'applyTableEnter handles md + HTML cells in containers/nested tables')
   assert.ok(/<br>/.test(enter) && /return insideTable/.test(enter), 'applyTableEnter inserts <br> in cells and swallows structural lines')
 }
 

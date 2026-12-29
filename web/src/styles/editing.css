@@ -175,3 +175,12 @@ html.md-webkit .md-proxy {
   background: var(--bg);
   color: var(--fg);
 }
+
+/* 段尾硬换行只占布局空间，不把定位字符写入 Markdown。 */
+#content p > [data-mo-line-end] {
+  display: inline-block;
+  width: 0;
+  height: 1.2em;
+  vertical-align: text-bottom;
+  pointer-events: none;
+}

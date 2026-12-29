@@ -7,7 +7,8 @@ import { normToRaw, rawToNorm } from '../proxy'
 import { drawCaret } from './caret'
 import { pointToSource, caretRect } from '../caret'
 import { tableEmptyCellRect } from '../table-dom'
-import { docState } from '../documents/session'
+import { cur, docState } from '../documents/session'
+import { continueAfterDiagram, placeInGap } from './document-end'
 import { visualEndOffset, visualStartOffset } from '../caret-entry'
 import { afterGrapheme, stepCaret } from '../editing'
 import { spanOrdered } from '../editor-context'
@@ -62,6 +63,12 @@ async function moveToBlock(index: number, dir: -1 | 1, x: number, shift: boolean
   if (!current()) return
   const blk = editorState.v.nodeAt(index)
   if (src == null || !blk) return
+  if (!shift && !editorState.atDocumentEnd) {
+    const next = dir > 0 ? index : index + 1
+    const rows = editorState.v.metaAt(next)?.blank_offsets?.length
+    if (rows && placeInGap(next, dir > 0 ? 0 : rows - 1)) return
+  }
+  if (!shift && dir > 0 && await continueAfterDiagram(index)) return
   const box = blk.getBoundingClientRect()
   const y = dir < 0 ? box.bottom - 10 : box.top + 10
   const hit = pointToSource(blk, src, x, y)
@@ -69,6 +76,7 @@ async function moveToBlock(index: number, dir: -1 | 1, x: number, shift: boolean
 }
 
 async function crossVertical(dir: -1 | 1, shift: boolean) {
+  if (!shift && dir > 0 && await continueAfterDiagram(editorState.activeBlock)) return
   const blk = editorState.v.nodeAt(editorState.activeBlock)
   const rect = blk
     ? (tableEmptyCellRect(blk, editorState.activeRaw, editorState.caretRaw) ??
@@ -78,7 +86,7 @@ async function crossVertical(dir: -1 | 1, shift: boolean) {
     const x = rect.left + 1
     const y = dir < 0 ? rect.top - 8 : rect.bottom + 8
     const box = blk.getBoundingClientRect()
-    if (y > box.top && y < box.bottom) {
+    if (y > box.top + (blk.style.paddingTop ? parseFloat(getComputedStyle(blk).paddingTop) : 0) && y < box.bottom) {
       const hit = pointToSource(blk, editorState.activeRaw, x, y)
       if (hit != null && hit !== editorState.caretRaw) {
         await placeCaret(editorState.activeBlock, editorState.activeRaw, hit, shift)
@@ -128,6 +136,20 @@ export function handleArrow(e: KeyboardEvent): boolean {
   const ta = proxy.ta
   const pos = ta.selectionStart ?? 0
   const end = ta.selectionEnd ?? pos
+  const gap = editorState.atDocumentEnd && cur()?.paragraphEnd?.gap
+  if (gap) {
+    const dir = key === 'ArrowLeft' || key === 'ArrowUp' ? -1 : 1
+    queueNav(async () => {
+      if (!placeInGap(gap.index, gap.row + dir))
+        await moveToBlock(dir < 0 ? gap.index - 1 : gap.index, dir, 0, false)
+    })
+    return true
+  }
+  if (editorState.atDocumentEnd && shift && (key === 'ArrowLeft' || key === 'ArrowUp')) {
+    // 待输入段没有可选文字，先回到末块，避免创建指向不存在块的选区。
+    queueNav(() => crossHorizontal(-1, false))
+    return true
+  }
   if (!shift && pos !== end && !selection.spanSel) return false
   if (!selection.spanSel && pos === end && ta.value === editorState.activeNorm)
     editorState.caretRaw = normToRaw(editorState.activeRaw, pos)

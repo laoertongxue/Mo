@@ -14,6 +14,10 @@ class EditorState {
   // main() 在创建文档和绑定输入之前安装虚拟滚动器。
   v!: Virtualizer
   activeBlock = -1
+  // 块数本身是待输入的文末段，不能加入真实块表或参与导出。
+  get atDocumentEnd(): boolean {
+    return !this.wholeDoc && this.activeBlock > 0 && this.activeBlock === this.v.metaCount()
+  }
   /** 当前块的**原始**源码（Rust 给的字节真相）。DOM 映射与发给 Rust 的偏移都用它。 */
   activeRaw = ''
   /** 当前块的规范化源码（textarea 持有它：HTML 规范会把 `\r\n` 换成 `\n`）。 */

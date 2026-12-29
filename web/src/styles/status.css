@@ -78,6 +78,8 @@
 }
 
 #status-saved {
+  flex-shrink: 0;
+  max-width: 100%;
   border-radius: 5px;
   line-height: 24px;
 }
@@ -90,6 +92,34 @@
 
 #status-saved.is-dirty:hover {
   background: var(--accent-soft);
+}
+
+#status-saved.is-failed { color: var(--danger); }
+#status-saved:disabled { opacity: 1; color: var(--fg-dim); }
+
+/* 窄窗不显示选区，优先给保存状态和字数留位置。 */
+@media (max-width: 900px) {
+  #statusbar .status-left { max-width: calc(100% - 170px); }
+}
+
+/* 与空稿光标共用版心和上边距，不生成正文节点、选区或可点击区域。 */
+@media screen {
+  html:not([data-printing]):not([data-native-print]) #mainpane:not(:has(#leave-readonly:not([hidden])))
+  #content[data-empty]:not(:has(.md-ime-preedit:not([hidden]), .blk[data-index]))::before {
+    content: '输入 / 快速插入内容';
+    position: absolute;
+    top: 4px;
+    left: 23px;
+    right: 16px;
+    color: var(--fg-faint);
+    font-size: var(--md-font-size);
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+    user-select: none;
+  }
 }
 
 #status-chars {

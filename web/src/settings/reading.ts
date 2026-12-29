@@ -1,7 +1,7 @@
 import type { ReadingView } from '../ui'
 import { layoutState, relayoutSoon } from '../app/layout'
 import { cur } from '../documents/session'
-import { readingPresets } from './typography'
+import { dailyReading } from './typography'
 import { bodyFontCss } from './fonts'
 import { configState } from './preferences'
 
@@ -30,8 +30,8 @@ function loadReadingViews(): Record<string, ReadingView> {
           fontSize,
           colWidth,
           fontFamily: typeof r.fontFamily === 'string' ? r.fontFamily : '',
-          lineHeight: lineHeight >= 1.2 && lineHeight <= 2.4 ? lineHeight : 1.8,
-          paraGap: paraGap >= 0 && paraGap <= 48 ? paraGap : 18,
+          lineHeight: lineHeight >= 1.2 && lineHeight <= 2.4 ? lineHeight : dailyReading.lineHeight,
+          paraGap: paraGap >= 0 && paraGap <= 48 ? paraGap : dailyReading.paraGap,
         }
       }
     }
@@ -50,7 +50,7 @@ function saveReadingViews(): void {
 }
 
 export function readingDefaults(): ReadingView {
-  const { fontSize, colWidth, lineHeight, paraGap } = readingPresets[1]
+  const { fontSize, colWidth, lineHeight, paraGap } = dailyReading
   return { fontSize, colWidth, lineHeight, paraGap, fontFamily: '' }
 }
 
@@ -67,8 +67,8 @@ export function rememberReading(path: string, r: ReadingView): void {
 export function applyReading(r: ReadingView, relayout = true): void {
   document.documentElement.style.setProperty('--md-font-size', `${r.fontSize}px`)
   document.documentElement.style.setProperty('--md-col-w', `${r.colWidth}px`)
-  document.documentElement.style.setProperty('--md-line-h', `calc(var(--md-font-size) * ${r.lineHeight || 1.8})`)
-  document.documentElement.style.setProperty('--md-gap', `${r.paraGap ?? readingPresets[1].paraGap}px`)
+  document.documentElement.style.setProperty('--md-line-h', `calc(var(--md-font-size) * ${r.lineHeight || dailyReading.lineHeight})`)
+  document.documentElement.style.setProperty('--md-gap', `${r.paraGap ?? dailyReading.paraGap}px`)
   document.documentElement.style.setProperty('--md-body-font', bodyFontCss(r.fontFamily, configState.prefs.defaultFont))
   layoutState.lastColWidth = r.colWidth
   if (relayout) relayoutSoon(80)

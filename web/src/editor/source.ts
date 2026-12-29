@@ -83,6 +83,10 @@ function bodyRange() {
     return { pos: Math.min(anchor, focus), end: Math.max(anchor, focus),
       direction: anchor > focus ? 'backward' as const : 'forward' as const }
   }
+  if (editorState.atDocumentEnd) {
+    const pos = cur()?.paragraphEnd?.offset ?? 0
+    return { pos, end: pos, direction: 'none' as const }
+  }
   const base = offset(editorState.activeBlock)
   const ta = proxy.ta
   if (ta.selectionStart !== ta.selectionEnd && ta.value === editorState.activeNorm) {

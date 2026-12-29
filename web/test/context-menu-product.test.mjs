@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { BLOCK_COMMANDS } from '../src/paragraph.ts'
 import { INLINE_ITEMS } from '../src/editor/commands.ts'
+import { selectionBlocks } from '../src/editor/selection-block.ts'
 import { shortcutLabel } from '../src/shortcuts.ts'
 import { imageWidthChange } from '../src/editor/markdown-compatibility.ts'
 
@@ -161,13 +162,27 @@ test('自定义宽度与预设共用图片转换，取消、输入无效和宽�
 })
 
 test('floating selection actions fit a short row and retain shortcut hints', () => {
-  const { env, deps, calls } = fixture()
-  const bar = load('writing-ui', env, deps).selectionBar(INLINE_ITEMS, deps.runInline)
-  assert.ok(bar.children.length <= 6, String(bar.children.length))
-  const bold = bar.children.find(b => b.dataset.action === 'bold')
-  assert.ok(bold.title.includes(shortcutLabel('CmdOrCtrl+B')))
-  bold.click()
-  assert.deepEqual(calls, ['bold'])
+  const { env, deps, calls, document, proxy } = fixture()
+  let moves = 0, prevented = false
+  const bar = load('writing-ui', env, deps).selectionBar(INLINE_ITEMS, selectionBlocks, deps.runInline, () => moves++)
+  const visible = () => bar.children.filter(b => !b.hidden).map(b => b.dataset.action)
+  const button = id => bar.children.find(b => b.dataset.action === id)
+  const inline = ['bold', 'italic', 'inline-code', 'strike', 'highlight', 'link', 'clear-format', 'card']
+  assert.deepEqual(visible(), ['block', ...inline])
+  bar.onmousedown({ preventDefault() { prevented = true } })
+  assert.ok(prevented)
+  assert.ok(button('bold').title.includes(shortcutLabel('CmdOrCtrl+B')))
+  for (const cmd of inline) button(cmd).click()
+  assert.deepEqual(calls, inline)
+  button('block').click()
+  assert.deepEqual(visible(), ['block', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'quote'])
+  assert.ok(button('h2').title.includes(shortcutLabel('CmdOrCtrl+2')))
+  button('h2').click()
+  assert.deepEqual(calls.pop(), { block: 'h2' })
+  button('block').click()
+  assert.equal(document.activeElement, proxy)
+  assert.equal(moves, 2)
+  assert.deepEqual(visible(), ['block', ...inline])
 })
 
 test('read-only image retains copy path without editing actions', () => {

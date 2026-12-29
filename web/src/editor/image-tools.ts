@@ -59,12 +59,30 @@ export function imageKey(url: string): string {
   }
 }
 
-export function editImage(src: string, url: string, occurrence: number, edit: (image: string) => string): string {
+// 行内和 HTML 图可按路径在 mapImages 中定位。引用图的路径在别处定义，只能按渲染区间定位。
+export type ImageOccurrence = number | { start: number; token: string }
+
+export function referenceImage(token: string) {
+  return /^!\[((?:\\.|[^\]\\\n])*)\](?:\[((?:\\.|[^\]\\\n])*)\])?([ \t]*\{width=\d+\})?$/.exec(token)
+}
+
+export function editImage(src: string, url: string, occurrence: ImageOccurrence, edit: (image: string) => string): string {
+  if (typeof occurrence !== 'number') {
+    const { start, token } = occurrence
+    if (start < 0 || !referenceImage(token) || !src.startsWith(token, start)) return src
+    return src.slice(0, start) + edit(token) + src.slice(start + token.length)
+  }
   const key = imageKey(url)
-  return mapImages(src, (token, info) => imageKey(info.url) === key && occurrence-- === 0 ? edit(token) : token)
+  let remaining = occurrence
+  return mapImages(src, (token, info) => imageKey(info.url) === key && remaining-- === 0 ? edit(token) : token)
 }
 
 export function changeImagePath(token: string, path: string): string {
+  const ref = referenceImage(token)
+  if (ref) {
+    const encoded = path.replace(/[()\s<>"|]/g, c => '%' + c.charCodeAt(0).toString(16).padStart(2, '0'))
+    return '![' + ref[1] + '](' + encoded + ')' + (ref[3] ?? '')
+  }
   return mapImages(token, (image, { pathStart, pathEnd }) => {
     if (pathStart == null) {
       const attr = attribute(image, 'src')!

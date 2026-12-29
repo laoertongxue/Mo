@@ -574,7 +574,7 @@ Section Install
   ; 注册为 .md 可选默认程序（Windows 10/11 仍需用户在系统设置里确认）
   ${If} $OptDefault = 1
     WriteRegStr HKCU "Software\MarkEditor\Capabilities" "ApplicationName" "${PRODUCTNAME}"
-    WriteRegStr HKCU "Software\MarkEditor\Capabilities" "ApplicationDescription" "墨 Mo · 为中文写作设计的本地 Markdown 编辑器"
+    WriteRegStr HKCU "Software\MarkEditor\Capabilities" "ApplicationDescription" "墨 Mo · 中文 Markdown 写作、图文排版与断点续写"
     WriteRegStr HKCU "Software\MarkEditor\Capabilities" "FileAssociations\.md" "MarkEditor.md"
     WriteRegStr HKCU "Software\RegisteredApplications" "MarkEditor" "Software\MarkEditor\Capabilities"
     WriteRegStr HKCU "Software\Classes\MarkEditor.md" "" "Markdown 文档"

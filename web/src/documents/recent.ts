@@ -14,11 +14,12 @@ import { reportFailure, draftProtectedAt } from '../app/status'
 import { editTail, enqueueTabEdit } from '../editor/session'
 import { scheduleIdle } from './drafts'
 import { updateWelcome } from '../app/welcome'
+import { forgetPosition } from './position'
 
 type DraftEntry = { key: string; title: string; path: string; mtime_ms: number; revision: string; error?: string }
 
 async function readListedDraft(entry: DraftEntry) {
-  const draft = await invoke<{ text: string; path: string; mtime_ms: number } | null>('read_draft', { key: entry.key })
+  const draft = await invoke<{ text: string; path: string; title: string; mtime_ms: number } | null>('read_draft', { key: entry.key })
   if (!draft) throw new Error('这份草稿已不存在')
   if (draft.path !== entry.path || draft.mtime_ms !== entry.mtime_ms)
     throw new Error('草稿已变化，请刷新列表后重试')
@@ -52,6 +53,7 @@ async function removeFromRecent(snapshot: string[], path?: string) {
   }
   if (path) recordTabClose(path, 'trash', true)
   else clearClosedTabs()
+  forgetPosition(path)
   try {
     if (!path || sessionStorage.getItem('md-path') === path) sessionStorage.removeItem('md-path')
   } catch {
@@ -246,17 +248,26 @@ async function openUntitledDraft(entry: DraftEntry): Promise<void> {
         throw new Error('目标标签已变化，请重试')
       // 路径稿（包括元数据损坏的 p 键）只取正文，不占用原文件的草稿键。
       const reuse = !draft.path && key.startsWith('untitled-')
-      if (reuse) t.draftKeyOverride = key
+      if (reuse) {
+        t.draftKeyOverride = key
+        if (draft.title && draft.title !== '未命名') t.draftTitle = draft.title
+      }
       const target = draftKeyFor(t)
       const valid = () => empty() && draftKeyFor(t) === target
       try {
         await enqueueTabEdit(t.id, () => applyDocumentText(t, draft.text, undefined, valid))
       } catch (e) {
-        if (reuse && !t.dirty && t.draftKeyOverride === key) t.draftKeyOverride = undefined
+        if (reuse && !t.dirty && t.draftKeyOverride === key) {
+          t.draftKeyOverride = undefined
+          t.draftTitle = undefined
+        }
         throw e
       }
       t.restoredPending = true
-      if (reuse && draft.mtime_ms) draftProtectedAt.set(t, draft.mtime_ms)
+      if (reuse && draft.mtime_ms) {
+        t.protectedRevision = t.rev
+        draftProtectedAt.set(t, draft.mtime_ms)
+      }
       scheduleIdle()
       updateWelcome(true)
     })

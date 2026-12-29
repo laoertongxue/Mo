@@ -15,6 +15,29 @@
 }
 
 /* ---- 斜杠菜单 ---- */
+#slash-menu {
+  width: min(252px, calc(100vw - 16px));
+  min-width: 0;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+}
+#slash-menu .slash-group-title {
+  padding: 4px 10px;
+  color: var(--fg-dim);
+  font-size: 12px;
+  font-weight: 600;
+}
+#slash-menu [role='group']:first-child .slash-group-title::after {
+  content: "↑↓ 选择　↵ 插入　Esc 关闭";
+  float: right;
+  font-weight: 400;
+}
+#slash-menu [role='group'] + [role='group'] {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+#slash-menu button:hover:not(.on) { background: transparent; }
 .slash-menu {
   position: fixed;
   z-index: 80;

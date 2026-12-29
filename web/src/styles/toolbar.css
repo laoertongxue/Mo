@@ -38,6 +38,20 @@
   letter-spacing: 0.01em;
 }
 
+#crumb button {
+  max-width: 100%;
+  padding: 2px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  cursor: text;
+}
+
+#crumb button:hover { color: var(--accent); text-decoration: underline; }
+
 /* 窄窗下 docbar 左内边距由 20px 减至 14px，路径仍对齐首个标签文字。 */
 @media (max-width: 900px) {
   #crumb { padding-left: 11px; }
@@ -140,6 +154,45 @@ html[data-mode='detailed'] .save-state {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.tab-rename {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: var(--fg-dim);
+  cursor: pointer;
+}
+
+.tab-rename::before {
+  content: '';
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  clip-path: path('M1 10 L9 2 L12 5 L4 13 L1 13 Z M10 1 L11 0 L14 3 L13 4 Z');
+}
+
+.tab-rename:hover { color: var(--accent); background: var(--pill); }
+#tabs .tab-title-input ~ :is(.tab-main, .tab-rename) { display: none; }
+#tabs .tab:has(.tab-title-input) { max-width: min(264px, 100%); }
+.tab-title-input {
+  width: 240px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--accent);
+  border-radius: 7px;
+  font: inherit;
+  outline: none;
+}
+.tab-title-input:invalid { border-color: var(--danger); }
+#mainpane:has(.tab-title-input:focus) .md-caret { visibility: hidden; }
 
 .tab-dot {
   width: 5px;

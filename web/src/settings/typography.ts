@@ -3,11 +3,12 @@ import type { ReadingView } from './types'
 // 预设只组合本篇已有的四项排版参数。字体和继承关系独立，旧文稿无需迁移。
 export const readingPresets = [
   { label: '紧凑', fontSize: 15, lineHeight: 1.6, paraGap: 12, colWidth: 640 },
-  { label: '日常', fontSize: 16.5, lineHeight: 1.8, paraGap: 16, colWidth: 680 },
+  { label: '日常', fontSize: 16, lineHeight: 1.625, paraGap: 8, colWidth: 820 },
   { label: '舒展', fontSize: 18, lineHeight: 1.9, paraGap: 20, colWidth: 744 },
 ] as const
 export const columnWidths = [640, 680, 744, 820]
-export const defaultMeasure = readingPresets[1].colWidth
+export const dailyReading = readingPresets[1]
+export const defaultMeasure = dailyReading.colWidth
 
 type Preset = typeof readingPresets[number]
 

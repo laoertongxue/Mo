@@ -57,7 +57,9 @@ export type SettingsPrefs = {
   recordRecent: boolean
   /** 底部状态栏。 */
   showStatusbar: boolean
-  /** 光标离开行内标记后收起。默认开。 */
+  /** 高级选项，默认不在正文展开 Markdown。 */
+  revealInlineMarks?: boolean
+  /** 仅在开启行内标记后使用。 */
   foldMarks: boolean
   brushCursor: boolean
 }

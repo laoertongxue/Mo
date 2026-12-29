@@ -12,9 +12,10 @@ import { normToRaw, normalizeSource } from '../proxy'
 import { syncProxyFont } from './composition'
 import { tableEmptyCellRect } from '../table-dom'
 import { proxyAnchorFor } from '../ime-overlay'
+import { cur } from '../documents/session'
 import { timing } from './timing'
 
-/** 光标进入行内样式时展开 markdown 标记（所见即所得：离开再收起）。 */
+/** 高级模式下可展开行内标记，默认保持渲染好的文字。 */
 let revealEl: HTMLElement | null = null
 let revealHtml = ''
 let revealRaw = ''
@@ -45,16 +46,29 @@ function applyInlineReveal(el: HTMLElement, raw: string, r: { s: number; e: numb
   replaceWithReveal(el, raw, inner, r.s)
 }
 
+// “链接”命令会把输入点放进 ](地址) 内。编辑地址时须能看见输入，点入链接文字仍保持折叠。
+function inLinkDestination(): boolean {
+  const { activeRaw, caretRaw, activeBlock, v } = editorState
+  if (caretRaw < 2 || !activeRaw.includes('](')) return false
+  const blk = v.nodeAt(activeBlock)
+  const el = blk && deepestSrcEl(blk, caretRaw)
+  if (!el || el.tagName !== 'A') return false
+  const r = srcRange(el)
+  return !!r && caretRaw < r.e && activeRaw.lastIndexOf('](', caretRaw - 2) >= r.s
+}
+
 /** @returns 是否改动了 DOM（调用方需在改动后重测光标）。 */
 function syncInlineReveal(): boolean {
-  if (configState.prefs.foldMarks === false && revealEl && revealBlock === editorState.activeBlock) return false
-  if (editorState.wholeDoc || editorState.activeBlock < 0 || proxy.ime.isComposing || imeHasOverlay()) {
+  const { revealInlineMarks, foldMarks } = configState.prefs
+  if (editorState.wholeDoc || editorState.activeBlock < 0 || editorState.viewMode === 'source' ||
+      proxy.ime.isComposing || imeHasOverlay() || (!revealInlineMarks && !inLinkDestination())) {
     if (revealEl) {
       clearInlineReveal()
       return true
     }
     return false
   }
+  if (revealInlineMarks && foldMarks === false && revealEl?.isConnected && revealBlock === editorState.activeBlock) return false
   const blk = editorState.v?.nodeAt(editorState.activeBlock)
   if (!blk) {
     if (revealEl) {
@@ -123,24 +137,38 @@ function syncInlineReveal(): boolean {
 export function drawCaret(fromRetry = false) {
   const blk = editorState.v?.nodeAt(editorState.activeBlock)
   // 只给普通文本加笔锋，保持表格、代码、公式和选区的原始插入边界。
+  const tail = editorState.atDocumentEnd
   const prose = blk?.firstElementChild?.matches('p, h1, h2, h3, h4, h5, h6, blockquote, ul, ol')
-  caretEl.classList.toggle('ink-nib', !!prose || (editorState.wholeDoc && editorState.v?.metaCount() === 0))
-  if (editorState.wholeDoc && editorState.v?.metaCount() === 0 && editorState.viewMode !== 'source' && !readOnly) {
-    // 空文档没有可测量的块；第一行也要给光标、预编辑文字和 IME 候选框一个锚点。
+  caretEl.classList.toggle('ink-nib', tail || !!prose || (editorState.wholeDoc && editorState.v?.metaCount() === 0))
+  if ((tail || (editorState.wholeDoc && editorState.v?.metaCount() === 0)) && editorState.viewMode !== 'source' && !readOnly) {
+    // 新段没有 DOM。用末块实际底边定位光标、预编辑文字和 IME 候选框。
     const style = getComputedStyle(content)
     const height = parseFloat(style.getPropertyValue('--md-font-size')) * 1.3 || 22
     const host = overlay.getBoundingClientRect()
+    const last = tail ? editorState.v.blockFrame(editorState.activeBlock - 1) : null
+    const gap = tail ? cur()?.paragraphEnd?.gap : undefined
+    const next = gap && editorState.v.nodeAt(gap.index)
+    const top = gap && next
+      ? next.getBoundingClientRect().top - host.top + gap.row * parseFloat(getComputedStyle(next).paddingTop) /
+        (editorState.v.metaAt(gap.index)?.blank_offsets?.length || 1) + 4
+      : last ? last.top + last.height + 4 : 4
+    overlayState.lastCaretGeom = null
+    if (!proxy.ime.isComposing) {
+      proxy.ta.style.font = preeditEl.style.font = 'var(--md-font-size)/var(--md-line-h) var(--md-body-font, var(--md-font))'
+      proxy.ta.style.letterSpacing = preeditEl.style.letterSpacing = 'normal'
+    }
     const text = imeOverlayText()
     preeditEl.hidden = !text
     preeditEl.textContent = text
-    Object.assign(preeditEl.style, { left: '16px', top: '4px', height: height + 'px', lineHeight: height + 'px' })
+    Object.assign(preeditEl.style, { left: '16px', top: top + 'px', height: height + 'px', lineHeight: height + 'px' })
     const left = 16 + (text ? preeditEl.offsetWidth : 0)
-    Object.assign(caretEl.style, { display: 'block', left: left + 'px', top: '4px', height: height + 'px' })
+    Object.assign(caretEl.style, { display: 'block', left: left + 'px', top: top + 'px', height: height + 'px' })
     const fixed = proxy.ime.isComposing && document.documentElement.classList.contains('md-webkit')
-    proxy.place(new DOMRect(host.left + (fixed ? 16 : left), host.top + 4, 1, height), host)
+    proxy.place(new DOMRect(host.left + (fixed ? 16 : left), host.top + top, 1, height), host)
     return
   }
-  if (!blk || editorState.wholeDoc) {
+  // Mermaid 的按钮与 SVG 标签没有对应的正文偏移。
+  if (!blk || editorState.wholeDoc || blk.querySelector(':scope > .md-mermaid, img[data-image-align]')) {
     clearInlineReveal()
     caretEl.style.display = 'none'
     overlayState.lastCaretGeom = null
@@ -151,7 +179,7 @@ export function drawCaret(fromRetry = false) {
   }
   // 组字/pending 时 DOM 可能尚未含新字，必须用 paintBase 定位。
   const overlayPaint = imeHasOverlay()
-  // 所见即所得：进入行内样式展开 `**` 等标记，离开收起；须在测光标前完成。
+  // 按高级设置同步行内标记，须在测光标前完成。
   if (!overlayPaint) syncInlineReveal()
   else if (revealEl) clearInlineReveal()
   const srcForCaret = overlayPaint ? overlayState.paintBaseRaw || editorState.activeRaw : editorState.activeRaw

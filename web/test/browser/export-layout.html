@@ -265,6 +265,7 @@ function typography() {
   ok('long tokens wrap without overflowing', nodes[6].scrollWidth <= nodes[6].clientWidth + 1)
   ok('quoted paragraph has a single ending gap', getComputedStyle(nodes[3].querySelector('p')).marginBottom === '0px')
   for (const size of [16.5, 24, 32]) {
+    fixture.style.setProperty('--md-gap', '16px')
     fixture.style.setProperty('--md-font-size', size + 'px')
     fixture.style.setProperty('--md-line-h', size * 1.8 + 'px')
     const m = { lineH: size * 1.8, gap: 16, codeLineH: 23.22, colW: 680, fontSize: size }
@@ -278,11 +279,11 @@ function typography() {
 
 async function main() {
   typography()
-  // 默认排版（根内联无变量 → 样式表默认 16.5/29.7/16/680）
+  // 默认排版（根内联无变量 → 样式表默认 16/26/8/820）
   await scenario('default', {}, {
-    colW: 680,
-    fontSize: '16.5px',
-    lineHeight: '29.7px',
+    colW: 820,
+    fontSize: '16px',
+    lineHeight: '26px',
     varChecks: [],
   })
   // 自定义阅读排版：24px / 行高 52.8 / 段距 32 / 版心 680 / Georgia

@@ -28,6 +28,7 @@ function setup(entry, current = entry, overrides = {}) {
   })
   const host = node()
   const deps = {
+    forgetPosition() {},
     document: { getElementById: () => host, createElement: node, body: {} },
     configState: { prefs: { recordRecent: false } },
     tabs: [], docState: { curId: 't1' }, draftKeyFor, pickReusableUntitledTab,
@@ -161,4 +162,17 @@ test('switching tabs during creation does not redirect recovery', async () => {
   await s.openUntitledDraft(pathDraft)
   assert.equal(other.text, 'keep')
   assert.equal(s.tab.text, 'synthetic')
+})
+
+test('草稿恢复带回未落盘标题，不占用刚命名的空标签', async () => {
+  const entry = { key: 'untitled-recovered', path: '', title: '项目复盘', mtime_ms: 10 }
+  const s = setup(entry)
+  const named = { ...empty(), id:'named', draftTitle:'正在准备' }
+  s.deps.tabs.push(named)
+  await s.openUntitledDraft(entry)
+  assert.deepEqual(s.errors, [])
+  assert.equal(s.tab.draftTitle, '项目复盘')
+  assert.equal(s.tab.text, 'synthetic')
+  assert.equal(named.draftTitle, '正在准备')
+  assert.equal(named.dirty, false)
 })

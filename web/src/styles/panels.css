@@ -291,7 +291,8 @@
 .modal-back {
   position: fixed;
   inset: 0;
-  z-index: 80;
+  /* 确认框需覆盖回收站 (86)。 */
+  z-index: 90;
   display: flex;
   align-items: center;
   justify-content: center;

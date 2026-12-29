@@ -1,6 +1,6 @@
 // P1-11 / UX-07 回归：估算器跟随真实行距/段距，标题按字号缩放，引用仅保留段间距；H4/首块 H1 对账。
 import assert from 'node:assert/strict'
-import { KIND, estimateHeight, type BlockMeta } from '../src/virtual.ts'
+import { DEFAULT_METRICS, KIND, estimateHeight, type BlockMeta } from '../src/virtual.ts'
 
 const b = (kind: number, lines = 1, chars = 20, extra: Partial<BlockMeta> = {}): BlockMeta => ({
   kind,
@@ -13,7 +13,13 @@ const b = (kind: number, lines = 1, chars = 20, extra: Partial<BlockMeta> = {}):
 const near = (a: number, e: number, msg?: string) =>
   assert.ok(Math.abs(a - e) < 0.01, `${msg ?? ''} got ${a}, expect ${e}`)
 
-const m = { lineH: 39.6, gap: 32, codeLineH: 13.5 * 1.72 }
+const m = { lineH: 39.6, gap: 32, codeLineH: 13.5 * 1.72, colW: 680 }
+
+// 日常：一行 51 个全角字，短段起点间距 26 + 8；旧文稿仍按自己的版心估高。
+assert.deepEqual(DEFAULT_METRICS, { fontSize: 16, lineH: 26, gap: 8, colW: 820, codeLineH: 13.5 * 1.72 })
+near(estimateHeight(b(KIND.PARAGRAPH, 1, 51), 820 / 16), 34)
+near(estimateHeight(b(KIND.PARAGRAPH, 1, 52), 820 / 16), 60)
+near(estimateHeight(b(KIND.H2, 1, 30), 820 / 16), 24 * 1.4 + 24 + 10)
 
 // H4 = 正文行高 + 上下 margin（17 + 7），不是旧版 round(LINE_H) + GAP
 near(estimateHeight(b(KIND.H4), 50, m), 39.6 + 24, 'H4 uses runtime lineH')

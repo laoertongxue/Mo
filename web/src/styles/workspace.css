@@ -234,6 +234,16 @@ html[data-sidebar='0'] #sidebar-split {
   position: relative;
 }
 
+/* 长文滚到底时也能点到末段下方。留白不计入块高和打印内容。 */
+@media screen {
+  html:not([data-printing]):not([data-native-print]) #scroller:not(.typewriter)::after {
+    content: "";
+    display: block;
+    height: max(80px, 2em);
+    pointer-events: none;
+  }
+}
+
 #spacer::before {
   content: "";
   display: none;
@@ -242,7 +252,7 @@ html[data-sidebar='0'] #sidebar-split {
   left: 50%;
   top: 16px;
   bottom: 16px;
-  width: min(calc(var(--md-col-w) + 112px), calc(100% - 48px));
+  width: min(calc(var(--page-measure, var(--md-col-w)) + 112px), calc(100% - 48px));
   transform: translateX(-50%);
   background: var(--paper);
   box-shadow: 0 18px 40px rgba(31, 35, 40, 0.06);
@@ -258,6 +268,10 @@ html[data-sidebar='0'] #sidebar-split {
   transform: translateX(-50%);
   /* 窄窗（侧栏开/窗口 <1056）也必须给左侧拖动把手留 22px gutter：
      否则 left:-20px 的 .blk-grip 出 #scroller 边界被书架盖住点不到（UX2-05）。 */
-  width: min(calc(var(--md-col-w) + 32px), calc(100% - 44px));
+  width: min(calc(var(--page-measure, var(--md-col-w)) + 32px), calc(100% - 44px));
   font-family: var(--md-body-font, var(--md-font));
 }
+
+/* 仅调整当前窗口，保留文档阅读参数和导出版心。 */
+html[data-page-width='wide'] #spacer { --page-measure: 1020px; }
+html[data-page-width='full'] #spacer { --page-measure: 100%; }

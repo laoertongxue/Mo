@@ -41,6 +41,10 @@ assert.equal(burstMode('ime-confirm', 'ab', { start: 2, end: 2, text: 'c' }, tru
 assert.equal(burstMode('paste', 'ab', { start: 2, end: 2, text: 'c' }, true), 'off', '粘贴不 seed')
 assert.equal(burstMode('input', 'a\nb', { start: 2, end: 2, text: '\n' }, true), 'off', '换行不 seed')
 assert.equal(burstMode('input', 'abc', { start: 1, end: 2, text: 'X' }, true), 'off', '选区替换不 seed')
+assert.equal(burstMode('paragraph-input', '', { start: 0, end: 0, text: '6' }), 'seed')
+assert.equal(burstMode('paragraph-input', '', { start: 0, end: 0, text: '\n\n8' }), 'seed')
+assert.equal(burstMode('paragraph-input', '', { start: 0, end: 0, text: '\n\n' }), 'off')
+assert.equal(burstMode('paragraph-input', '', { start: 0, end: 0, text: '\n\n89' }), 'off')
 assert.equal(burstMerge('input', 'ab', { start: 2, end: 2, text: 'c' }), true, '无 seed 时 burstMerge 兼容仍为 true')
 assert.equal(burstMerge('ime-confirm', 'ab', { start: 2, end: 2, text: 'c' }), false)
 

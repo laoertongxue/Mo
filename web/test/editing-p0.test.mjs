@@ -33,7 +33,7 @@ function setup(source, block, at) {
     const b = blocks()[i]
     return b && { u16_start: b.index, kind: b[0].startsWith('# ') ? 1 : 0 }
   }
-  const v = { metaAt, metaCount: () => blocks().length, ensureBlockVisible: noop, scrollToBlock: noop }
+  const v = { metaAt, nodeAt: () => null, metaCount: () => blocks().length, ensureBlockVisible: noop, scrollToBlock: noop }
   let nav
   const c = {
     ...editing, ...entry, ...boundaries, ...burst, spanOrdered, performance, document: doc,
@@ -43,7 +43,7 @@ function setup(source, block, at) {
     showDiag: false, noteLatency: noop, setPendingFromCommit: noop, flushDeferredPatch: noop,
     refreshSlashMenu: noop, refreshWikilinkMenu: noop, drawCaret: noop, handleSlashKey: noop,
     handleWikilinkKey: noop, hasEditorSelection: () => !!c.selection.spanSel, surround: noop, smallSelection: noop,
-    isTable: noop, isHtmlTable: noop,
+    isTable: noop, isHtmlTable: noop, selectedCells: () => null,
     queueNav: job => { nav = (nav ?? Promise.resolve()).then(job) },
     clearSpan: () => { c.selection.spanSel = null },
     activateBlock(i, raw, caret, focus, keep) {

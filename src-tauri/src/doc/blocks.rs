@@ -72,6 +72,50 @@ pub struct Block {
 }
 
 impl Block {
+    /// 普通段界消耗两个换行。每多一对换行保留一行可输入空段。
+    /// 从后往前记到本块的 UTF-16 距离，避免混合 CRLF 时按行数猜偏移。
+    pub(crate) fn blank_offsets(&self, doc: &Document) -> Vec<u32> {
+        let mut offsets = Vec::new();
+        let mut end = doc.line_start_byte(self.start_line);
+        for n in 1..self.start_line {
+            let start = doc.line_start_byte(self.start_line - n);
+            if !matches!(doc.slice(start, end), "\n" | "\r\n") {
+                break;
+            }
+            // 两侧都要有完整段界。普通三换行不能给出会吞并前段的落点。
+            if n >= 3 && n % 2 == 1 {
+                offsets.push((self.start_byte - end) as u32);
+                if offsets.len() == 1024 {
+                    break;
+                }
+            }
+            if start == 0 && n % 2 == 0 {
+                offsets.push(self.start_byte as u32);
+            }
+            end = start;
+        }
+        offsets
+    }
+
+    /// CommonMark 的段落范围停在行尾。编辑已有硬换行时，最后一个换行符
+    /// 也是段内输入位置，不能被当作下一段的分隔符丢弃。保留实际 LF / CRLF。
+    pub(crate) fn editing_source<'a>(&self, doc: &'a Document) -> &'a str {
+        let src = self.source(doc);
+        if self.kind != BlockKind::Paragraph
+            || !src.ends_with('\\')
+            || src.bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 0
+            || self.end_line >= doc.line_count()
+        {
+            return src;
+        }
+        let next = doc.line_start_byte(self.end_line + 1);
+        if matches!(doc.slice(self.end_byte, next), "\n" | "\r\n") {
+            doc.slice(self.start_byte, next)
+        } else {
+            src
+        }
+    }
+
     /// 块在原文中的字节切片（保持原始换行符）。
     pub fn source<'a>(&self, doc: &'a Document) -> &'a str {
         // 防御性 clamp：sourcepos 来自 comrak，行/列口径与行模型一旦有偏差就不再崩溃。
@@ -108,6 +152,8 @@ pub struct ListItemMeta {
 /// 一个块的元数据：前端估算高度所需的一切（不含 HTML）。
 #[derive(Serialize, Clone, Debug)]
 pub struct BlockMeta {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blank_offsets: Vec<u32>,
     /// 见 `kind` 模块。
     pub kind: u8,
     /// 源码行数。
@@ -145,6 +191,9 @@ pub struct BlockMeta {
     /// 渲染行数（含表头行；Markdown 表不含分隔行与 mo-cols 注释；HTML 表为顶层 `<tr>` 数）。
     #[serde(default)]
     pub table_rows: u32,
+    /// 表格字数按所有可见单元格累计，不能用布局估算里的最长单元格。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table_chars: Option<u32>,
     /// 每渲染行「单格最大可见字符数」（长度 == table_rows）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub table_row_chars: Vec<u32>,
@@ -746,6 +795,7 @@ pub fn meta_of(doc: &Document, b: &Block) -> BlockMeta {
     let chars = src.chars().count() as u32;
     let est_chars = match (&table, b.kind) {
         (Some(t), BlockKind::Table | BlockKind::HtmlBlock) => t.max_cell,
+        (None, BlockKind::Paragraph) if src == "\u{200b}" => 0,
         (None, BlockKind::Paragraph) => paragraph_visible(src, chars),
         _ => estimate_visible_chars(src, b.kind),
     };
@@ -771,6 +821,7 @@ pub fn meta_of(doc: &Document, b: &Block) -> BlockMeta {
         0.0
     };
     let mut meta = BlockMeta {
+        blank_offsets: b.blank_offsets(doc),
         kind: kind_code(b.kind),
         lines,
         chars,
@@ -786,6 +837,7 @@ pub fn meta_of(doc: &Document, b: &Block) -> BlockMeta {
         list_item_chars: Vec::new(),
         list_code_lines: 0,
         table_rows: 0,
+        table_chars: None,
         table_row_chars: Vec::new(),
         table_row_breaks: Vec::new(),
         table_col_chars: Vec::new(),
@@ -815,6 +867,7 @@ pub fn meta_of(doc: &Document, b: &Block) -> BlockMeta {
         meta.table_cols = t.cols;
         meta.max_cell_chars = t.max_cell;
         meta.table_rows = t.rows;
+        meta.table_chars = Some(t.total_chars);
         meta.table_row_chars = t.row_chars;
         meta.table_row_breaks = t.row_breaks;
         meta.table_col_chars = t.col_chars;
@@ -1321,6 +1374,7 @@ fn strip_indent_cols(line: &str, cols: usize) -> &str {
 /// 表格估算统计：渲染行数、每行/每列可见字符、`<br>` 换行数。
 #[derive(Default, Clone, Debug)]
 struct TableInfo {
+    total_chars: u32,
     /// 列数（Markdown 按分隔行；HTML 表为最大视觉列数，含 colspan）。
     cols: u32,
     /// 最大单元格可见字符数。
@@ -1670,6 +1724,7 @@ fn markdown_table_info(src: &str) -> TableInfo {
         for (c, slot) in info.col_chars.iter_mut().enumerate() {
             let cell = cells.get(c).copied().unwrap_or("");
             let n = estimate_inline_visible(cell);
+            info.total_chars += n;
             let br = count_br_tags(cell);
             if n > info.max_cell {
                 info.max_cell = n;
@@ -2293,6 +2348,7 @@ fn html_table_info(src: &str) -> Option<TableInfo> {
         let mut row_max = 0u32;
         let mut row_br = 0u32;
         for &(span, chars, br) in cells {
+            info.total_chars += chars;
             vcols = vcols.saturating_add(span.max(1));
             row_max = row_max.max(chars);
             row_br = row_br.max(br);
@@ -3338,7 +3394,7 @@ fn quote_flow_blocks(src: &str) -> Vec<FlowBlockMeta> {
 ///
 /// 前导缩进 ≤ 3 列才算围栏（4 列/制表符是缩进代码块，哪怕内容以 ```` ``` ```` 开头）；
 /// 末行是同字符、长度不短于开围栏且后面只有空白的围栏才算闭合。
-fn fence_state(src: &str) -> Option<bool> {
+pub(super) fn fence_state(src: &str) -> Option<bool> {
     let (first, body) = src.split_once('\n').unwrap_or((src, ""));
     let (ch, run) = fence_opens(first)?;
     let last = body.trim_end_matches(['\r', '\n']).rsplit('\n').next()?;
@@ -4138,6 +4194,32 @@ fn main() {
             .find(|b| b.kind == BlockKind::CodeBlock)
             .unwrap();
         assert_eq!(meta_of(&doc, code).lines, 1, "内容行 ``` 不是闭合围栏");
+    }
+
+    #[test]
+    fn editable_blank_paragraphs_respect_line_boundaries() {
+        for (src, offsets) in [
+            ("甲\n\n乙", vec![]),
+            ("甲\n\n\n乙", vec![]),
+            ("甲\n\n\n\n乙", vec![2]),
+            ("甲\r\n\r\n\r\n\r\n乙", vec![4]),
+            ("甲\n\n\n\n\r\n\r\n乙", vec![4, 6]),
+            ("\n\n乙", vec![2]),
+        ] {
+            let doc = Document::new(src);
+            let idx = BlockIndex::build(&doc);
+            let b = idx.blocks.last().unwrap();
+            assert_eq!(b.blank_offsets(&doc), offsets, "{src:?}");
+        }
+    }
+
+    #[test]
+    fn visible_table_count_is_independent_of_layout_width() {
+        let doc = Document::new("| **环节** | 状态 |\n|---|---|\n| 打样 | 完成 |");
+        let idx = BlockIndex::build(&doc);
+        let meta = meta_of(&doc, &idx.blocks[0]);
+        assert_eq!(meta.table_chars, Some(8));
+        assert_eq!(meta.max_cell_chars, 2);
     }
 
     /// 估算专用字段：est_chars 去 Markdown 标记 / 长 URL / 图片 / HTML 标签，

@@ -1,5 +1,5 @@
 import type { SettingsPanelHandlers, SettingsPrefs } from './types'
-import { columnWidths, matchesPreset, readingPresets, withPreset } from './typography'
+import { columnWidths, dailyReading, matchesPreset, readingPresets, withPreset } from './typography'
 import { group, hintEl, rowEl, switchEl, syncReadingSelect } from './controls'
 import { papers } from './paper'
 import { createFontManager } from './font-manager'
@@ -67,7 +67,7 @@ export function createAppearance(h: SettingsPanelHandlers, prefs: SettingsPrefs,
   const fontButtons: { value: number; el: HTMLButtonElement }[] = []
   for (const [value, label] of [
     [15, '小'],
-    [16.5, '标准'],
+    [dailyReading.fontSize, '标准'],
     [18, '大'],
     [20, '特大'],
   ] as const) {
@@ -102,7 +102,7 @@ export function createAppearance(h: SettingsPanelHandlers, prefs: SettingsPrefs,
   )
   const lhSel = document.createElement('select')
   lhSel.setAttribute('aria-label', '行距')
-  for (const n of [1.4, 1.6, 1.8, 1.9, 2, 2.2]) {
+  for (const n of [1.4, 1.6, dailyReading.lineHeight, 1.8, 1.9, 2, 2.2]) {
     const o = document.createElement('option')
     o.value = String(n)
     o.textContent = `行距 ${n}`
@@ -141,9 +141,9 @@ export function createAppearance(h: SettingsPanelHandlers, prefs: SettingsPrefs,
     measure.textContent = hasDocument ? `满行约 ${Math.floor(r.colWidth / r.fontSize)} 字` : '打开文稿后可调整'
     measure.title = '按版心宽度和字号估算全角字数，实际随窗口和字体变化'
     for (const control of [widthSel, lhSel, gapSel, ...fontButtons.map(b => b.el)]) control.disabled = !hasDocument
-    const lh = Number.isFinite(r.lineHeight) ? r.lineHeight : 1.8
+    const lh = Number.isFinite(r.lineHeight) ? r.lineHeight : dailyReading.lineHeight
     syncReadingSelect(lhSel, String(lh), `当前行距 ${lh}`)
-    const gap = Number.isFinite(r.paraGap) ? r.paraGap : 18
+    const gap = Number.isFinite(r.paraGap) ? r.paraGap : dailyReading.paraGap
     syncReadingSelect(gapSel, String(gap), `当前段距 ${gap}`)
   }
   const controls = document.createElement('div')

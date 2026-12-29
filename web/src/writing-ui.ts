@@ -1,6 +1,7 @@
 import { splitRatio } from './writing'
 import { shortcutLabel } from './shortcuts'
 import type { InlineCommand } from './inline-format'
+import type { SelectionBlock } from './editor/selection-block'
 
 export function installSplit(source: HTMLTextAreaElement, scroller: HTMLElement) {
   const pane = source.parentElement!
@@ -85,7 +86,9 @@ export function installSplit(source: HTMLTextAreaElement, scroller: HTMLElement)
 
 export function selectionBar(
   items: { cmd: InlineCommand; label: string; accel?: string }[],
-  run: (cmd: InlineCommand | 'card') => void,
+  blocks: { cmd: SelectionBlock; label: string; accel?: string }[],
+  run: (cmd: InlineCommand | 'card' | { block: SelectionBlock }) => void,
+  reposition: () => void,
 ) {
   const bar = document.createElement('div')
   bar.className = 'writing-tools'
@@ -96,30 +99,53 @@ export function selectionBar(
     bold: 'B',
     italic: 'I',
     strike: 'S',
-    highlight: '标记',
+    highlight: '高亮',
     'inline-code': '‹/›',
     link: '链接',
     'clear-format': '清除',
     card: '摘录卡',
   }
-  function button(cmd: InlineCommand | 'card', label: string, accel?: string) {
+  function button(action: string, text: string, label: string, accel?: string) {
     const btn = document.createElement('button')
     btn.type = 'button'
-    btn.dataset.action = cmd
+    btn.dataset.action = action
     btn.title = label + (accel ? ' · ' + shortcutLabel(accel) : '')
     btn.setAttribute('aria-label', label)
-    btn.textContent = labels[cmd]
-    btn.onclick = () => run(cmd)
+    btn.textContent = text
     bar.append(btn)
+    return btn
   }
-  // 删除线、清除格式仍可通过右键文字格式和快捷键使用。
-  for (const { cmd, label, accel } of items) {
-    if (cmd !== 'strike' && cmd !== 'clear-format') button(cmd, label, accel)
+  // 两组共用同一个锚点，不弹出会盖住选区或接管焦点的原生下拉框。
+  const toggle = button('block', '段落 ›', '转换块类型')
+  const inline = items.map(({ cmd, label, accel }) => {
+    const btn = button(cmd, labels[cmd], label, accel)
+    btn.onclick = () => run(cmd)
+    return btn
+  })
+  const card = button('card', labels.card, '导出选中内容为摘录卡')
+  card.onclick = () => run('card')
+  inline.push(card)
+  const choices = blocks.map(({ cmd, label, accel }) => {
+    const btn = button(cmd, cmd.startsWith('h') ? cmd.toUpperCase() : label, label, accel)
+    btn.onclick = () => run({ block: cmd })
+    return btn
+  })
+  function showBlocks(open: boolean) {
+    toggle.textContent = open ? '‹ 返回' : '段落 ›'
+    toggle.setAttribute('aria-label', open ? '返回文字格式' : '转换块类型')
+    toggle.title = open ? '返回文字格式' : '转换块类型'
+    toggle.setAttribute('aria-expanded', String(open))
+    for (const b of inline) b.hidden = open
+    for (const b of choices) b.hidden = !open
   }
-  button('card', '导出选中内容为摘录卡')
+  showBlocks(false)
+  toggle.onclick = () => {
+    showBlocks(!card.hidden)
+    reposition()
+  }
   bar.onmousedown = (e) => e.preventDefault()
   document.body.append(bar)
-  return bar
+  return Object.assign(bar, { showBlocks })
 }
 
 export function showWritingPreview(title: string, view: HTMLElement, save?: () => Promise<void>) {

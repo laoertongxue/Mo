@@ -1,4 +1,4 @@
-import { renderTabBar, updateTitle, beginEmptyEdit } from './actions'
+import { renderTabBar, updateTitle, beginEmptyEdit, drawSpan } from './actions'
 import { selection, mergeOpenTabs, editorState } from './session'
 import { proxy } from './instance'
 import type { EditOut } from '../app/types'
@@ -13,7 +13,7 @@ import { selectedImg, clearImageSelection } from './images'
 import { applyFocusMark, typewriterMode } from './modes'
 import { clampCaretOffset } from '../caret-entry'
 import { clearImeOverlay, setPendingFromCommit } from './composition'
-import { caretEl, scroller } from '../app/dom'
+import { caretEl, scroller, srcMode } from '../app/dom'
 import { scheduleMathBar } from './math'
 
 /** 把 Rust 的编辑结果落到发起编辑的那个标签上。已经切走了就不改当前视图。 */
@@ -31,6 +31,8 @@ export function applyEdit(out: EditOut, keepCaret = false, origin = docState.cur
   const wasDirty = t?.dirty
   if (t) {
     t.dirty = true
+    // 勾选任务不改变文本长度或段界，保留当前文末落点。
+    if (!keepCaret || out.u16_delta !== 0) t.paragraphEnd = undefined
     t.rev++
     if (!keepCaret) t.whole = false
   }
@@ -82,7 +84,7 @@ export function applyEdit(out: EditOut, keepCaret = false, origin = docState.cur
       t.u16 = { from: 0, bias: 0 }
     }
     if (deferDom) overlayState.deferredPatch = out
-    else editorState.v.setBlocks(out.meta)
+    else editorState.v.setBlocks(out.meta, true)
   } else {
     // 块表与索引平移（编辑可能拆块/并块）。块数不变 → 保留 DOM。
     editorState.v.spliceBlocks(out.win_from, out.win_old_len, out.meta)
@@ -111,6 +113,12 @@ export function applyEdit(out: EditOut, keepCaret = false, origin = docState.cur
     if (selectedImg && !selectedImg.isConnected) clearImageSelection()
   })
   if (keepCaret) {
+    // 保留的是源码位置。上方块重测后，屏幕坐标仍要重新计算。
+    const rev = t?.rev
+    void editorState.v.whenSettled().then(() => {
+      if (origin === docState.curId && t?.rev === rev && editorState.viewMode !== 'source' &&
+          !proxy.ime.isComposing) scheduleDrawCaret()
+    })
     scheduleIdle()
     return
   }
@@ -128,6 +136,11 @@ export function applyEdit(out: EditOut, keepCaret = false, origin = docState.cur
     scheduleDocInfo()
     scheduleIdle()
     return
+  }
+  // 仅回放当前正文的真实选区。原生输入法持有预编辑时不能重选旧文本。
+  if (out.restored_selection && !deferDom && editorState.viewMode !== 'source' && document.activeElement !== srcMode) {
+    const { aBlock, aRaw, fBlock, fRaw } = out.restored_selection
+    selection.spanSel = { aBlock, aRaw, fBlock, fRaw }
   }
   editorState.activeBlock = out.caret_block
   editorState.activeRaw = out.caret_source
@@ -169,9 +182,27 @@ export function applyEdit(out: EditOut, keepCaret = false, origin = docState.cur
   }
   applyFocusMark()
   const navigation = editorState.v.navigationVersion
-  // 撤销/整篇重建（典型：全选删除后撤销恢复长文）时 caret 可能落在文末/文首而 scroll 还在别处：
-  // activeBlock 未挂载 → 光标不可见、打字改到屏幕外。任何编辑只要 caret 块未挂载，都滚进视口并重刷焦点。
-  // （不能只看 out.full：真机 undo 时 out.full 未必为 true，仍会恢复 321 块而 activeBlock 不在窗口。）
+  const index = editorState.activeBlock
+  const rev = t?.rev
+  const click = selection.dragSeq
+  const current = () => origin === docState.curId && t?.rev === rev && editorState.activeBlock === index &&
+    navigation === editorState.v.navigationVersion && selection.dragSeq === click &&
+    editorState.viewMode !== 'source' && !proxy.ime.isComposing && !editorState.wholeDoc
+  const paint = () => {
+    scheduleDrawCaret()
+    if (document.activeElement !== proxy.ta || typewriterMode || selection.dragging) return
+    // 和光标同一帧、在 drawCaret 之后测量。只在行靠近边缘时让出约三行空间。
+    requestAnimationFrame(() => {
+      if (!current() || document.activeElement !== proxy.ta || selection.spanSel ||
+          selection.dragging || typewriterMode || !editorState.v.nodeAt(index)) return
+      const caret = caretEl.getBoundingClientRect()
+      if (caret.height < 1) return
+      const box = scroller.getBoundingClientRect()
+      const room = Math.min(box.height * 0.2, Math.max(52, caret.height * 3.5))
+      if (caret.bottom > box.bottom - 18) scroller.scrollTop += caret.bottom - box.bottom + room
+      else if (caret.top < box.top + 8) scroller.scrollTop -= box.top + room - caret.top
+    })
+  }
   if (
     !deferDom &&
     !keepCaret &&
@@ -180,51 +211,44 @@ export function applyEdit(out: EditOut, keepCaret = false, origin = docState.cur
     !editorState.v.nodeAt(editorState.activeBlock)
   ) {
     const idx = editorState.activeBlock
-    const originTab = origin
-    // 换文档后 spacer 新高度在同一任务里还没被 WebKit 布局：立刻 set scrollTop 会按旧 scrollHeight
-    // clamp（撤销恢复长文时实测被夹回 0）。等一帧布局后再滚。
-    requestAnimationFrame(() => {
-      if (
-        originTab !== docState.curId ||
-        editorState.activeBlock !== idx ||
-        !editorState.v ||
-        navigation !== editorState.v.navigationVersion ||
-        editorState.v.nodeAt(idx)
-      )
+    // setBlocks 刚执行时所有块都暂时缺席。先等这一屏挂载，再区分本屏拆段和异地撤销。
+    void editorState.v.whenSettled().then(() => {
+      if (!current()) return
+      if (editorState.v.nodeAt(idx)) {
+        applyFocusMark()
+        paint()
         return
-      void editorState.v.scrollToBlock(idx).then(() => {
-        if (originTab === docState.curId && editorState.activeBlock === idx) {
-          applyFocusMark()
-          scheduleDrawCaret()
-        }
+      }
+      requestAnimationFrame(() => {
+        if (!current()) return
+        if (editorState.v.nodeAt(idx)) return paint()
+        // 仅在真正跨屏时跳转，例如撤销全文删除。用户切页、拖选或滚动会使旧任务失效。
+        void editorState.v.scrollToBlock(idx).then(() => {
+          if (origin === docState.curId && t?.rev === rev && editorState.activeBlock === idx) {
+            applyFocusMark()
+            scheduleDrawCaret()
+          }
+        })
       })
     })
+  } else if (!deferDom) {
+    paint()
+    if (out.win_new_len !== out.win_old_len) {
+      void editorState.v.whenSettled().then(() => {
+        if (current()) scheduleDrawCaret()
+      })
+    }
   }
-  // 只在真实编辑后跟随插入点，浏览前文或滚动时不把用户硬拉回来。
-  if (!deferDom && document.activeElement === proxy.ta && !typewriterMode && !selection.dragging) {
-    const index = editorState.activeBlock
-    requestAnimationFrame(() => {
-      if (
-        docState.curId !== origin ||
-        editorState.activeBlock !== index ||
-        navigation !== editorState.v.navigationVersion ||
-        document.activeElement !== proxy.ta ||
-        proxy.ime.isComposing ||
-        editorState.wholeDoc ||
-        selection.spanSel ||
-        typewriterMode ||
-        !editorState.v.nodeAt(index)
-      )
-        return
-      const caret = caretEl.getBoundingClientRect()
-      if (caret.height < 1) return
-      const box = scroller.getBoundingClientRect()
-      if (caret.bottom > box.bottom - 18) scroller.scrollTop += caret.bottom - box.bottom + 36
-      else if (caret.top < box.top + 8) scroller.scrollTop -= box.top + 24 - caret.top
+  // 选区恢复不依赖下一次光标闪烁或绘制帧。等虚拟块挂好后立刻量取，
+  // 切页、继续输入或重新选择时放弃这次重画。
+  const restored = selection.spanSel
+  if (out.restored_selection && restored && !deferDom) {
+    void editorState.v.whenSettled().then(() => {
+      if (origin === docState.curId && selection.spanSel === restored && editorState.viewMode !== 'source')
+        void drawSpan()
     })
   }
-  // patch 后下一帧再量，避免 innerHTML 当帧测空导致丢光标。
-  scheduleDrawCaret()
+  if (deferDom) scheduleDrawCaret()
   updateDirtyUI()
   scheduleDocInfo()
   scheduleIdle()

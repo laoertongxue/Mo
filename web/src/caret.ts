@@ -147,6 +147,12 @@ export function deepestSrcEl(root: HTMLElement, offset: number): Element | null 
       }
     }
   }
+  // 一项末尾仍在整个列表内部。若按父列表对齐，嵌套项的换行会让光标
+  // 停在末字之前，甚至跨到下一项。只在列表容器边界优先取刚结束的条目。
+  if (strictBest && boundBest && /^(UL|OL)$/.test(strictBest.tagName)) {
+    const item = boundBest.closest('li[data-src]')
+    if (item && strictBest.contains(item) && srcRange(item)?.e === offset) return item
+  }
   return strictBest ?? boundBest
 }
 
@@ -464,6 +470,13 @@ export function caretRect(
   offset: number,
   allowMutate = true,
 ): DOMRect | null {
+  if (offset === src.length && src.endsWith('\n')) {
+    const end = root.querySelector('p > [data-mo-line-end]:last-child')
+    if (end) {
+      const rect = end.getBoundingClientRect()
+      if (rect.height > 0) return rect
+    }
+  }
   const pos = sourceToDom(root, src, offset)
   if (!pos) return fallbackCaretRect(root, offset)
 

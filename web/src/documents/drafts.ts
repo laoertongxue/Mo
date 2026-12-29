@@ -106,6 +106,7 @@ export async function writeDraft(t: Tab) {
   const active = () => tabs.includes(t) && t.savedAt === savedAt && t.dirty && draftKeyFor(t) === key
   return queueDraft(key, async () => {
     if (!active()) return false
+    const revision = t.rev
     try {
       if (t.unresolvedDraft === key) {
         await invoke('preserve_draft', { key })
@@ -121,6 +122,7 @@ export async function writeDraft(t: Tab) {
       return
     }
     if (!active()) return
+    t.protectedRevision = revision
     draftProtectedAt.set(t, Date.now())
     clearDocumentAlert(t, 'draft')
     if (t.id === docState.curId) updateDirtyUI()

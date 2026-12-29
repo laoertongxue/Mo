@@ -27,7 +27,9 @@ async function replayHistory(action: 'undo' | 'redo') {
   if (readOnly || editorState.srcComposing || proxy.ime.isComposing) return
   const tab = tid()
   const replay = () => invoke<EditOut | null>(action, { tab })
-  if (editorState.activeBlock >= 0 && !editorState.wholeDoc && !editingSource()) {
+  // 跨段删空后没有活动块，下一笔仍要等撤销返回原选区。保留非空全文选择的处理路径。
+  const useCaret = editorState.wholeDoc ? editorState.v.metaCount() === 0 : editorState.activeBlock >= 0
+  if (useCaret && !editingSource()) {
     queueCaretEdit(tab, replay)
     await editorState.lastEdit
     return
@@ -39,6 +41,12 @@ async function replayHistory(action: 'undo' | 'redo') {
     applyEdit(out, false, tab)
     await syncSourceView(tab)
     if (tab === docState.curId && editingSource()) {
+      const range = out.restored_selection
+      if (range) {
+        srcMode.setSelectionRange(rawToNorm(sourceState.srcRaw, range.start), rawToNorm(sourceState.srcRaw, range.end),
+          range.aBlock > range.fBlock ? 'backward' : 'forward')
+        return
+      }
       const start = blockMeta(tab, out.caret_block)?.u16_start ?? 0
       const pos = rawToNorm(sourceState.srcRaw, start + out.caret_u16)
       srcMode.setSelectionRange(pos, pos)

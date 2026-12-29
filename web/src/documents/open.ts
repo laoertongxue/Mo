@@ -4,6 +4,7 @@ import type { DocMeta, Tab } from '../app/types'
 import { invoke } from '@tauri-apps/api/core'
 import { tabs, docState } from './session'
 import { readingForPath, readingDefaults } from '../settings/reading'
+import { readPosition } from './position'
 import { maybeOfferDraft } from './drafts'
 import { beginEmptyEdit } from '../editor/typing'
 import { welcomeState, updateWelcome } from '../app/welcome'
@@ -74,6 +75,7 @@ async function openInOrder(path: string, newTab: boolean): Promise<DocMeta> {
     byteLen: meta.byte_len,
     reading: readingForPath(meta.path || key),
   }
+  t.position = readPosition(t)
   const exist = tabs.findIndex((x) => x.id === id)
   if (exist >= 0) tabs[exist] = t
   else tabs.push(t)

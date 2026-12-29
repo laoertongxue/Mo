@@ -8,8 +8,9 @@ import { drawCaret } from './caret'
 import { welcomeState, updateWelcome } from '../app/welcome'
 import { type BurstReason, isNoopEdit, burstMode } from '../edit-burst'
 import { normalizeSource, diff, normToRaw, rawToNorm } from '../proxy'
+import { standaloneImage } from './image-layout'
 import { invoke } from '@tauri-apps/api/core'
-import type { EditOut } from '../app/types'
+import type { EditOut, ParagraphEnd } from '../app/types'
 import { sourceState } from './source'
 import { applyEdit } from './patch'
 import { latWindow } from './timing'
@@ -49,10 +50,26 @@ export function beginEmptyEdit() {
  * 连续键入时代理框仍持有拆段前的整段。直到最后一个 IPC 落地，所有后续
  * 差分都相对于同一段原文和起点。不能相对新生成的后一块再插入整段。
  */
-type InputRun = { tab: string; start: number; raw: string; whole: boolean; tail?: Promise<void> }
+export type InputRun = {
+  tab: string
+  start: number
+  raw: string
+  whole: boolean
+  endPoint?: ParagraphEnd
+  newParagraph?: boolean
+  tail?: Promise<void>
+  cell?: { value: string; at: number }
+}
 
 export const typingState = {
   inputRun: undefined! as InputRun | undefined,
+}
+
+/** 建表、加行和 Tab 的落点都属于当前输入队列，单纯换格无需改动文稿。 */
+export function moveTableInput(value: string, at: number, write: boolean) {
+  if (write) queueTyping(value, performance.now(), 'paragraph')
+  const run = typingState.inputRun
+  if (run?.tab === tid()) run.cell = { value, at }
 }
 
 export function queueTyping(value: string, t0: number, reason: BurstReason = 'input', caretAfter?: number) {
@@ -60,16 +77,33 @@ export function queueTyping(value: string, t0: number, reason: BurstReason = 'in
   const block = editorState.activeBlock
   let run = typingState.inputRun
   if (!run || run.tab !== tab || !run.tail || run.tail !== editTail.get(tab)) {
-    const start = editorState.wholeDoc ? 0 : blockMeta(tab, block)?.u16_start
+    const endPoint = editorState.atDocumentEnd ? cur()?.paragraphEnd : undefined
+    const start = editorState.wholeDoc ? 0 : endPoint?.offset ?? blockMeta(tab, block)?.u16_start
     if (start === undefined) return
+    // 正文里的独立图片没有行内光标。撤销、重做后直接输入，应与图片分段，
+    // 不能把文字塞进图片地址、宽度标记或对齐注释。连打仍使用同一个代理基准。
+    const base = editorState.activeNorm
+    if (!endPoint && !editorState.wholeDoc && (reason === 'input' || reason === 'ime-confirm' || reason === 'paste') &&
+        /^\s*(?:!\[|<img\b)/i.test(base) && standaloneImage(base)) {
+      const change = diff(base, value, caretAfter)
+      if (change?.text && change.start === change.end && !change.text.startsWith('\n\n')) {
+        value = base + '\n\n' + change.text
+        caretAfter = value.length
+        proxy.setValue(value, caretAfter)
+        if (reason === 'input') reason = 'paragraph-input'
+      }
+    }
     run = {
       tab,
       start,
+      endPoint,
+      newParagraph: !!endPoint,
       raw: editorState.wholeDoc ? (cur()?.fullRaw ?? '') : editorState.activeRaw,
       whole: editorState.wholeDoc,
     }
   }
   const session = run
+  session.cell = undefined
   typingState.inputRun = session
   editorState.lastEdit = enqueueTabEdit(tab, () => commitInput(tab, block, session.whole, value, t0, reason, session, caretAfter))
   session.tail = editTail.get(tab)
@@ -95,7 +129,7 @@ export async function commitInput(
 ) {
   const t = tabs.find((x) => x.id === tab)
   if (!t) return
-  if (!session && !whole && block < 0) return
+  if ((!session && !whole && block < 0) || (session && session.start < 0)) return
   const onScreen = tab === docState.curId
   const baseRaw = session?.raw ?? (whole ? t.fullRaw : onScreen ? editorState.activeRaw : t.activeRaw)
   const baseNorm = normalizeSource(baseRaw)
@@ -108,9 +142,16 @@ export async function commitInput(
   if (origin === undefined) return
   const start = origin + localStart
   const end = origin + localEnd
-  const inserted = d.text.replace(/\n/g, eolOf(baseRaw))
+  // 分隔符只随首笔输入提交一次；快速连打的代理框只含新段文字。
+  const prefix = session?.endPoint?.prefix ?? ''
+  let typed = d.text.replace(/\n/g, session?.endPoint?.eol ?? eolOf(baseRaw))
+  let inserted = prefix + typed
   // 连续单字键入/退格合并为一帧撤销；IME 确认（含单字）、单字粘贴、换行、选区替换不合并。
   // 切标签回来后的第一笔可合并形状用 seed：断旧链 + 本帧开新链（后续单字并入本帧，且不并切走前旧帧）。
+  // 点空白 / 撤销图片排版后，自动补的分隔符和整串连打一起撤销。
+  // 真正按 Enter、粘贴、组字确认仍是独立的编辑。
+  if (session?.endPoint && reason === 'input') reason = 'paragraph-input'
+  else if (!whole && reason === 'input' && d.start < d.end && d.text) reason = 'replacement-input'
   const seed = takeMergeSeed()
   const mode = burstMode(reason, baseNorm, d, seed)
   const merge = mode === 'merge'
@@ -123,10 +164,28 @@ export async function commitInput(
     text: inserted,
     merge,
     mergeSeed,
+    ...(reason === 'replacement-input' && mergeSeed && baseNorm.slice(d.start, d.end) !== '\u200b'
+      ? { selectionBackward: false } : {}),
     ...(reason === 'placeholder' ? { placeholder: true } : {}),
   })
-  const updated = baseRaw.slice(0, localStart) + inserted + baseRaw.slice(localEnd)
-  if (session) session.raw = updated
+  // 首行块本身不含换行时无法推断全稿的 CRLF。以引擎实际增量校准本次
+  // 拆行，避免紧跟的键按少一个字符的旧坐标写入，分栏镜像也使用真实行尾。
+  if (d.text.includes('\n') && Number.isFinite(out.u16_delta)) {
+    const length = out.u16_delta + end - start - prefix.length
+    if (length !== typed.length) {
+      const actual = d.text.replace(/\n/g, length > d.text.length ? '\r\n' : '\n')
+      if (actual.length === length) {
+        typed = actual
+        inserted = prefix + actual
+      }
+    }
+  }
+  const updated = baseRaw.slice(0, localStart) + typed + baseRaw.slice(localEnd)
+  if (session) {
+    session.start += prefix.length
+    session.endPoint = undefined
+    session.raw = updated
+  }
   if (whole) {
     t.fullRaw = updated
     if (onScreen && tab === docState.curId && srcModeOn) {
@@ -142,7 +201,7 @@ export async function commitInput(
       // textarea 的偏移按 LF 计，块起点和 IPC 区间按原文（可能含 CRLF）计。
       const from = rawToNorm(baseFull, origin) + d.start
       const to = from + d.end - d.start
-      const after = from + d.text.length
+      const after = from + normalizeSource(prefix).length + d.text.length
       const direction = srcMode.selectionDirection
       const s0 = srcMode.selectionStart ?? 0
       const e0 = srcMode.selectionEnd ?? s0
@@ -158,6 +217,9 @@ export async function commitInput(
     }
   }
   const tInvoke = performance.now()
+  // Tab 可以在前一笔回包之前发生。此时值没变，旧回包也不能把光标挪回上一格。
+  if (session?.cell?.value === value && normalizeSource(out.caret_source) === value)
+    out.caret_u16 = normToRaw(out.caret_source, session.cell.at)
   applyEdit(out, false, tab, value)
   // merge 并入/延续链；seed 以本帧开新链：两种情况下该标签的 Rust merge_tail 都可能非空。
   if (mode !== 'off') mergeOpenTabs.add(tab)

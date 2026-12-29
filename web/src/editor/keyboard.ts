@@ -3,12 +3,13 @@ import { blockMeta, sourceOf } from './block-source'
 import { proxy } from './instance'
 import { doUndo, doRedo } from './history'
 import { readOnly } from './modes'
-import { docState, tid } from '../documents/session'
+import { cur, docState, tid } from '../documents/session'
 import { KIND } from '../virtual'
 import { invoke } from '@tauri-apps/api/core'
 import type { EditOut } from '../app/types'
 import { exitWholeSelection } from './select-all'
 import { copyMarkdown, copyRendered, cutSelection, replaceEditorText } from './clipboard'
+import { selectedCells } from './table-input'
 import { hasEditorSelection } from './focus'
 import { surround } from '../writing'
 import { smallSelection } from './selection-tools'
@@ -18,12 +19,15 @@ import { afterGrapheme, deletionRange, selectionBreak } from '../editing'
 import * as replacement from './replace-selection'
 import { handleSlashKey, handleWikilinkKey } from './completion'
 import { handleTableTab, handleListTab } from './tables'
+import * as listInput from './list-input'
 import { handleArrow } from './navigation'
 import { isTable, isHtmlTable, tableDataIndex, tableIndexAt, htmlTableInfos } from '../markup-edit'
-import { normToRaw } from '../proxy'
+import { srcRange } from '../caret'
+import { normToRaw, rawToNorm } from '../proxy'
 import { tryListEnter } from '../list-enter'
 import { setPendingFromCommit } from './composition'
-import { queueTyping } from './typing'
+import { queueTyping, typingState } from './typing'
+import { joinInlineWidth } from '../inline-edit'
 
 // 仅识别本次段尾 Enter 创建的占位，不把原稿中单独成段的零宽空格当成段界。
 let emptyParagraph: { tab: string; block: number; edit: Promise<void> } | undefined
@@ -56,6 +60,17 @@ function tryBlockMerge(dir: -1 | 1): boolean {
   const active = editorState.activeBlock
   const ta = proxy.ta
   const expected = ta.value
+  const gap = editorState.atDocumentEnd && cur()?.paragraphEnd?.gap
+  if (gap) {
+    const next = blockMeta(tab, gap.index)
+    const offsets = next?.blank_offsets
+    if (!next || !offsets?.length) return false
+    const i = offsets.length - 1 - gap.row
+    const start = next.u16_start - offsets[i]
+    const end = next.u16_start - (offsets[i - 1] ?? 0)
+    replacement.queueCaretEdit(tab, async () => invoke<EditOut>('edit', { tab, start, end, text: '' }))
+    return true
+  }
   if (blockMeta(tab, active)?.kind !== KIND.PARAGRAPH) return false
   const pending = replacement.pendingCaret(tab)
   const empty = dir < 0 && ta.value === '\u200b' && selectedPlaceholder()
@@ -83,12 +98,21 @@ function tryBlockMerge(dir: -1 | 1): boolean {
     const other = index + dir
     const otherMeta = blockMeta(tab, other)
     if (otherMeta?.kind !== KIND.PARAGRAPH) return
+    const right = dir < 0 ? curMeta : otherMeta
+    const gapSize = right.blank_offsets?.[0]
+    if (gapSize) {
+      const end = right.u16_start
+      return invoke<EditOut>('edit', { tab, start: end - gapSize, end, text: '' })
+    }
     const left = await sourceOf(Math.min(index, other), tab)
     if (left == null) return
     const start = (dir < 0 ? otherMeta : curMeta).u16_start + left.length
     const end = (dir < 0 ? curMeta : otherMeta).u16_start + (empty ? 1 : 0)
     if (end <= start) return
-    return invoke<EditOut>('edit', { tab, start, end, text: '' })
+    // 回车曾把一处样式分成两段；退格或向前删除不能留下四个相邻的星号。
+    const rightText = !empty && /[*_~=]$/.test(left) ? await sourceOf(Math.max(index, other), tab) : null
+    const width = rightText ? joinInlineWidth(left, rightText) : 0
+    return invoke<EditOut>('edit', { tab, start: start - width, end: end + width, text: '' })
   })
   return true
 }
@@ -99,6 +123,15 @@ function deleteInParagraph(dir: -1 | 1): boolean {
       blockMeta(docState.curId, editorState.activeBlock)?.kind !== KIND.PARAGRAPH) return false
   const { value, selectionStart, selectionEnd } = proxy.ta
   let { start, end } = deletionRange(value, selectionStart, selectionEnd, dir)
+  // Shift+Enter 产生的反斜杠和换行是一处可见段内换行，退格不能留下半个标记。
+  if (selectionStart === selectionEnd) {
+    const at = dir < 0 ? selectionStart - 2 : selectionStart
+    if (at >= 0 && value.slice(at, at + 2) === '\\\n') {
+      let first = at
+      while (first > 0 && value[first - 1] === '\\') first--
+      if ((at - first) % 2 === 0) { start = at; end = at + 2 }
+    }
+  }
   // Enter 已在代理框拆段，但块表尚未返回。两次换行构成一个段界。
   if (value !== editorState.activeNorm) {
     if (dir < 0 && end >= 3 && selectedPlaceholder()) start = end - 3
@@ -139,6 +172,8 @@ export function onKey(e: KeyboardEvent): boolean {
   if (!mod && !e.altKey && !isEnterKey(e) && (e.isComposing || e.keyCode === 229) &&
       (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete')) return false
   if (editorState.wholeDoc && !mod && !e.altKey && e.key === 'Tab') {
+    // 空白稿刚用斜杠建表时，第一个输入回包之前仍标为全文输入。
+    if (!editorState.v.metaCount() && isTable(proxy.ta.value) && handleTableTab(e.shiftKey)) return true
     // 全选态 Tab 不得把焦点抛到工具栏而把整个选区带/wholeDoc 卡住（F8）：先退出整篇选择。
     e.preventDefault()
     void exitWholeSelection('viewport')
@@ -178,7 +213,7 @@ export function onKey(e: KeyboardEvent): boolean {
     return true
   }
   if (readOnly && !e.key.startsWith('Arrow')) return false
-  if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'x' && hasEditorSelection()) {
+  if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'x' && (hasEditorSelection() || selectedCells())) {
     void cutSelection()
     return true
   }
@@ -208,7 +243,7 @@ export function onKey(e: KeyboardEvent): boolean {
   if (!mod && !e.altKey && (e.key === 'Backspace' || e.key === 'Delete'))
     return deleteSelectionOrText(e.key === 'Backspace' ? -1 : 1)
   if (selection.spanSel && !mod && !e.altKey && e.key.length === 1 && !isEnterKey(e)) {
-    void replacement.replaceSpan(e.key)
+    void replacement.replaceSpan(e.key, 'input')
     return true
   }
   // 补全菜单（/ 与 [[）要先于 Enter 拆段处理：否则 Enter 永远选不中候选项。
@@ -220,7 +255,7 @@ export function onKey(e: KeyboardEvent): boolean {
     if (handleEnter(e.shiftKey)) return true
   }
   if (!mod && !e.altKey && e.key === 'Tab' && handleTableTab(e.shiftKey)) return true
-  if (!mod && !e.altKey && e.key === 'Tab' && handleListTab(e.shiftKey)) return true
+  if (!mod && !e.altKey && e.key === 'Tab' && handleListTab(e.shiftKey, listInput.indentActiveList)) return true
   if (
     !mod &&
     !e.altKey &&
@@ -277,6 +312,8 @@ export function handleEnter(shift: boolean): boolean {
     return true
   }
   let handled = false
+  // 点文末后立即输入并换行时，上一块可能仍是表格、列表或代码。
+  if (typingState.inputRun?.newParagraph) return shift ? applyHardBreakEnter() : applyParagraphEnter()
   if (applyTableEnter()) return true
   if (!editorState.wholeDoc && editorState.activeBlock >= 0 && applyListEnter(shift)) handled = true
   else if (shift) handled = applyHardBreakEnter()
@@ -291,20 +328,20 @@ export function handleEnter(shift: boolean): boolean {
  */
 function applyTableEnter(): boolean {
   if (editorState.viewMode === 'source' || readOnly || editorState.wholeDoc || editorState.activeBlock < 0) return false
-  const md = isTable(editorState.activeRaw)
-  const html = !md && isHtmlTable(editorState.activeRaw)
+  const src = proxy.ta.value
+  const md = isTable(src)
+  const html = !md && isHtmlTable(src)
   if (!md && !html) return false
-  const startRaw = normToRaw(editorState.activeRaw, proxy.ta.selectionStart ?? 0)
-  const at = Math.min(startRaw, editorState.activeRaw.length)
-  const insideCell = tableDataIndex(editorState.activeRaw, at) >= 0
+  const at = proxy.ta.selectionStart ?? 0
+  const insideCell = tableDataIndex(src, at) >= 0
   let insideTable = insideCell
   if (!insideTable) {
     if (md) {
       insideTable =
-        tableIndexAt(editorState.activeRaw, at) >= 0 ||
+        tableIndexAt(src, at) >= 0 ||
         blockMeta(docState.curId, editorState.activeBlock)?.kind === KIND.TABLE
     } else {
-      insideTable = htmlTableInfos(editorState.activeRaw).some((t) => at >= t.openStart && at <= t.closeEnd)
+      insideTable = htmlTableInfos(src).some((t) => at >= t.openStart && at <= t.closeEnd)
     }
   }
   if (!insideCell) return insideTable
@@ -322,12 +359,16 @@ function applyListEnter(shift: boolean): boolean {
   if (proxy.ta.selectionEnd !== caret) return false
   const fix = tryListEnter(proxy.ta.value, caret, shift)
   if (!fix) return false
-  return commitBlockValue(fix.value, fix.sel, fix.value[fix.sel - 1] === '\u200b')
+  if (fix.value[fix.sel - 1] === '\u200b') return commitBlockValue(fix.value, fix.sel, true)
+  // 空项升一级和相邻项前缀相同时，最短差分可能落在标记中间。明确传入正文落点。
+  proxy.setValue(fix.value, fix.sel)
+  queueTyping(fix.value, performance.now(), 'paragraph', fix.sel)
+  return true
 }
 
 /** 代码/表/原样 HTML/列表块不走段落拆段，交给 textarea 默认 `\n`。 */
 function enterKeepsSoftNewline(): boolean {
-  if (editorState.wholeDoc || editorState.activeBlock < 0) return false
+  if (typingState.inputRun?.newParagraph || editorState.wholeDoc || editorState.activeBlock < 0) return false
   const meta = blockMeta(docState.curId, editorState.activeBlock)
   if (!meta) return false
   return meta.kind === KIND.CODE || meta.kind === KIND.LIST || meta.kind === KIND.TABLE || meta.kind === KIND.HTML
@@ -346,9 +387,34 @@ function commitBlockValue(value: string, sel: number, pending = false): boolean 
 /** 段落/标题等 Enter → 插入空行拆成新段（所见即所得换行）。 */
 function applyParagraphEnter(): boolean {
   if (enterKeepsSoftNewline()) return false
-  const caret = proxy.ta.selectionStart ?? 0
-  const end = proxy.ta.selectionEnd ?? caret
+  let caret = proxy.ta.selectionStart ?? 0
+  let end = proxy.ta.selectionEnd ?? caret
   const norm = proxy.ta.value
+  // 在渲染后的粗体末尾回车，分隔符应落在闭合标记之外。段中换段时两边各自闭合。
+  if (caret === end && !editorState.wholeDoc && editorState.activeNorm === norm) {
+    const block = editorState.v.nodeAt(editorState.activeBlock)
+    const markers = block?.querySelectorAll('strong[data-src],em[data-src],del[data-src]')
+    let close = '', open = ''
+    for (const el of Array.from(markers ?? []).reverse()) {
+      const r = srcRange(el)
+      if (!r) continue
+      const a = rawToNorm(editorState.activeRaw, r.s)
+      const b = rawToNorm(editorState.activeRaw, r.e)
+      const size = el.tagName === 'EM' ? 1 : 2
+      const mark = norm.slice(a, a + size)
+      if (!/^(\*{1,2}|_{1,2}|~~)$/.test(mark) || mark !== norm.slice(b - size, b) ||
+          caret < a + size || caret > b - size) continue
+      if (caret === b - size) caret = end = b
+      else if (caret > a + size) {
+        close += mark
+        open = mark + open
+      }
+    }
+    if (close) {
+      const left = norm.slice(0, caret) + close + '\n\n' + open
+      return commitBlockValue(left + norm.slice(end), left.length, true)
+    }
+  }
   const after = norm.slice(end)
   // 光标后只剩空白时也要 ZWSP 占住新段（`hello|   ` → 否则 `\n\n   ` 仍是 1 块）。
   // 空白留在旧段末尾，避免丢字符，也避免 ZWSP 块变成 `\u{200b}   ` 刮不掉。

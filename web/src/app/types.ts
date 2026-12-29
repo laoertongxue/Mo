@@ -1,6 +1,7 @@
 import type { BlockMeta, U16Adjust } from '../virtual'
 import type { NoteCard } from '../library'
 import type { ReadingView } from '../ui'
+import type { DocumentPosition } from '../documents/position'
 
 export type DocMeta = {
   path: string
@@ -29,6 +30,7 @@ export type EditOut = {
   caret_u16: number
   caret_block_u16: number
   caret_source: string
+  restored_selection?: import('../editor-context').SpanSel & { start: number; end: number }
   u16_delta: number
   win_from: number
   win_old_len: number
@@ -96,12 +98,26 @@ export type SavedImage = {
   rel_path: string
 }
 
+/** Rust ParagraphEnd：还没写进 Markdown 的文末落点。 */
+export type ParagraphEnd = {
+  offset: number
+  prefix: string
+  eol: string
+  line: number
+  gap?: { index: number; row: number }
+}
+
 /** 一个标签页（文档）。 */
 export type Tab = {
   id: string
   path: string
   dirty: boolean
   blocks: BlockMeta[]
+  paragraphEnd?: ParagraphEnd
+  /** 未选文件位置时的名称仅写入草稿元数据，不改正文或草稿键。 */
+  draftTitle?: string
+  saving?: boolean
+  protectedRevision?: number
   activeBlock: number
   activeRaw: string
   activeNorm: string
@@ -126,8 +142,8 @@ export type Tab = {
   unresolvedDraft?: string
   /** 从旧未命名草稿恢复：沿用原草稿键，避免新 tab id 覆盖另一份草稿。 */
   draftKeyOverride?: string
-  /** 切走时的滚动位置。新标签是 0。 */
-  scrollY?: number
+  /** 切走或重新打开时的阅读锚点和插入点。 */
+  position?: DocumentPosition
   /** front matter 展开态按标签保留，避免一篇展开后所有文档跟着展开。 */
   fmOpen?: boolean
 }

@@ -1,13 +1,14 @@
 import { content } from '../app/dom'
 import { mutateBlock } from './tables'
-import { imageWidths } from '../markup-edit'
+import { srcRange } from '../caret'
 import { imageWidthChange } from './markdown-compatibility'
 import { trackWidthDrag } from './width-drag'
 import { tid } from '../documents/session'
 import { invoke } from '@tauri-apps/api/core'
 import type { SavedImage } from '../app/types'
 import { configState } from '../settings/preferences'
-import { editImage, changeImagePath, imageKey } from './image-tools'
+import { editImage, changeImagePath, imageKey, referenceImage, type ImageOccurrence } from './image-tools'
+import { standaloneImage, type ImageLayout } from './image-layout'
 import { readOnly } from './modes'
 import { renderStats, reportFailure } from '../app/status'
 
@@ -21,18 +22,21 @@ export function clearImageSelection(): void {
   document.getElementById('img-handle')?.remove()
 }
 
-export function selectImage(img: HTMLImageElement): void {
+export function selectImage(img: HTMLImageElement, resize?: ((e: PointerEvent) => void) | null): void {
   if (selectedImg && !selectedImg.isConnected) clearImageSelection()
   content.querySelectorAll('img.md-selected').forEach((n) => n.classList.remove('md-selected'))
   selectedImg = img
   img.classList.add('md-selected')
+  if (resize === null) return
   let handle = document.getElementById('img-handle')
   if (!handle) {
     handle = document.createElement('div')
     handle.id = 'img-handle'
+    handle.title = '左右拖动调整图片宽度'
     content.appendChild(handle)
     handle.addEventListener('pointerdown', (e) => {
       if (!selectedImg || readOnly) return
+      if (resize) return resize(e)
       const target = selectedImg
       const tab = tid()
       trackWidthDrag(e, target, 32, 1600, w => {
@@ -46,16 +50,27 @@ export function selectImage(img: HTMLImageElement): void {
       })
     })
   }
+  positionImageHandle(img, handle)
+}
+
+export function positionImageHandle(img: HTMLImageElement, handle = document.getElementById('img-handle')) {
+  if (!handle || selectedImg !== img) return
   const ir = img.getBoundingClientRect()
   const cr = content.getBoundingClientRect()
-  handle.style.left = `${ir.right - cr.left + content.scrollLeft - 6}px`
+  const edge = img.dataset.imageAlign === 'right' ? ir.left : ir.right
+  handle.title = '拖动调整宽度 · 当前 ' + Math.round(ir.width) + ' 像素'
+  handle.style.left = `${edge - cr.left + content.scrollLeft - 6}px`
   handle.style.top = `${ir.bottom - cr.top + content.scrollTop - 6}px`
 }
 
-export function imageOccurrence(img: HTMLImageElement, url: string): number {
+const references = new WeakMap<HTMLImageElement, Exclude<ImageOccurrence, number>>()
+
+export function imageOccurrence(img: HTMLImageElement, url: string): ImageOccurrence {
+  const ref = references.get(img)
+  if (ref) return ref
   const images = img.closest('.blk')?.querySelectorAll('img') ?? []
   const key = imageKey(url)
-  return [...images].filter(el => imageKey(el.dataset.rel || el.getAttribute('src') || '') === key).indexOf(img)
+  return [...images].filter(el => !references.has(el) && imageKey(el.dataset.rel || el.getAttribute('src') || '') === key).indexOf(img)
 }
 
 export async function copyImagePath(url: string): Promise<void> {
@@ -67,8 +82,8 @@ export async function copyImagePath(url: string): Promise<void> {
   }
 }
 
-export function replaceImageFile(index: number, url: string, occurrence = 0): void {
-  if (readOnly || !url || occurrence < 0) return
+export function replaceImageFile(index: number, url: string, occurrence: ImageOccurrence = 0): void {
+  if (readOnly || !url || (typeof occurrence === 'number' && occurrence < 0)) return
   const tab = tid()
   const input = document.createElement('input')
   input.type = 'file'
@@ -108,24 +123,31 @@ export function markImageFail(img: HTMLImageElement): void {
   img.replaceWith(note)
 }
 
+export const imageLayouts = new WeakMap<HTMLImageElement, ImageLayout>()
+
 export function applyImageWidths(el: HTMLElement, src: string): void {
-  if (!imageWidths(src).length) return
-  const images = [...el.querySelectorAll<HTMLImageElement>('img')]
-  const paths = images.map((img) => img.dataset.rel || img.getAttribute('src') || '')
-  const seen = new Map<string, number>()
-  images.forEach((img, i) => {
-    const rel = imageKey(paths[i]!)
-    if (!rel) return
-    const occurrence = seen.get(rel) ?? 0
-    seen.set(rel, occurrence + 1)
-    editImage(src, paths[i]!, occurrence, (token) => {
-      const width = imageWidths(token)[0]?.width
-      if (width) img.style.width = `${width}px`
-      const suffix = img.nextSibling
-      if (width && token.startsWith('!') && suffix instanceof Text) {
-        suffix.data = suffix.data.replace(/^\{width=\d+\}/, '')
-      }
-      return token
-    })
-  })
+  const images = el.querySelectorAll('img')
+  if (!images.length) return
+  const layout = images.length === 1 ? standaloneImage(src) : null
+  for (const img of images) {
+    if (layout) {
+      imageLayouts.set(img, layout)
+      img.dataset.imageAlign = layout.align
+      img.title ||= '拖动移动图片，单击调整大小和对齐方式'
+    } else {
+      imageLayouts.delete(img)
+      delete img.dataset.imageAlign
+    }
+    if (!img.closest('a')) img.draggable = false
+  }
+  // Rust 已把 {width=N} 写进对应图片的样式，HTML 自带 width。
+  // 再按 URL 的出现次数套用会把下一张图的宽度写到引用图上。
+  for (const img of el.querySelectorAll<HTMLImageElement>('img[data-src]')) {
+    const range = srcRange(img)
+    if (!range) continue
+    const suffix = /^[ \t]*\{width=(\d+)\}/.exec(src.slice(range.e))
+    const token = src.slice(range.s, range.e) + (suffix?.[0] ?? '')
+    if (referenceImage(token)) references.set(img, { start: range.s, token })
+    if (suffix) img.style.width = suffix[1] + 'px'
+  }
 }

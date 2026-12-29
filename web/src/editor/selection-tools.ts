@@ -5,7 +5,8 @@ import { proxy } from './instance'
 import { selectionBar } from '../writing-ui'
 import { INLINE_ITEMS } from './commands'
 import { hasEditorSelection, editingSource } from './focus'
-import { runInline } from './formatting'
+import { runInline, runSelectionBlock } from './formatting'
+import { canChangeBlock, selectionBlocks } from './selection-block'
 import { readOnly } from './modes'
 import { slashMenu, wikilinkMenu } from './completion'
 import { scroller, overlay, srcMode } from '../app/dom'
@@ -17,12 +18,14 @@ import { insideInlineCode, spanOrdered } from '../editor-context'
 import { applyInline } from '../inline-format'
 
 // 只在真实选区存在时显示；点击按钮不把焦点从输入代理抢走。
-export const toolsBar = selectionBar(INLINE_ITEMS, (cmd) => {
+export const toolsBar = selectionBar(INLINE_ITEMS, selectionBlocks, (cmd) => {
+  if (toolsBar.hidden || !hasEditorSelection() || proxy.ime.isComposing || readOnly || editingSource()) return
+  if (toolsBar.contains(document.activeElement)) proxy.ta.focus({ preventScroll: true })
   toolsBar.hidden = true
-  if (!hasEditorSelection() || proxy.ime.isComposing) return
   if (cmd === 'card') void showCard()
+  else if (typeof cmd === 'object') void runSelectionBlock(cmd.block)
   else void runInline(cmd)
-})
+}, () => refreshSelectionTools(true))
 let barFrame = 0
 export function refreshSelectionTools(immediate = false) {
   // 短拖选松手后，首个工具条与选区同时出现。滚动、移动仍合并到下一帧。
@@ -52,32 +55,54 @@ function paintSelectionTools() {
   }
   const host = scroller.getBoundingClientRect()
   let anchor: DOMRect | undefined
+  let bottom = host.top
   for (const mark of overlay.querySelectorAll<HTMLElement>('.md-sel:not(.whole-sel)')) {
     const r = mark.getBoundingClientRect()
-    if (r.bottom >= host.top && r.top < host.bottom) {
-      anchor = r
-      break
+    if (r.bottom > host.top && r.top < host.bottom && r.right > host.left && r.left < host.right) {
+      if (!anchor || r.top < anchor.top) anchor = r
+      bottom = Math.max(bottom, r.bottom)
     }
   }
   if (!anchor) {
     toolsBar.hidden = true
     return
   }
-  const multi = selection.spanSel && selection.spanSel.aBlock !== selection.spanSel.fBlock
-  for (const btn of toolsBar.querySelectorAll<HTMLButtonElement>('button')) {
-    btn.disabled = !!multi && btn.dataset.action === 'link'
+  const ord = spanOrdered(selection.spanSel)
+  const first = ord?.b0 ?? editorState.activeBlock
+  const last = ord?.b1 ?? first
+  const multi = first !== last
+  let block = !/^\s*\$\$[\s\S]*\$\$\s*$/.test(editorState.activeRaw)
+  let inline = block
+  for (let i = first; i <= last && (block || inline); i++) {
+    const kind = editorState.v.metaAt(i)?.kind
+    block &&= canChangeBlock(kind)
+    inline &&= multi ? kind === KIND.PARAGRAPH : kind !== KIND.CODE && kind !== KIND.HTML
   }
+  if (toolsBar.hidden || !block) toolsBar.showBlocks(false)
+  for (const btn of toolsBar.querySelectorAll<HTMLButtonElement>('button')) {
+    const action = btn.dataset.action
+    if (action === 'block' || selectionBlocks.some(item => item.cmd === action)) btn.disabled = !block
+    else btn.disabled = action !== 'card' && (!inline || (multi && action === 'link'))
+  }
+  const left = Math.max(8, host.left + 4)
+  const right = Math.min(window.innerWidth - 8, host.right - 4)
+  toolsBar.style.maxWidth = Math.max(0, right - left) + 'px'
   toolsBar.hidden = false
-  const x = anchor.left + (anchor.width - toolsBar.offsetWidth) / 2
-  const y = anchor.top - toolsBar.offsetHeight - 8
-  toolsBar.style.left = Math.max(8, Math.min(window.innerWidth - toolsBar.offsetWidth - 8, x)) + 'px'
-  toolsBar.style.top =
-    Math.min(window.innerHeight - toolsBar.offsetHeight - 8, y < host.top ? anchor.bottom + 8 : y) + 'px'
+  const w = toolsBar.offsetWidth, h = toolsBar.offsetHeight
+  const x = anchor.left + (anchor.width - w) / 2
+  const top = Math.max(8, host.top + 4), limit = Math.min(host.bottom - 4, window.innerHeight - 8) - h
+  const above = anchor.top - h - 6
+  const y = above >= top || (bottom + 6 > limit && top - above <= bottom + 6 - limit) ? above : bottom + 6
+  toolsBar.style.left = Math.max(left, Math.min(right - w, x)) + 'px'
+  toolsBar.style.top = Math.max(top, Math.min(limit, y)) + 'px'
 }
+new ResizeObserver(() => {
+  if (!toolsBar.hidden) refreshSelectionTools()
+}).observe(scroller)
 scroller.addEventListener(
   'scroll',
   () => {
-    if (!toolsBar.hidden) refreshSelectionTools()
+    if (!toolsBar.hidden || hasEditorSelection()) refreshSelectionTools()
   },
   { passive: true },
 )

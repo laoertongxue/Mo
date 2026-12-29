@@ -1,6 +1,6 @@
 /**
  * 行内格式：输入一块源码和选区，输出替换区间。不碰 DOM。
- * 高亮写成 `==文字==`，由前端收成 `<mark>`。光标走进去再展开标记。
+ * 普通高亮写成 `==文字==`，由前端收成 `<mark>`。
  *
  * 细节：
  * - 选区首尾空白不包进标记（`**hello **` 在 CommonMark 里不成立）。
@@ -53,6 +53,17 @@ function unchanged(src: string, a: number, b: number, a2 = a, b2 = b): InlineRes
 export function applyInline(src: string, a: number, b: number, cmd: InlineCommand): InlineResult {
   const start = Math.max(0, Math.min(a, b, src.length))
   const end = Math.max(0, Math.min(Math.max(a, b), src.length))
+  // == 只能在单个文本节点里收起。连续点高亮和加粗等命令时，保留高亮和内层选区。
+  if (cmd !== 'highlight' && cmd !== 'clear-format' && start < end && flanked(src, start, end, '==', '==')) {
+    const inner = src.slice(start, end)
+    if (!/[=\n]/.test(inner) && inner.trim() === inner) {
+      const r = applyInline(inner, 0, inner.length, cmd)
+      if (!r.selectionOnly) {
+        const text = '<mark>' + inner.slice(0, r.start) + r.text + inner.slice(r.end) + '</mark>'
+        return replaced(start - 2, end + 2, text, 6 + r.selStart, 6 + r.selEnd)
+      }
+    }
+  }
   switch (cmd) {
     case 'bold':
       return toggleEmphasis(src, start, end, '**', 'strong')
@@ -236,8 +247,8 @@ function toggleHighlight(src: string, a: number, b: number): InlineResult {
       return replaced(ta - open.length, tb + close.length, inner, 0, inner.length)
     }
   }
-  // 我们的高亮扩展由 foldEqIn 识别 `==[^=\n]+==`；内容含 = 或换行时改用 HTML <mark>。
-  if (/[=\n]/.test(inner) || inner.includes('<')) {
+  // 与 foldEqIn 一致，含有其他行内结构的选区不能使用纯文本定界符。
+  if (/[=\n<>`*_~\[\]]/.test(inner)) {
     const text = `<mark>${inner}</mark>`
     return replaced(ta, tb, text, 6, 6 + inner.length)
   }
@@ -342,13 +353,17 @@ function applyLink(src: string, a: number, b: number): InlineResult {
   return replaced(a, b, text, urlAt, urlAt)
 }
 
+// 链接编辑和清除格式必须对地址末尾的配对括号作相同处理。
+function linkPattern() {
+  return /(?<!!)\[((?:\\.|[^\]\\])*)\]\((<(?:\\.|[^<>\\\r\n])*>|(?:[^()\\]|\\.|\([^()]*\))*)\)/g
+}
+
 function linkCovering(
   src: string,
   a: number,
   b: number,
 ): { start: number; end: number; urlStart: number; urlEnd: number } | null {
-  // 支持链接文字里的转义括号与目标里的成对括号（简单一层嵌套）。
-  const re = /\[((?:\\.|[^\]\\])*)\]\((<(?:\\.|[^<>\\\r\n])*>|(?:[^()\\]|\\.|\([^()]*\))*)\)/g
+  const re = linkPattern()
   let m: RegExpExecArray | null
   const masked = maskCode(src)
   while ((m = re.exec(masked))) {
@@ -395,7 +410,7 @@ function clearFormat(src: string, a: number, b: number): InlineResult {
       ['*', '*'],
       ['==', '=='],
     ] as const) {
-      if (flanked(src, start, end, open, close)) {
+      if (!isSpace(src[start]) && !isSpace(src[end - 1]) && flanked(src, start, end, open, close)) {
         start -= open.length
         end += close.length
         changed = true
@@ -413,24 +428,42 @@ function clearFormat(src: string, a: number, b: number): InlineResult {
   }
   const chunk = src.slice(start, end)
   const text = stripMarks(chunk)
-  return replaced(start, end, text, 0, text.length)
+  if (text !== chunk) return replaced(start, end, text, 0, text.length)
+  // 只框选了强调文字中间几个字时，拆开外层标记，保留两边未选文字的样式。
+  if (a < b) {
+    for (const m of maskCode(src).matchAll(/(?<![\\*~=])(\*{1,3}|~~|==)([^*~=\n]+?)\1(?![*~=])/g)) {
+      const marker = m[1], from = m.index + marker.length, to = from + m[2].length
+      if (a < from || b > to) continue
+      const left = a === from ? '' : marker
+      const right = b === to ? '' : marker
+      const body = src.slice(a, b)
+      return replaced(a === from ? m.index : a, b === to ? to + marker.length : b,
+        left + body + right, left.length, left.length + body.length)
+    }
+  }
+  return unchanged(src, a, b)
 }
 
 function stripMarks(chunk: string): string {
+  // 整段行内代码只去掉配对围栏。字面星号、反引号等须转义，避免清除后又变成格式。
+  if (chunk.startsWith('`') && chunk.endsWith('`')) {
+    const code = toggleCode(chunk, 0, chunk.length)
+    if (code.text.length < chunk.length) return code.text.replace(/[\\`*_~=<>&\[\]]/g, '\\$&')
+  }
   let s = chunk
   for (let n = 0; n < 8; n++) {
-    let next = s
+    const next = s
       .replace(/<(strong|b)>([\s\S]*?)<\/\1>/g, '$2')
       .replace(/<(em|i)>([\s\S]*?)<\/\1>/g, '$2')
       .replace(/<(del|s)>([\s\S]*?)<\/\1>/g, '$2')
       .replace(/<mark>([\s\S]*?)<\/mark>/g, '$1')
       .replace(/<code>([\s\S]*?)<\/code>/g, '$1')
       .replace(/==([^=\n]+)==/g, '$1')
-      .replace(/\*\*([^*]*)\*\*/g, '$1')
-      .replace(/~~([^~]*)~~/g, '$1')
-      .replace(/`([^`]*)`/g, '$1')
-      .replace(/(^|[^*])\*([^*\n]*)\*(?!\*)/g, '$1$2')
-      .replace(/\[((?:\\.|[^\]\\])*)\]\([^)]*\)/g, '$1')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/~~([^~]+)~~/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1$2')
+      .replace(linkPattern(), '$1')
     if (next === s) break
     s = next
   }

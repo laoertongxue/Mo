@@ -1,8 +1,8 @@
 [package]
 name = "mo"
-version = "0.5.1"
+version = "0.6.0"
 edition = "2021"
-description = "A local-first Markdown editor for Chinese writing with per-document typography, split view, local history and PDF, Word, HTML and PNG export"
+description = "Local-first Markdown editor for Chinese writing with block editing, adjustable page width, reading and caret restoration, and PDF, Word, HTML and PNG export"
 license = "MIT"
 repository = "https://github.com/laoertongxue/Mo"
 

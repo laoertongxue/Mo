@@ -22,8 +22,10 @@ import { library } from '../library/sidebar'
 import { updateDocInfo, reportFailure, updateCrumb, renderStats } from '../app/status'
 import { closeReadingPanel } from './reading-panel'
 import { editorState } from '../editor/session'
+import { drawCaret } from '../editor/actions'
 import { prepareSettingsForSave } from '../shell-flow'
 import { clearClosedTabs } from '../command-preferences'
+import { forgetPosition } from '../documents/position'
 import { refreshBacklinks } from '../library/backlinks'
 
 let tagTarget: { id: string; rev: number } | null = null
@@ -36,13 +38,16 @@ export const settingsPanel = lazyPanel(() => createSettingsPage({
   getPrefs: () => configState.prefs,
   onPrefsChange: (p) => {
     const fontChanged = configState.prefs.defaultFont !== p.defaultFont
+    const marksChanged = configState.prefs.revealInlineMarks !== p.revealInlineMarks
     configState.prefs = { ...p, recordRecent: configState.prefs.recordRecent }
     const active = cur()
     if (fontChanged && active && !active.reading.fontFamily) applyReading(active.reading)
     applyPaper()
     applyPrefs()
+    if (marksChanged && editorState.viewMode !== 'source') drawCaret()
   },
   onAbandon: (s, p, reading) => {
+    const marksChanged = configState.prefs.revealInlineMarks !== p.revealInlineMarks
     const recent = configState.settings.recent
     Object.assign(configState.settings, s)
     configState.settings.recent = recent
@@ -54,6 +59,7 @@ export const settingsPanel = lazyPanel(() => createSettingsPage({
     if (active) applyReading(active.reading)
     applySettings()
     applyPrefs()
+    if (marksChanged && editorState.viewMode !== 'source') drawCaret()
   },
   onEditorAction: (id) => {
     if (id === 'focus') toggleFocusMode()
@@ -124,6 +130,7 @@ async function saveSettings(s: Settings, docTags: { path: string; tags: string[]
   }
   if (cleared || s.recent_hidden) {
     clearClosedTabs()
+    if (cleared) forgetPosition()
     sessionStorage.removeItem('md-path')
   }
   if (cleared || prev.recent_hidden !== s.recent_hidden) {

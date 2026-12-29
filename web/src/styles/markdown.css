@@ -154,6 +154,11 @@
   word-break: normal;
   font-variant-numeric: tabular-nums;
 }
+/* 表格布局中的 height 是最小行高。空行也要保留一行字及上下内边距。 */
+#content .blk :is(th, td) {
+  box-sizing: border-box;
+  height: calc(1.7em + 15px);
+}
 #content th:not([align]), .present-page th:not([align]) { text-align: left; }
 #content th, .present-page th {
   background: var(--bg-outline);

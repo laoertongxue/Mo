@@ -15,12 +15,12 @@
   --ui-caption: 12px;
   --ui-body: 13px;
   --ui-label: 14px;
-  --md-font-size: 16.5px;
-  --md-line-h: calc(var(--md-font-size) * 1.8);
+  --md-font-size: 16px;
+  --md-line-h: calc(var(--md-font-size) * 1.625);
   --md-code-size: 13.5px;
   --md-code-line-h: calc(var(--md-code-size) * 1.72);
-  --md-gap: 16px;
-  --md-col-w: 680px;
+  --md-gap: 8px;
+  --md-col-w: 820px;
   --md-font: -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
   --md-serif: "Songti SC", "Source Han Serif SC", "Noto Serif SC", "Palatino Linotype", serif;
   --md-mono: "SFMono-Regular", Menlo, "Cascadia Code", Consolas, "Courier New", monospace;

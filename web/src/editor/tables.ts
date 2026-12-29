@@ -1,5 +1,8 @@
+import { proxy } from './instance'
+import { normToRaw } from '../proxy'
 import { indentSelection } from './indent'
-import { applyEdit, placeProxySel, syncSourceView } from './actions'
+import { KIND } from '../virtual'
+import { applyEdit, placeProxySel, syncSourceView, moveTableInput } from './actions'
 import { blockMeta, sourceOf } from './block-source'
 import { editorState, enqueueTabEdit, srcModeOn } from './session'
 import { askInApp } from '../ui/dialogs'
@@ -7,6 +10,7 @@ import { columnWidthChange, rewritePrompts, type BlockRewrite, type RewriteNotic
 import { trackWidthDrag } from './width-drag'
 import { readOnly } from './modes'
 import {
+  markdownGrid,
   isTable,
   isHtmlTable,
   tableTargetAt,
@@ -26,9 +30,12 @@ import { drawCaret } from './caret'
 import { tableCellGridPos, cellAt } from '../table-dom'
 import { content } from '../app/dom'
 
-export function handleListTab(shift: boolean): boolean {
+export function handleListTab(shift: boolean, indentActiveList: (shift: boolean) => boolean): boolean {
   if (editorState.viewMode === 'source' || readOnly || editorState.wholeDoc || editorState.activeBlock < 0) return false
-  const change = indentSelection(editorState.activeRaw, editorState.caretRaw, editorState.caretRaw, shift)
+  const kind = blockMeta(tid(), editorState.activeBlock)?.kind
+  if (kind === KIND.LIST || (kind === KIND.QUOTE && /^[ \t>]*>[ \t]*(?:[-*+]|\d+[.)])(?:[ \t]|$)/m.test(proxy.ta.value)))
+    return indentActiveList(shift)
+  const change = indentSelection(editorState.activeRaw, editorState.caretRaw, editorState.caretRaw, shift, 'plain')
   if (!change) return false
   const next = change.value
   if (next === editorState.activeRaw) return true
@@ -67,26 +74,31 @@ export function handleListTab(shift: boolean): boolean {
 }
 
 export function handleTableTab(shift: boolean): boolean {
-  if (editorState.viewMode === 'source' || readOnly || editorState.wholeDoc || editorState.activeBlock < 0) return false
-  if (!isTable(editorState.activeRaw) && !isHtmlTable(editorState.activeRaw)) return false
-  const ti = tableTargetAt(editorState.activeRaw, editorState.caretRaw)
-  const at = tableNav(editorState.activeRaw, editorState.caretRaw, shift ? -1 : 1)
+  const empty = editorState.wholeDoc && !editorState.v.metaCount()
+  if (editorState.viewMode === 'source' || readOnly || (!empty && (editorState.wholeDoc || editorState.activeBlock < 0))) return false
+  // IPC 可能还在处理上一格。导航、加行和紧跟的输入都以同一份最新代理值为准。
+  const ta = proxy.ta
+  const src = ta.value
+  if (!isTable(src) && !isHtmlTable(src)) return false
+  const pos = ta.selectionDirection === 'backward' ? ta.selectionStart : ta.selectionEnd
+  const at = tableNav(src, pos, shift ? -1 : 1)
   if (at === 'add') {
-    // 末格 Tab：加行后把光标放到目标表新行第一格内容起点（不能留在块尾/尾 | 之外）。
-    void mutateBlock(
-      editorState.activeBlock,
-      (src) => tableAddRow(src, ti),
-      (next) => tableCellStartAtIndex(next, tableRowCount(next, ti) - 1, 0, ti),
-    )
-    return true
-  }
-  if (typeof at === 'number') {
-    editorState.caretRaw = at
-    const t = cur()
-    if (t) t.caretRaw = at
-    placeProxySel(editorState.activeRaw, at, at)
-    drawCaret()
-    return true
+    const ti = tableTargetAt(src, pos)
+    const next = tableAddRow(src, ti)
+    const first = tableCellStartAtIndex(next, tableRowCount(next, ti) - 1, 0, ti)
+    if (first === null || next === src) return true
+    // 先移动输入点，再排队提交新行。下一键无须等引擎重排整张表。
+    proxy.setValue(next, first)
+    moveTableInput(next, first, true)
+  } else if (typeof at === 'number') {
+    ta.setSelectionRange(at, at)
+    moveTableInput(src, at, false)
+    if (src === editorState.activeNorm) {
+      editorState.caretRaw = normToRaw(editorState.activeRaw, at)
+      const t = cur()
+      if (t) t.caretRaw = editorState.caretRaw
+      drawCaret()
+    }
   }
   // 首格 Shift+Tab：吞掉按键（调用方 preventDefault），留在编辑器内，不能把焦点 Tab 出去。
   return true
@@ -203,6 +215,13 @@ function wireOneTable(index: number, table: HTMLTableElement, tableIndex: number
   }
   const row = table.rows[0]
   if (!row) return
+  if (table.dataset.tableKind === 'md' && table.parentElement?.classList.contains('blk')) {
+    const grid = markdownGrid(src)
+    if (grid && grid.rows.length === table.rows.length && grid.rows[0].cells.length === row.cells.length &&
+        grid.rows.every(r => r.cells.length <= row.cells.length)) {
+      table.dataset.axisReady = ''
+    }
+  }
   ;[...row.children].forEach((cell) => {
     if (!(cell instanceof HTMLElement)) return
     const pos = cell instanceof HTMLTableCellElement ? tableCellGridPos(table, cell) : null
@@ -271,6 +290,7 @@ export const tableState = {
 }
 
 function clearRangeMarks(): void {
+  content.querySelectorAll('table[data-multi-cell]').forEach(n => n.removeAttribute('data-multi-cell'))
   content.querySelectorAll('td.md-cell-range, th.md-cell-range').forEach((n) => n.classList.remove('md-cell-range'))
 }
 
@@ -286,6 +306,7 @@ export function paintCellRange(table: HTMLTableElement): void {
   const bottom = Math.max(tableState.cellRange.r0, tableState.cellRange.r1)
   const left = Math.min(tableState.cellRange.c0, tableState.cellRange.c1)
   const right = Math.max(tableState.cellRange.c0, tableState.cellRange.c1)
+  if (table.dataset.tableKind === 'md' && (top !== bottom || left !== right)) table.dataset.multiCell = ''
   ;[...table.rows].forEach((row, r) => {
     if (r < top || r > bottom) return
     ;[...row.children].forEach((cell, c) => {

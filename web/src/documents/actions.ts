@@ -1,5 +1,6 @@
 /** 仅声明反向调用的类型。应用入口在启动前一次性接入，避免控制器循环加载。 */
 export let offerAutosaveOnce: typeof import('../app/updates').offerAutosaveOnce
+export let renameCurrentDoc: typeof import('./files').renameCurrentDoc
 export let gotoTab: typeof import('./tabs').gotoTab
 export let saveTab: typeof import('./save').saveTab
 export let closeTab: typeof import('./tabs').closeTab
@@ -17,6 +18,7 @@ let bound = false
 
 export function connectDocuments(actions: {
   offerAutosaveOnce: typeof offerAutosaveOnce
+  renameCurrentDoc: typeof renameCurrentDoc
   gotoTab: typeof gotoTab
   saveTab: typeof saveTab
   closeTab: typeof closeTab
@@ -33,6 +35,7 @@ export function connectDocuments(actions: {
   if (bound) throw new Error('重复装配 documents 回调')
   ;({
     offerAutosaveOnce,
+    renameCurrentDoc,
     gotoTab,
     saveTab,
     closeTab,

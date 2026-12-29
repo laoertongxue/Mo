@@ -8,6 +8,8 @@ import { ensureWikiNotes, invalidateWikiNotes } from './completion'
 import { openDoc } from '../documents/open'
 import { tid, cur, docState, tabs } from '../documents/session'
 import { markImageFail } from './images'
+import { imageMime } from './image-controls'
+import { scheduleDrawCaret } from './overlay'
 import { invoke } from '@tauri-apps/api/core'
 import { focusInForeignField, modalLayerOpen, hasEditorSelection } from './focus'
 import { readOnly } from './modes'
@@ -103,17 +105,41 @@ export async function resolveLocalImages(el: HTMLElement, index?: number): Promi
     img.removeAttribute('srcset')
     const src = img.getAttribute('src') ?? ''
     if (!src) continue
+    // 同一节点可能再次增强。保留原相对路径和正在解码的 URL。
+    if (img.dataset.blob === src && img.dataset.rel) continue
     img.dataset.rel = src
-    if (assetImage(src)) {
+    // 缓存命中和 data: 图可能早于挂载增强完成。首测时只有一行字，
+    // 尺寸就绪后必须重排下一块。异步完成时按当前索引定位，不能使用旧页坐标。
+    const measure = () => {
+      if (index === undefined || !el.isConnected || tab !== docState.curId) return
+      const live = Number((img.closest('.blk') as HTMLElement | null)?.dataset.index ?? el.dataset.index)
+      if (!Number.isFinite(live) || editorState.v.nodeAt(live) !== el) return
+      editorState.v.remeasure(live)
+      if (editorState.atDocumentEnd || editorState.activeBlock >= live) scheduleDrawCaret()
+    }
+    const fail = () => {
+      if (!el.contains(img)) return
       markImageFail(img)
+      measure()
+    }
+    if (assetImage(src)) {
+      fail()
       continue
     }
     if (remoteImage(src)) {
-      img.addEventListener('error', () => markImageFail(img), { once: true })
+      if (img.complete) {
+        if (img.naturalWidth) measure()
+        else fail()
+      } else {
+        img.addEventListener('load', measure, { once: true })
+        img.addEventListener('error', fail, { once: true })
+      }
       continue
     }
     img.removeAttribute('src')
-    if (tab !== docState.curId || !img.isConnected) continue
+    const current = () => tab === docState.curId && docPath === (cur()?.path ?? '') &&
+      img.isConnected && el.contains(img) && img.dataset.rel === src
+    if (!current()) continue
     try {
       const key = `${tab}\u0000${docPath}\u0000${src}`
       let bytes = imgBytes.get(key)
@@ -125,9 +151,10 @@ export async function resolveLocalImages(el: HTMLElement, index?: number): Promi
           throw new Error(`图片没有拿到字节：${typeof raw}`)
         }
         bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw)
+        if (!current()) continue
         imgBytes.set(key, bytes)
       }
-      if (tab !== docState.curId || !img.isConnected) continue
+      if (!current() || img.hasAttribute('src')) continue
       // 发布包的 CSP 不允许 fetch(blob:)，导出时直接嵌入已读到的本地图片。
       if (el.classList.contains('md-export-stage')) {
         const ext = src.split('.').pop()?.toLowerCase() ?? ''
@@ -140,20 +167,23 @@ export async function resolveLocalImages(el: HTMLElement, index?: number): Promi
       }
       const url = URL.createObjectURL(new Blob([bytes]))
       img.dataset.blob = url
-      img.src = url
-      if (index !== undefined) {
-        img.addEventListener(
-          'load',
-          () => {
-            // 加载期间块索引可能被 spliceBlocks 平移：按当前 .blk 的 data-index 重量。
-            const live = Number((img.closest('.blk') as HTMLElement | null)?.dataset.index ?? index)
-            if (Number.isFinite(live)) editorState.v.remeasure(live)
-          },
-          { once: true },
-        )
+      const live = () => current() && img.dataset.blob === url && img.getAttribute('src') === url
+      const loaded = () => {
+        if (live() && img.naturalWidth) measure()
       }
+      img.addEventListener('load', loaded, { once: true })
+      img.addEventListener('error', () => {
+        if (!live()) return
+        URL.revokeObjectURL(url)
+        delete img.dataset.blob
+        fail()
+      }, { once: true })
+      img.src = url
+      // WebKit 可能在 load 后才更新布局。解码结束时用当前块号复测，不阻塞其余挂载。
+      void img.decode?.().then(loaded, () => {})
     } catch (e) {
-      markImageFail(img)
+      if (!current()) continue
+      fail()
       console.warn('读取本地图片失败', src, e)
     }
   }
@@ -222,6 +252,7 @@ document.addEventListener('paste', (e) => {
 
 /** 拖进来的图片文件 → 存盘 → 插入 markdown。 */
 document.addEventListener('drop', (e) => {
+  if (e.dataTransfer?.types.includes(imageMime)) return
   const files = e.dataTransfer?.files
   if (!files || files.length === 0) return
   const img = [...files].find((f) => f.type.startsWith('image/'))
@@ -231,7 +262,7 @@ document.addEventListener('drop', (e) => {
 })
 
 /** 存图片 + 在光标处插入 `![name](rel)`。 */
-export async function insertImage(file: File) {
+export async function insertImage(file: File, replaceCommand?: (markup: string) => Promise<void>) {
   // 首个 await 前捕获目标：读文件/上传/存图期间切标签不能把图片和 Markdown 写到新标签。
   const target = {
     tab: tid(),
@@ -242,12 +273,16 @@ export async function insertImage(file: File) {
   try {
     const buf = new Uint8Array(await file.arrayBuffer())
     const ext = (file.name.split('.').pop() || 'png').toLowerCase()
-    const alt = file.name.replace(/\.[^.]+$/, '')
+    const alt = file.name.replace(/\.[^.]+$/, '').replace(/[\r\n]/g, ' ').replace(/[\\[\]]/g, '\\$&')
+    const place = (url: string) => {
+      const markup = `![${alt}](${url})`
+      return replaceCommand ? replaceCommand(markup) : insertAtCaret(markup, target)
+    }
     // 配了 S3 且允许自动上传 → 传上去，markdown 里写公开 URL；
     // 否则存到文档旁边，写相对路径。
     if (configState.settings.s3.endpoint && configState.prefs.autoUpload) {
       const url = await uploadQueue().enqueue(file.name, buf, file.type || 'image/png')
-      await insertAtCaret(`![${alt}](${url})`, target)
+      await place(url)
       renderStats(`图片已上传 · ${url}`)
       return
     }
@@ -257,7 +292,7 @@ export async function insertImage(file: File) {
       ext,
       folder: configState.settings.image_folder || '',
     })
-    await insertAtCaret(`![${alt}](${saved.rel_path})`, target)
+    await place(saved.rel_path)
     renderStats(`图片已保存 · ${saved.abs_path}`)
   } catch (e) {
     reportFailure(`图片插入失败：${String(e).replace(/^Error:\s*/, '')}`, {
@@ -291,13 +326,14 @@ async function insertAtCaret(
     }
     const meta = blockMeta(tab, block)
     const raw = tab === docState.curId && !whole ? editorState.activeRaw : (t?.activeRaw ?? '')
-    if (!meta) return
-    const at = meta.u16_start + caret
+    const tail = t && block === t.blocks.length ? t.paragraphEnd : undefined
+    if (!meta && !tail) return
+    const at = tail?.offset ?? meta!.u16_start + caret
     const out = await invoke<EditOut>('edit', {
       tab,
       start: at,
       end: at,
-      text: `\n${text}\n`.replace(/\n/g, eolOf(raw)),
+      text: tail ? tail.prefix + text : `\n${text}\n`.replace(/\n/g, eolOf(raw)),
     })
     applyEdit(out, false, tab)
     await syncSourceView(tab)

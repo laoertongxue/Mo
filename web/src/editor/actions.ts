@@ -10,6 +10,7 @@ export let syncWholeSelection: typeof import('./selection').syncWholeSelection
 export let clearCellRange: typeof import('./tables').clearCellRange
 export let renderTabBar: typeof import('../documents/tabs').renderTabBar
 export let updateTitle: typeof import('../documents/save').updateTitle
+export let moveTableInput: typeof import('./typing').moveTableInput
 export let beginEmptyEdit: typeof import('./typing').beginEmptyEdit
 export let paintFindMarks: typeof import('./find-marks').paintFindMarks
 export let nudgeFindClear: typeof import('./find-marks').nudgeFindClear
@@ -34,6 +35,7 @@ export function connectEditor(actions: {
   clearCellRange: typeof clearCellRange
   renderTabBar: typeof renderTabBar
   updateTitle: typeof updateTitle
+  moveTableInput: typeof moveTableInput
   beginEmptyEdit: typeof beginEmptyEdit
   paintFindMarks: typeof paintFindMarks
   nudgeFindClear: typeof nudgeFindClear
@@ -57,6 +59,7 @@ export function connectEditor(actions: {
     clearCellRange,
     renderTabBar,
     updateTitle,
+    moveTableInput,
     beginEmptyEdit,
     paintFindMarks,
     nudgeFindClear,

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Mo",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "identifier": "com.markeditor.desktop",
   "build": {
     "frontendDist": "../web/dist",
@@ -30,8 +30,8 @@
   "bundle": {
     "active": true,
     "category": "Productivity",
-    "shortDescription": "墨 Mo · 专为中文写作与排版设计的 Markdown 编辑器",
-    "longDescription": "墨落纸上，文现眼前。打开本地 Markdown 文稿，在正文、源码与分栏之间切换。为每篇文章选择字体、行距和版心，在紧凑、日常与舒展三种排版间试读。支持草稿恢复、本地历史和 PDF、Word、HTML、PNG 导出。",
+    "shortDescription": "墨 Mo · 支持原位编辑和断点续写的本地 Markdown 编辑器",
+    "longDescription": "墨落纸上，文现眼前。用本地 Markdown 文件写文章、记笔记。在正文里拖动段落、整理列表、调整图片和表格，按窗口切换页宽。重新打开文稿，回到上次阅读和编辑的位置。支持源码分栏、本地历史和 PDF、Word、HTML、PNG 导出。",
     "targets": "all",
     "icon": [
       "icons/32x32.png",

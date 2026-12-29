@@ -1,6 +1,6 @@
 import { drawCaret } from '../editor/actions'
 import { updateWholeBand } from './actions'
-import { ui } from './dom'
+import { caretEl, scroller, ui } from './dom'
 import { configState } from '../settings/preferences'
 import { editorState } from '../editor/session'
 
@@ -33,11 +33,28 @@ let relayoutTimer = 0
 
 export function relayoutSoon(wait = 30): void {
   clearTimeout(relayoutTimer)
-  relayoutTimer = window.setTimeout(() => {
-    // relayout 已读取挂载块高度、按真实段落校准并更新视口。
-    editorState.v?.relayout()
-    if (editorState.wholeDoc) updateWholeBand()
-    // 只重画投影。字号或列宽变动不产生键盘事件，代理框仍可能停在旧行。
-    else if (editorState.viewMode === 'wysiwyg' && editorState.activeBlock >= 0) drawCaret()
-  }, wait)
+  relayoutTimer = window.setTimeout(relayoutNow, wait)
+}
+
+export function relayoutNow(): void {
+  clearTimeout(relayoutTimer)
+  const v = editorState.v
+  if (!v) return
+  const whole = editorState.wholeDoc && v.metaCount() > 0
+  const redraw = !whole && editorState.viewMode === 'wysiwyg' &&
+    (editorState.activeBlock >= 0 || editorState.wholeDoc)
+  // 虚拟滚动器保留首屏块。只有插入点原本可见时，才额外补偿段内重新折行的位移。
+  const before = redraw ? caretEl.getBoundingClientRect() : null
+  const viewport = scroller.getBoundingClientRect()
+  v.relayout()
+  if (whole) updateWholeBand()
+  if (!before) return
+  drawCaret()
+  if (!before.height || before.bottom <= viewport.top || before.top >= viewport.bottom ||
+    scroller.classList.contains('typewriter')) return
+  const after = caretEl.getBoundingClientRect()
+  if (after.height && Math.abs(after.top - before.top) >= 1) {
+    scroller.scrollTop += after.top - before.top
+    v.update()
+  }
 }

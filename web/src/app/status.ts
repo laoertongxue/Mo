@@ -1,9 +1,11 @@
 import type { Tab } from './types'
 import { updateWelcome } from './actions'
 import { selection, editorState } from '../editor/session'
-import { ui, elementsOf, stats } from './dom'
+import { content, ui, elementsOf, stats } from './dom'
 import { proxy } from '../editor/instance'
 import { docState, cur } from '../documents/session'
+import { renameCurrentDoc, saveTab } from '../documents/actions'
+import { documentName, titleStem } from '../document-title'
 import { latWindow, latencies, timing, LAT_WIN } from '../editor/timing'
 import { median } from '../diagnostics/metrics'
 import { spanOrdered } from '../editor-context'
@@ -121,7 +123,10 @@ export function docChars(): number {
   if (statusState.docCharsCache >= 0) return statusState.docCharsCache
   if (typeof editorState.v === 'undefined') return 0
   let n = 0
-  for (let i = 0, c = editorState.v.metaCount(); i < c; i++) n += editorState.v.metaAt(i)?.chars ?? 0
+  for (let i = 0, c = editorState.v.metaCount(); i < c; i++) {
+    const block = editorState.v.metaAt(i)
+    n += block?.table_chars ?? block?.est_chars ?? block?.chars ?? 0
+  }
   statusState.docCharsCache = n
   lastCharText = `${n.toLocaleString('zh-CN')} 字`
   return n
@@ -147,7 +152,12 @@ export function updateCrumb(): void {
   const el = document.getElementById('crumb')
   if (!el) return
   if (!docState.docPath) {
-    el.textContent = '未命名'
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = titleStem(documentName(cur()))
+    button.title = '点击编辑标题，回车进入正文'
+    button.onclick = () => void renameCurrentDoc(true)
+    el.replaceChildren(button)
     el.title = ''
     return
   }
@@ -159,23 +169,47 @@ export function updateCrumb(): void {
 
 function lineOfCaret(): number {
   if (editorState.wholeDoc) return 1
+  if (editorState.atDocumentEnd) return cur()?.paragraphEnd?.line ?? 1
   const idx = editorState.activeBlock >= 0 ? editorState.activeBlock : (editorState.v?.viewportBlock() ?? -1)
   if (idx < 0) return 1
-  return editorState.v?.metaAt(idx)?.start_line ?? 1
+  const first = editorState.v?.metaAt(idx)?.start_line ?? 1
+  if (idx !== editorState.activeBlock || editorState.caretRaw <= 0) return first
+  return first + (editorState.activeRaw.slice(0, editorState.caretRaw).match(/\n/g)?.length ?? 0)
+}
+
+function saveFeedback(t: Tab, protectedAt: number | undefined, failed: boolean, draftFailed: boolean) {
+  const pending = t.path ? '修改未保存' : '未保存为文件'
+  const protectedDraft = !!protectedAt && !draftFailed
+  if (t.saving) return '保存中…'
+  if (failed) {
+    if (draftFailed) return '保存失败 · 草稿保护失败'
+    if (protectedDraft) return '保存失败 · 草稿已保护'
+    return t.path ? '保存失败' : '保存失败 · 未保存为文件'
+  }
+  if (draftFailed) return '草稿保护失败 · ' + pending
+  if (!t.path || t.dirty) return protectedDraft ? '草稿已保护 · ' + pending : pending
+  return t.savedAt && t.rev ? `已保存 · ${fmtTime(t.savedAt)}` : '已保存'
 }
 
 export function updateDirtyUI(): void {
-  if (ui.statusSaved) {
-    const tab = cur()
-    const protectedAt = tab && draftProtectedAt.get(tab)
-    const label = docState.dirty
-      ? protectedAt ? `未保存 · 草稿 ${fmtTime(protectedAt)}` : '未保存 · 点击保存'
-      : statusState.lastSavedAt > 0
-        ? `已保存 · ${fmtTime(statusState.lastSavedAt)}`
-        : '已保存'
-    if (ui.statusSaved.textContent !== label) ui.statusSaved.textContent = label
-    ui.statusSaved.classList.toggle('is-dirty', docState.dirty)
-    ui.statusSaved.title = docState.dirty ? (cur()?.path ? '点击保存到当前文件' : '点击另存为') : ''
+  const tab = cur()
+  content.toggleAttribute('data-empty', tab?.blocks.length === 0)
+  const button = ui.statusSaved
+  if (button && tab) {
+    const protectedAt = draftProtectedAt.get(tab)
+    const failed = !!document.getElementById('document-save-' + tab.id)
+    const draftFailed = !!document.getElementById('document-draft-' + tab.id)
+    const latest = tab.protectedRevision === undefined || tab.protectedRevision === tab.rev
+    const label = saveFeedback(tab, latest ? protectedAt : undefined, failed, draftFailed)
+    if (button.textContent !== label) button.textContent = label
+    const actionable = !tab.saving && (!tab.path || tab.dirty || failed)
+    button.classList.toggle('is-dirty', actionable)
+    button.classList.toggle('is-failed', !tab.saving && (failed || draftFailed))
+    button.toggleAttribute('disabled', !actionable)
+    const hint = actionable ? (tab.path ? '点击保存到当前文件' : '点击选择保存位置') : ''
+    button.title = [label, protectedAt && '上次草稿保护 ' + fmtTime(protectedAt), hint].filter(Boolean).join(' · ')
+    // 现有工具栏处理脏文稿。尚未输入的空文稿也可以直接选位置。
+    button.onclick = actionable && !tab.dirty ? () => void saveTab(tab) : null
   }
   if (ui.statusChars && ui.statusChars.textContent !== lastCharText) ui.statusChars.textContent = lastCharText
   if (ui.statusLine) {
@@ -225,7 +259,10 @@ export function noteLatency(ms: number) {
 export const draftProtectedAt = new WeakMap<Tab, number>()
 
 export function clearDocumentAlert(t: Tab, kind: 'save' | 'draft' | 'read') {
-  document.getElementById(`document-${kind}-${t.id}`)?.remove()
+  const row = document.getElementById(`document-${kind}-${t.id}`)
+  if (!row) return
+  row.remove()
+  if (kind !== 'read' && cur() === t) updateDirtyUI()
 }
 
 export function documentAlert(t: Tab, kind: 'save' | 'draft' | 'read', message: string,
@@ -241,7 +278,7 @@ export function documentAlert(t: Tab, kind: 'save' | 'draft' | 'read', message: 
   row.id = `document-${kind}-${t.id}`
   row.setAttribute('role', 'alert')
   const msg = document.createElement('span')
-  msg.textContent = `${t.path || '未命名 · ' + t.id}　${message}`
+  msg.textContent = `${t.path || t.draftTitle || '未命名 · ' + t.id}　${message}`
   row.append(msg)
   function action(label: string, run: () => Promise<unknown>) {
     const button = document.createElement('button')
@@ -257,4 +294,5 @@ export function documentAlert(t: Tab, kind: 'save' | 'draft' | 'read', message: 
   action('重试', retry)
   if (saveAs) action('另存为', saveAs)
   host.append(row)
+  if (kind !== 'read' && cur() === t) updateDirtyUI()
 }

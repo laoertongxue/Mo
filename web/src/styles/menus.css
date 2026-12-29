@@ -151,3 +151,44 @@ textarea:focus-visible,
 .menu button:focus-visible kbd { color: var(--accent); }
 .menu kbd { font-family: var(--md-font); font-size: var(--ui-caption); font-variant-numeric: tabular-nums; }
 .slash-menu button { min-height: var(--mo-hit); }
+
+.page-width-options {
+  display: flex;
+  gap: 4px;
+  margin: 4px 6px 8px;
+}
+.menu .page-width-options button {
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 7px 4px 5px;
+  border: 1px solid var(--border);
+}
+.page-width-preview {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 28px;
+  border: 1px solid var(--control-border);
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--fg-faint);
+}
+.page-width-preview::before {
+  content: '';
+  width: 50%;
+  height: 17px;
+  background: repeating-linear-gradient(currentColor 0 2px, transparent 2px 5px);
+}
+[data-width='wide'] .page-width-preview::before { width: 70%; }
+[data-width='full'] .page-width-preview::before { width: 90%; }
+.menu .page-width-options button[aria-checked='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.page-width-options button[aria-checked='true'] .page-width-preview {
+  color: var(--accent);
+  border-color: currentColor;
+}

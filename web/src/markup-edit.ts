@@ -1,4 +1,4 @@
-import { attribute, mapImages, setImageAttr, escapeImageAttr } from './editor/image-tools.ts'
+import { attribute, referenceImage, mapImages, setImageAttr, escapeImageAttr } from './editor/image-tools.ts'
 /** 表格与图片的单次源码改写。整块仍是一块。 */
 
 // shortcut: 表格操作支持顶层/引用/列表容器内表与多/嵌套 raw HTML 表；其余块级容器（details/div 包裹的 Markdown 表）不在范围内。
@@ -677,6 +677,13 @@ function tableOnlyMd(reg: MdRegion): boolean {
   })
 }
 
+/** 复用与 Tab 相同的分格结果。只接受单独成块的 Markdown 表格。 */
+export function markdownGrid(src: string) {
+  const reg = regionOfMd(src)
+  if (!reg || reg.container || !tableOnlyMd(reg)) return null
+  return { rows: mdDataRows(reg), separator: reg.rows[1]!, eol: reg.eol }
+}
+
 /** 光标所在表索引（HTML 多/嵌套表按最内层包含；Markdown 按区域）。没有表/无法定位返回 -1。 */
 export function tableIndexAt(src: string, at: number): number {
   const tables = supportedHtmlTables(src)
@@ -777,7 +784,8 @@ export function tableEmptyCellAt(src: string, at: number, table?: number): { tab
     const row = rows[r]!
     for (let c = 0; c < row.cells.length; c++) {
       const cell = row.cells[c]!
-      if (contentStart(src, cell.start, cell.end) !== at) continue
+      // 点击空格、Tab 进入及光标限位可能分别落到格首、格尾和中间空格。
+      if (at < cell.start || at > cell.end) continue
       if (src.slice(cell.start, cell.end).trim() !== '') continue
       return { table: ri, row: r, cell: c }
     }
@@ -974,6 +982,29 @@ function finishMdColumns(src: string, reg: MdRegion, edits: Edit[], widths: numb
     edits.push(widthCommentEdit(reg.lines, reg.lines[reg.lastIndex]!, tail, reg.contPrefix, reg.eol, widths))
   }
   return applyEdits(src, edits)
+}
+
+/** 独立 Markdown 表按原列号重排。空位是新列，分隔行和列宽使用同一份映射。 */
+export function remapTableColumns(src: string, order: (number | null)[]): string {
+  const reg = regionOfMd(src)
+  if (!reg || reg.container || !tableOnlyMd(reg) || !order.length || isHtmlTable(src)) return src
+  const size = reg.rows[0].cells.length
+  const kept = order.filter((i): i is number => i !== null)
+  if (kept.some(i => !Number.isInteger(i) || i < 0 || i >= size) || new Set(kept).size !== kept.length ||
+      reg.rows.some(row => row.cells.length > size)) return src
+  const widths = tailCols(reg.lines, reg.lastIndex)?.values ?? []
+  if (widths.length > size) return src
+  const edits = reg.rows.map(({ line, cells, sep }) => {
+    const parts = order.map(i => {
+      const cell = i === null ? undefined : cells[i]
+      const part = cell ? src.slice(cell.start, cell.end) : sep ? ' --- ' : '  '
+      return escapedAt(part, part.length) ? part + ' ' : part
+    })
+    // 空格移到首尾、只剩一列时也必须能解析；行尾的反斜杠不能转义新边框。
+    const text = line.prefix + '|' + parts.join('|') + '|'
+    return { start: line.start, end: line.end, text }
+  })
+  return finishMdColumns(src, reg, edits, widths.length ? order.map(i => i === null ? 0 : widths[i] ?? 0) : [])
 }
 
 /** 追加一行：Markdown 加在表体末尾（列宽注释/空行之前）；HTML 加在目标表的 `</tbody>`/`</table>` 前。 */
@@ -1980,6 +2011,11 @@ export function indentList(src: string, at: number, outdent: boolean): string | 
 
 export function withImageAlt(src: string, url: string, alt: string): string {
   const caption = alt.replace(/[\r\n]+/g, ' ')
+  const ref = !url && referenceImage(src)
+  if (ref) {
+    const safe = caption.replace(/[\\[\]|]/g, c => '\\' + c)
+    return '![' + safe + '][' + (ref[2] || ref[1]) + ']' + (ref[3] ?? '')
+  }
   return mapImages(src, (token, info) => {
     if (url && info.url !== url) return token
     if (info.alt == null) return setImageAttr(token, 'alt', caption)

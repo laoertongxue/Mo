@@ -1,9 +1,49 @@
+import { titleError, titleStem } from '../document-title'
+
 /** 标签页的展示信息。 */
 export type TabInfo = {
   id: string
   /** 文件名（未命名的新文档用"未命名"）。 */
   title: string
   dirty: boolean
+  untitled?: boolean
+}
+
+/** 未落盘的名称可随点入正文确认。已有文件必须明确按回车才会改名。 */
+export function editTabTitle(tab: HTMLElement, name: string, untitled: boolean, focusBody: () => void) {
+  return new Promise<string | null>((resolve) => {
+    const field = document.createElement('input')
+    field.className = 'tab-title-input'
+    field.value = name
+    field.placeholder = '未命名'
+    field.spellcheck = false
+    field.setAttribute('aria-label', untitled ? '文稿标题' : '重命名文件')
+    field.title = '回车确认并返回正文，Esc 取消'
+    const finish = (value: string | null, restoreFocus: boolean) => {
+      field.onblur = null
+      field.remove()
+      if (restoreFocus) focusBody()
+      resolve(value)
+    }
+    field.oninput = () => field.setCustomValidity('')
+    field.onblur = () => {
+      const value = field.value.trim()
+      finish(untitled && !titleError(value) ? value : null, false)
+    }
+    field.onkeydown = (e) => {
+      e.stopPropagation()
+      if (e.isComposing || e.keyCode === 229 || (e.key !== 'Enter' && e.key !== 'Escape')) return
+      e.preventDefault()
+      if (e.key === 'Escape') return finish(null, true)
+      const value = field.value.trim()
+      field.setCustomValidity(titleError(value))
+      if (field.reportValidity()) finish(value, true)
+    }
+    tab.prepend(field)
+    tab.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+    field.focus({ preventScroll: true })
+    field.setSelectionRange(0, titleStem(name).length)
+  })
 }
 
 /** 缩窗、展开书架或切换视图会改变标签栏宽度，但不会重新渲染标签。 */
@@ -23,6 +63,7 @@ export function renderTabs(
   curId: string,
   onSelect: (id: string) => void,
   onClose: (id: string) => void,
+  onRename?: (id: string, inline?: boolean) => void,
 ): void {
   const hadFocus = host.contains(document.activeElement)
   const existing = new Map([...host.querySelectorAll<HTMLElement>('.tab')].map(el => [el.dataset.tab, el]))
@@ -54,7 +95,12 @@ export function renderTabs(
       dot.setAttribute('aria-hidden', 'true')
       main.appendChild(dot)
     }
-    main.onclick = () => onSelect(t.id)
+    const canName = t.id === curId && t.untitled
+    main.onclick = () => canName && onRename ? onRename(t.id, true) : onSelect(t.id)
+    if (onRename) {
+      main.title = canName ? '点击编辑标题，回车进入正文' : '双击重命名'
+      main.ondblclick = () => onRename(t.id)
+    }
     main.onkeydown = (e) => {
       const n = tabs.length
       if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Home' || e.key === 'End') {
@@ -66,6 +112,9 @@ export function renderTabs(
         else if (e.key === 'Home') next = 0
         else next = n - 1
         onSelect(tabs[next]!.id)
+      } else if (e.key === 'F2' && onRename && t.id === curId) {
+        e.preventDefault()
+        onRename(t.id, true)
       } else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault()
         onSelect(t.id)
@@ -87,6 +136,20 @@ export function renderTabs(
       onClose(t.id)
     }
     if (!main.parentElement) el.append(main, x)
+    const edit = el.querySelector<HTMLButtonElement>('.tab-rename')
+    if (onRename && t.id === curId) {
+      const button = edit ?? document.createElement('button')
+      button.type = 'button'
+      button.className = 'tab-rename'
+      button.title = t.untitled ? '编辑标题，回车进入正文' : '重命名文件'
+      button.setAttribute('aria-label', button.title)
+      main.setAttribute('aria-keyshortcuts', 'F2')
+      button.onclick = () => onRename(t.id, true)
+      if (!edit) el.insertBefore(button, x)
+    } else {
+      main.removeAttribute('aria-keyshortcuts')
+      edit?.remove()
+    }
     if (host.children[idx] !== el) host.insertBefore(el, host.children[idx] ?? null)
   })
   for (const el of existing.values()) el.remove()

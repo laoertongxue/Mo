@@ -1,4 +1,4 @@
-import { editImage } from './image-tools.ts'
+import { editImage, type ImageOccurrence } from './image-tools.ts'
 import { addsWidthComment, tableSetColWidth, withImageWidth } from '../markup-edit.ts'
 
 export const rewritePrompts = {
@@ -20,9 +20,14 @@ export type RewriteNotice = keyof typeof rewritePrompts
 export type BlockRewrite = { text: string; notice?: RewriteNotice }
 
 // 只看这一次真正命中的图片。块内可能混有同一路径的 Markdown 和 HTML 图片。
-export function imageWidthChange(src: string, url: string, occurrence: number, width: number): BlockRewrite {
+export function imageWidthChange(src: string, url: string, occurrence: ImageOccurrence, width: number): BlockRewrite {
   let notice: RewriteNotice | undefined
   const text = editImage(src, url, occurrence, token => {
+    if (typeof occurrence !== 'number') {
+      if (!Number.isFinite(width)) return token
+      const px = Math.max(32, Math.min(1600, Math.round(width)))
+      return token.replace(/\{width=\d+\}$/, '') + '{width=' + px + '}'
+    }
     const next = withImageWidth(token, '', width)
     if (token.startsWith('!') && next.startsWith('<img')) notice = 'image'
     return next

@@ -4,7 +4,7 @@ import { proxy } from './instance'
 import { clearSpanMarks, spanOrdered } from '../editor-context'
 import { overlay, content, scroller, srcMode } from '../app/dom'
 import { toolsBar, refreshSelectionTools } from './selection-tools'
-import { statusState } from '../app/status'
+import { paintStats, statusState } from '../app/status'
 import { cur } from '../documents/session'
 import { applyFocusMark } from './modes'
 import { drawCaret } from './caret'
@@ -29,7 +29,10 @@ export function clearSpan() {
   toolsBar.hidden = true
   selection.spanSel = null
   dragPlain = ''
-  statusState.selectionChars = 0
+  if (statusState.selectionChars) {
+    statusState.selectionChars = 0
+    paintStats()
+  }
   document.getElementById('selection-live')?.replaceChildren()
   spanPaint++
   clearSpanPaint()
@@ -182,10 +185,6 @@ function wireSelDrag(mark: HTMLElement): void {
 export async function drawSpan() {
   if (proxy.ime.isComposing) return
   const gen = ++spanPaint
-  if (statusState.selectionChars) document.getElementById('selection-live')?.replaceChildren()
-  clearSpanPaint()
-  dragPlain = ''
-  statusState.selectionChars = 0
   const ord = spanOrdered(selection.spanSel)
   if (ord && !(ord.b0 === ord.b1 && ord.r0 === ord.r1)) {
     await paintSpanOrd(ord, gen)
@@ -193,12 +192,31 @@ export async function drawSpan() {
     return
   }
   if (gen !== spanPaint) return
+  const previous = statusState.selectionChars
+  if (previous) document.getElementById('selection-live')?.replaceChildren()
+  clearSpanPaint()
+  dragPlain = ''
+  statusState.selectionChars = 0
   paintProxyRange()
+  if (previous && !statusState.selectionChars) paintStats()
   if (statusState.selectionChars || !toolsBar.hidden) refreshSelectionTools()
 }
 
 async function paintSpanOrd(ord: { b0: number; r0: number; b1: number; r1: number }, gen: number): Promise<void> {
   const count = ord.b1 - ord.b0 + 1
+  // 跨段撤销或重排时先备齐原文，再一次替换高亮和计数。旧请求晚到不能清空新选区。
+  // 限定并发，避免在长文稿中逐段等待，或同时发出上万个请求。
+  const sources: string[] = []
+  for (let start = ord.b0; start <= ord.b1; start += 12) {
+    const batch = await Promise.all(Array.from({ length: Math.min(12, ord.b1 - start + 1) },
+      (_, k) => sourceOf(start + k)))
+    if (gen !== spanPaint || proxy.ime.isComposing) return
+    for (const src of batch) {
+      if (src == null) return
+      sources.push(src)
+    }
+  }
+  clearSpanPaint()
   if (count > SPAN_BAND_MAX) {
     const a = editorState.v.blockFrame(ord.b0)
     const b = editorState.v.blockFrame(ord.b1)
@@ -207,11 +225,9 @@ async function paintSpanOrd(ord: { b0: number; r0: number; b1: number; r1: numbe
   const host = overlay.getBoundingClientRect()
   const parts: string[] = []
   for (let i = ord.b0; i <= ord.b1; i++) {
-    if (gen !== spanPaint) return
     const el = count > SPAN_BAND_MAX ? null : editorState.v.nodeAt(i)
     const frame = editorState.v.blockFrame(i)
-    const src = i === editorState.activeBlock ? editorState.activeRaw : await sourceOf(i)
-    if (gen !== spanPaint || src == null) return
+    const src = sources[i - ord.b0]
     const paragraph = (i === ord.b0 || i === ord.b1) && editorState.v.metaAt(i)?.kind === KIND.PARAGRAPH
     const s = i !== ord.b0 ? 0 : paragraph ? caretBoundary(src, ord.r0) : ord.r0
     const e = i !== ord.b1 ? src.length : paragraph ? afterGrapheme(src, ord.r1) : ord.r1
@@ -235,7 +251,7 @@ function paintProxyRange(): void {
   if (editorState.wholeDoc || editorState.activeBlock < 0) return
   const a = proxy.ta.selectionStart ?? 0
   const b = proxy.ta.selectionEnd ?? a
-  if (a === b) return
+  if (a === b || editorState.activeRaw === '\u200b') return
   const el = editorState.v.nodeAt(editorState.activeBlock)
   if (!el) return
   const s = normToRaw(editorState.activeRaw, Math.min(a, b))
@@ -248,6 +264,8 @@ function paintProxyRange(): void {
 }
 
 function announceSelection(): void {
+  // 跨段选区的原文在光标绘制之后才返回，状态栏要与高亮同一批更新。
+  paintStats()
   let live = document.getElementById('selection-live')
   if (!live) {
     live = document.createElement('div')

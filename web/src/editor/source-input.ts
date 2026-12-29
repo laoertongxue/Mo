@@ -1,20 +1,15 @@
 import { ImeGuard } from '../ime'
-import { sourceOf } from './block-source'
-import { proxy } from './instance'
 import type { BurstReason } from '../edit-burst'
-import { tid, docState } from '../documents/session'
-import { editorState, enqueueTabEdit, editTail } from './session'
+import { tid } from '../documents/session'
+import { editorState, enqueueTabEdit } from './session'
 import { commitSource } from './source'
-import { srcMode, scroller, spacer, content } from '../app/dom'
+import { srcMode, scroller } from '../app/dom'
 import { readOnly } from './modes'
 import { doRedo, doUndo } from './history'
 import { surround } from '../writing'
 import { smallSelection } from './selection-tools'
 import { replaceEditorText } from './clipboard'
 import { indentSelection } from './indent'
-import { activateBlock } from './activation'
-import { visualEndOffset } from '../caret-entry'
-import { beginEmptyEdit } from './typing'
 import { modalLayerOpen } from './focus'
 import { changeTextSize } from './writing-actions'
 
@@ -81,27 +76,6 @@ export function wireSourceInput() {
     srcMode.scrollLeft = scrollLeft
     srcMode.dispatchEvent(new Event('input', { bubbles: true }))
   })
-  scroller.addEventListener('mousedown', (e) => {
-    if (e.button !== 0 || proxy.ime.isComposing || editorState.viewMode === 'source') return
-    if (editorState.v.metaCount() !== 0) {
-      if (e.target !== spacer && e.target !== scroller && e.target !== content) return
-      const index = editorState.v.metaCount() - 1
-      const last = editorState.v.nodeAt(index)
-      if (!last || e.clientY < last.getBoundingClientRect().bottom) return
-      e.preventDefault()
-      const tab = tid()
-      void sourceOf(index, tab).then((src) => {
-        if (src !== null && tab === docState.curId && !editTail.has(tab))
-          void activateBlock(index, src, visualEndOffset(src, editorState.v.metaAt(index)?.kind ?? 0))
-      })
-      return
-    }
-    const t = e.target as HTMLElement
-    if (t.closest?.('.blk')) return
-    e.preventDefault()
-    beginEmptyEdit()
-  })
-
   let zoomAt = -Infinity
   scroller.addEventListener(
     'wheel',

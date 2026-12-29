@@ -38,7 +38,8 @@ pub fn render_block(doc: &Document, block: &Block, defs: &DocDefs) -> String {
 }
 
 fn render_parsed(doc: &Document, block: &Block, defs: &DocDefs) -> String {
-    let src = block.source(doc);
+    let src = block.editing_source(doc);
+    let pending_break = src.len() > block.end_byte - block.start_byte;
     // 引用式链接定义行：**原样渲染**。交给 comrak 的话，它会把定义行消费掉
     // （不产生节点）→ 渲染出来是空的 → 用户在渲染视图里既看不到也改不了。
     if block.kind == BlockKind::RefDef {
@@ -71,7 +72,11 @@ fn render_parsed(doc: &Document, block: &Block, defs: &DocDefs) -> String {
             .footnotes
             .iter()
             .any(|l| defs.footnote(l).is_some());
-    let combined = build_combined(src, &suffix, &self_refs);
+    // 仅在解析副本上补字，让末尾硬换行生成 <br>。空行锚点不进入文件和撤销栈。
+    let mut combined = build_combined(src, &suffix, &self_refs);
+    if pending_break {
+        combined.insert(src.len(), '\u{200b}');
+    }
 
     let arena = Arena::new();
     let root = parse_document(&arena, &combined, &opts);
@@ -90,6 +95,14 @@ fn render_parsed(doc: &Document, block: &Block, defs: &DocDefs) -> String {
     highlight_code_block(&mut html, src, block);
 
     rewrite_sourcepos(&TextIndex::new(src), src, &mut html);
+    if pending_break {
+        if let Some(at) = html.rfind("\u{200b}</p>") {
+            html.replace_range(
+                at..at + '\u{200b}'.len_utf8(),
+                "<span data-mo-line-end></span>",
+            );
+        }
+    }
     if block.kind == BlockKind::CodeBlock {
         // 块起点被拉回了行首（含缩进），comrak 的 sourcepos 起点却在缩进之后
         // → 外层元素补回块起点 0，data-src 区间才跟块一致。

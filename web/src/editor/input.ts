@@ -4,17 +4,16 @@ import { proxy } from './instance'
 import { wireSourceInput } from './source-input'
 import { wireToolbar } from '../app/toolbar'
 import { wireShortcuts } from '../app/shortcuts'
-import { content } from '../app/dom'
+import { content, scroller, spacer } from '../app/dom'
 import { readOnly } from './modes'
 import { renderStats } from '../app/status'
 import { setTaskChecked, toggleTask, jumpToFootnote } from './tasks'
 import { detailsProgrammatic, rememberDetailsOpen, writeDetailsOpen } from './details'
-import { moveBlock } from './blocks'
-import { editDiagram } from './writing-actions'
-import { selectImage } from './images'
+import { wireBlockControls } from './block-controls'
+import { continueAtEnd, placeInGap } from './document-end'
+import { objectMouseDown } from './object-tools'
 import { openWikilink } from './media'
 import { openUrl } from '@tauri-apps/plugin-opener'
-import { beginEmptyEdit } from './typing'
 import { drawSpan, clearSpan } from './selection'
 import { activateAt, activateBlock } from './activation'
 import { selectClickedText } from './formatting'
@@ -26,9 +25,13 @@ import { showLibraryContextMenu } from '../library/notes'
 import { isTable, isHtmlTable } from '../markup-edit'
 import { cellAt } from '../table-dom'
 import { tableState, paintCellRange, clearCellRange } from './tables'
+import { wireInlineInput } from './inline-input'
+import { wireTableInput, selectedCells } from './table-input'
 import { showEditorContextMenu } from './context-menu'
 
 export function wireInput() {
+  wireInlineInput()
+  wireTableInput()
   wireSourceInput()
   wireToolbar()
   wireShortcuts()
@@ -70,33 +73,31 @@ export function wireInput() {
     },
     true,
   )
-  content.addEventListener('dragover', (e) => {
-    const types = e.dataTransfer?.types
-    if (types && [...types].includes('application/x-mo-block')) e.preventDefault()
-  })
-  content.addEventListener('drop', (e) => {
-    const raw = e.dataTransfer?.getData('application/x-mo-block') || ''
-    if (!raw) return
+  wireBlockControls()
+  // 虚拟列表的正文容器没有高度，末块下方的点击实际落在滚动区。
+  scroller.addEventListener('mousedown', (e) => {
+    if (e.defaultPrevented || e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return
+    if (readOnly || proxy.ime.isComposing || editorState.srcComposing || editorState.viewMode === 'source') return
+    const last = editorState.v.metaCount() - 1
+    const block = editorState.v.nodeAt(last)
+    if (e.target !== scroller && e.target !== spacer && e.target !== content && e.target !== block) return
+    if (e.clientX >= scroller.getBoundingClientRect().left + scroller.clientWidth) return
+    if (last >= 0) {
+      if (!block) return
+      // 段尾 margin 也属于空白。点在文字同一行右边、图片和表格内部仍走原处理。
+      let end = block.lastElementChild
+      if (end?.classList.contains('blk-grip')) end = end.previousElementSibling
+      const boundary = e.target === block && end ? end : block
+      if (e.clientY < boundary.getBoundingClientRect().bottom) return
+    }
     e.preventDefault()
-    const from = Number(raw)
-    const blk = (e.target as HTMLElement).closest?.('.blk') as HTMLElement | null
-    const to = Number(blk?.dataset.index)
-    if (!Number.isFinite(from) || !Number.isFinite(to) || from === to) return
-    void moveBlock(from, to)
-  })
+    void continueAtEnd()
+  }, true)
   content.addEventListener('mousedown', (e) => {
     if (e.button !== 0 || proxy.ime.isComposing) return
     const t = e.target as HTMLElement
-    if (t.id === 'img-handle' || t.closest?.('.fm-toggle') || t.closest?.('.col-resize')) return
-    const graph = t.closest?.('.md-mermaid, .md-mermaid-error, .md-mermaid-pending')
-    if (graph && e.button === 0 && !readOnly) {
-      e.preventDefault()
-      const index = Number(graph.closest<HTMLElement>('.blk')?.dataset.index)
-      if (Number.isInteger(index)) void editDiagram(index)
-      return
-    }
-    const img = t.closest?.('img') as HTMLImageElement | null
-    if (img) selectImage(img)
+    if (e.defaultPrevented || t.id === 'img-handle' || t.closest?.('.blk-grip, .fm-toggle') || t.closest?.('.col-resize')) return
+    if (objectMouseDown(e, t)) return
     // 任务列表的勾选框：点击 = 勾选/取消勾选（改源码里的 "[ ]" ↔ "[x]"）。
     if (t instanceof HTMLInputElement && t.type === 'checkbox') {
       e.preventDefault()
@@ -132,22 +133,25 @@ export function wireInput() {
       }
     }
     const blk = t.closest?.('.blk') as HTMLElement | null
-    if (!blk) {
-      if (editorState.v.metaCount() === 0) {
-        e.preventDefault()
-        beginEmptyEdit()
-      }
-      return
-    }
+    if (!blk) return
     const index = Number(blk.dataset.index)
     if (!Number.isFinite(index)) return
     e.preventDefault() // 别让浏览器把焦点/原生光标抢走
+    if (t === blk && !e.shiftKey && blk.style.paddingTop) {
+      const rows = editorState.v.metaAt(index)?.blank_offsets?.length ?? 0
+      const height = parseFloat(getComputedStyle(blk).paddingTop)
+      const y = e.clientY - blk.getBoundingClientRect().top
+      if (rows && y >= 0 && y < height && placeInGap(index, Math.floor(y * rows / height))) return
+    }
     const seq = ++selection.dragSeq
     selection.dragging = true
     dragStart = { x: e.clientX, y: e.clientY }
+    const table = t.closest<HTMLTableElement>('table[data-table-kind="md"]')
+    const hit = !readOnly && table && table.parentElement === blk ? cellAt(table, t) : null
+    dragCell = table && hit ? { table, index, r: hit.r, c: hit.c } : null
     selection.dragBlock = -1
     const anchor =
-      e.shiftKey && editorState.activeBlock >= 0
+      e.shiftKey && !selectedCells() && editorState.activeBlock >= 0
         ? {
             index: selection.spanSel?.aBlock ?? editorState.activeBlock,
             raw: selection.spanSel?.aRaw ?? editorState.caretRaw,
@@ -176,6 +180,21 @@ export function wireInput() {
   let dragReady = Promise.resolve()
   let dragStart = { x: 0, y: 0 }
   let moveSeq = 0
+  let dragCell: { table: HTMLTableElement; index: number; r: number; c: number } | null = null
+  // WKWebView 会合并移动事件，有时跨格拖到松手也不派发 pointerover。
+  // 从按下和当前坐标直接确定矩形，不能把单元格分隔符变成可覆盖的文字。
+  function extendCells(x: number, y: number) {
+    if (!dragCell || readOnly || !dragCell.table.isConnected) return false
+    const { table, index, r, c } = dragCell
+    const node = document.elementsFromPoint(x, y).find(n => n.matches('td,th') && n.closest('table') === table)
+    const end = node && cellAt(table, node)
+    if (!end || (end.r === r && end.c === c)) return false
+    moveSeq++
+    clearSpan()
+    tableState.cellRange = { table, index, r0: r, c0: c, r1: end.r, c1: end.c }
+    paintCellRange(table)
+    return true
+  }
   async function extendDrag(x: number, y: number) {
     const seq = selection.dragSeq
     const move = ++moveSeq
@@ -192,6 +211,12 @@ export function wireInput() {
     if (!(hit instanceof HTMLElement)) return
     const index = Number(hit.dataset.index)
     if (!Number.isInteger(index)) return
+    // 跨格拖动形成矩形。此时绝不能再把两点之间的管道和分隔行也选成普通文字。
+    if (index === selection.dragBlock && selectedCells()) {
+      clearSpan()
+      return
+    }
+    if (index !== selection.dragBlock && tableState.cellRange) clearCellRange()
     const src = await sourceOf(index)
     if (seq !== selection.dragSeq || move !== moveSeq || src == null || editorState.v.nodeAt(index) !== hit) return
     const raw = pointToSource(hit, src, x, y)
@@ -207,15 +232,19 @@ export function wireInput() {
     }
   }
   document.addEventListener('mousemove', (e) => {
-    if (selection.dragging && e.buttons === 1) void extendDrag(e.clientX, e.clientY)
+    if (selection.dragging && e.buttons === 1 && !extendCells(e.clientX, e.clientY))
+      void extendDrag(e.clientX, e.clientY)
   })
   document.addEventListener('mouseup', (e) => {
     if (!selection.dragging || e.button !== 0) return
     selection.dragging = false
-    if (Math.hypot(e.clientX - dragStart.x, e.clientY - dragStart.y) >= 3) void extendDrag(e.clientX, e.clientY)
-    else refreshSelectionTools()
+    if (Math.hypot(e.clientX - dragStart.x, e.clientY - dragStart.y) >= 3) {
+      if (!extendCells(e.clientX, e.clientY)) void extendDrag(e.clientX, e.clientY)
+    } else refreshSelectionTools()
+    dragCell = null
   })
   window.addEventListener('blur', () => {
+    dragCell = null
     selection.dragging = false
     selection.dragSeq++
   })

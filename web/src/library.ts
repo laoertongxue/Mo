@@ -327,6 +327,9 @@ export function createLibrary(h: Handlers) {
     detail.appendChild(filename)
     label.append(heading, detail)
     b.classList.toggle('duplicate', duplicateTitles.has(title))
+    // 正文标题不随文件改名而变，二者不同时也让用户看到实际文件名。
+    const stem = path.split('/').pop()!.replace(/\.(md|markdown|mdown|mkd)$/i, '')
+    b.classList.toggle('has-heading', stem !== title)
     b.title = `${title} — ${path}`
     b.setAttribute('aria-label', b.title)
     b.onclick = () => h.onOpen(note.path)

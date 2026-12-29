@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="墨 Mo 是为中文写作与排版设计的开源 Markdown 编辑器。用本地文件写作，为每篇文章选择字体与阅读排版，预览中英文间距和标点调整，导出 PDF、Word、HTML 或 PNG。" />
+    <meta name="description" content="墨 Mo 是为中文写作设计的本地开源 Markdown 编辑器。在正文中拖动段落、编辑列表和表格、调整图片与页宽，重开文稿时恢复阅读位置和光标。支持源码分栏及 PDF、Word、HTML、PNG 导出。" />
     <title>墨</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
@@ -77,6 +77,13 @@
                   <button type="button" data-cmd="reopen-tab" role="menuitem">重开最近关闭的标签<kbd data-accel="CmdOrCtrl+Shift+T">Ctrl+Shift+T</kbd></button>
                   <button type="button" data-cmd="tidy" role="menuitem">整理中文排版…</button>
                   <div class="menu-sep"></div>
+                  <button type="button" data-cmd="rename" role="menuitem">重命名…</button>
+                  <div class="menu-label">页宽设置</div>
+                  <div class="page-width-options" role="group" aria-label="页宽设置">
+                    <button type="button" role="menuitemradio" data-width="default" title="跟随本篇版心"><span class="page-width-preview" aria-hidden="true"></span>默认</button>
+                    <button type="button" role="menuitemradio" data-width="wide" title="正文最宽 1020px"><span class="page-width-preview" aria-hidden="true"></span>较宽</button>
+                    <button type="button" role="menuitemradio" data-width="full" title="随可用空间调整"><span class="page-width-preview" aria-hidden="true"></span>全宽</button>
+                  </div>
                   <button type="button" data-cmd="phone-preview" role="menuitem">手机预览</button>
                   <div class="menu-sep"></div>
                   <button type="button" data-cmd="export" role="menuitem">导出…</button>

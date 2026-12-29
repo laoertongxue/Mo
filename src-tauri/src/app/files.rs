@@ -92,7 +92,11 @@ fn push_layout(blocks: &mut Vec<OpenBlock>, meta: BlockMeta) {
 
 impl From<BlockMeta> for OpenBlock {
     fn from(b: BlockMeta) -> Self {
-        if b.kind == kind::PARAGRAPH && !b.has_media && b.heavy_kind == 0 && b.code_span_count == 0
+        if b.kind == kind::PARAGRAPH
+            && b.blank_offsets.is_empty()
+            && !b.has_media
+            && b.heavy_kind == 0
+            && b.code_span_count == 0
         {
             Self::Paragraph {
                 kind: b.kind,
@@ -326,7 +330,7 @@ impl DocSession {
             compact && self.editor.defs.refs.is_empty() && self.editor.defs.footnotes.is_empty();
         for block in &self.editor.index.blocks {
             let src = block.source(doc);
-            if compact && src.len() <= 8192 {
+            if compact && src.len() <= 8192 && block.blank_offsets(doc).is_empty() {
                 if let Some(&(kind, slot)) = layouts.get(src) {
                     if kind == block.kind {
                         blocks.push(OpenBlock::Repeat([
@@ -366,7 +370,7 @@ impl DocSession {
             .skip(from)
             .take(count)
             .map(|block| {
-                let src = block.source(&ed.doc);
+                let src = block.editing_source(&ed.doc);
                 if src.len() <= 8192 {
                     if let Some((kind, html)) = cache.get(src) {
                         if *kind == block.kind {

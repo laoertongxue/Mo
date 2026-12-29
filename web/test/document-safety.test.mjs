@@ -11,6 +11,7 @@ function setup() {
   const editTail = new Map()
   const noop = () => {}
   const deps = {
+    rememberPosition: noop, forgetPosition: noop,
     tabs, docState, editTail, canClose, markSaved, statusState: {}, configState: {settings:{sync:{}}},
     cur: () => tabs.find(t => t.id === docState.curId),
     gotoTab: async id => { docState.curId = id },

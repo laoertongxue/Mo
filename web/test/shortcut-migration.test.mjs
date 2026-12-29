@@ -126,6 +126,7 @@ function session() {
     tabs: [], docState: { curId: 'current' }, closePrompt: false, reopening: false, editTail: new Map(),
     configState: { prefs: { recordRecent: true }, settings: { recent: ['prior-session.md'] } },
     recordTabClose, clearClosedTabs, takeClosedPath, canClose, tabTitle: t => t.path,
+    rememberPosition: noop, forgetPosition: noop,
     askSave: async () => 'discard', retireDraft: noop, dropImgBytes: noop, clearProtection: noop,
     gotoTab: async id => { ctx.docState.curId = id }, invoke: async () => true, renderTabBar: noop,
     doOpen: noop, openPath: async (...args) => { opened.push(args) },
@@ -181,6 +182,23 @@ test('后关先开、去重、跳过手动重开和失效文件，关闭期间�
   recordTabClose('gone', 'user', true)
   await reopen()
   assert.match(messages.at(-1), /无法打开/)
+})
+
+test('连按关闭和重开只恢复刚关闭的文件，取消和回收时不消耗旧路径', async () => {
+  const {ctx,close,reopen,opened}=session()
+  recordTabClose('earlier.md','user',true)
+  ctx.tabs.push({ id:'target', path:'file.md', dirty:true, rev:1 }, { id:'current', path:'other.md' })
+  ctx.askSave=async ()=>'cancel'
+  await Promise.all([close('target'),reopen()])
+  assert.deepEqual(opened,[])
+  ctx.tabs[0].dirty=false
+  await Promise.all([close('target'),reopen(),reopen()])
+  assert.deepEqual(opened,[['file.md']])
+  ctx.tabs.push({id:'other',path:'trash.md'})
+  await Promise.all([close('other','trash'),reopen()])
+  assert.deepEqual(opened,[['file.md']])
+  await reopen()
+  assert.deepEqual(opened,[['file.md'],['earlier.md']])
 })
 
 test('隐私关闭或清空记录后不回放旧路径，回收站也清掉同路径旧条目', async () => {

@@ -6,17 +6,17 @@ import assert from 'node:assert/strict'
 const data = source => 'data:text/javascript,' + encodeURIComponent(source)
 const stubs = data(`
   export const { editorState, selection, proxy, sourceOf, activateBlock, queueNav, blockMeta,
-    rawToNorm, normToRaw, docState, handleSlashKey, handleWikilinkKey, drawCaret,
+    typingState, selectedCells, srcRange, rawToNorm, normToRaw, docState, handleSlashKey, handleWikilinkKey, drawCaret,
     enqueueTabEdit, doUndo, doRedo, readOnly, tid, KIND, invoke, applyEdit, syncSourceView,
     exitWholeSelection, copyMarkdown, copyRendered, cutSelection, replaceEditorText,
     hasEditorSelection, surround, smallSelection, moveBlock, isEnterKey, replaceSpan,
     handleTableTab, handleListTab, isTable, isHtmlTable, tableDataIndex, tableIndexAt,
     htmlTableInfos, tryListEnter, setPendingFromCommit, queueTyping, clearSpan,
-    pointToSource, caretRect, tableEmptyCellRect } = globalThis.fixture
+    cur, placeInGap, continueAfterDiagram, pointToSource, caretRect, tableEmptyCellRect } = globalThis.fixture
 `)
 function resolve(id, ctx, next) {
   if (ctx.parentURL?.endsWith('/editor/keyboard.ts') || ctx.parentURL?.endsWith('/editor/navigation.ts')) {
-    if (['./navigation', '../editing', '../caret-entry', '../editor-context'].includes(id))
+    if (['./navigation', '../editing', '../caret-entry', '../editor-context', '../inline-edit'].includes(id))
       return next(id + '.ts', ctx)
     return { shortCircuit: true, url: stubs }
   }
@@ -28,12 +28,13 @@ const blocks = ['前👩🏽‍💻', '中文𠀀', '🇨🇳后']
 const selection = {}
 const ta = { setSelectionRange(a,b) { this.selectionStart = a; this.selectionEnd = b } }
 const editorState = { v: {
-  metaCount: () => blocks.length, ensureBlockVisible() {},
+  metaAt: () => ({}), metaCount: () => blocks.length, ensureBlockVisible() {},
   nodeAt: i => i === editorState.activeBlock ? null : { getBoundingClientRect: () => ({ bottom: 40 }) },
 } }
 let pending
 globalThis.fixture = {
   selection, editorState, proxy: { ta, ime: {} }, docState: {},
+  continueAfterDiagram: () => false,
   sourceOf: i => blocks[i], blockMeta: () => ({ kind: 0 }), pointToSource: () => 1,
   activateBlock(i, src, raw) {
     Object.assign(editorState, { activeBlock: i, activeRaw: src, activeNorm: src, caretRaw: raw })

@@ -304,7 +304,10 @@ function findEmphasisClose(src: string, from: number, to: number, c: string, n: 
   return -1
 }
 
-export function projectVisible(src: string): VisibleProjection {
+/** 仅在正文编辑按键需要时记录行内样式包围的可见字符区间。 */
+export type InlineSpan = { start: number; end: number; first: number; last: number }
+
+export function projectVisible(src: string, spans?: InlineSpan[]): VisibleProjection {
   const starts: number[] = []
   const ends: number[] = []
   let text = ''
@@ -491,6 +494,7 @@ export function projectVisible(src: string): VisibleProjection {
             cs++
             ce--
           }
+          const first = text.length
           for (let k = cs; k < ce; k++) {
             const c = src[k]!
             if (c === '\r' && k + 1 < ce && src[k + 1] === '\n') {
@@ -499,6 +503,7 @@ export function projectVisible(src: string): VisibleProjection {
             } else if (c === '\n') push(' ', k, k + 1)
             else push(c, k, k + 1)
           }
+          spans?.push({ start: i, end: close + n, first, last: text.length })
           i = close + n
           continue
         }
@@ -521,7 +526,9 @@ export function projectVisible(src: string): VisibleProjection {
       if (ch === '[') {
         const lk = parseLinkAt(src, i, to)
         if (lk && lk.end <= to) {
+          const first = text.length
           scan(lk.innerStart, lk.innerEnd)
+          spans?.push({ start: i, end: lk.end, first, last: text.length })
           i = lk.end
           continue
         }
@@ -546,7 +553,9 @@ export function projectVisible(src: string): VisibleProjection {
           if (close > i + n) {
             const inner = src.slice(i + n, close)
             if (inner.trim() !== '' && !/^\s/.test(inner) && !/\s$/.test(inner)) {
+              const first = text.length
               scan(i + n, close)
+              spans?.push({ start: i, end: close + n, first, last: text.length })
               i = close + n
               continue
             }

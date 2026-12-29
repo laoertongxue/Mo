@@ -12,6 +12,7 @@ import { editorState, enqueueTabEdit } from './session'
 import { invoke } from '@tauri-apps/api/core'
 import type { EditOut } from '../app/types'
 import { applyEdit } from './patch'
+import { tableCellStartAtIndex } from '../markup-edit'
 import { KIND } from '../virtual'
 import { renderStats } from '../app/status'
 
@@ -91,6 +92,7 @@ export async function runBlockCommand(cmd: BlockCommand) {
       end: meta.u16_start + target.end,
       text: nextText,
     })
+    if (cmd === 'table') out.caret_u16 = tableCellStartAtIndex(out.caret_source, 0, 0) ?? out.caret_u16
     applyEdit(out, false, tab)
     await syncSourceView(tab)
     if (tab === docState.curId) proxy.ta.focus({ preventScroll: true })

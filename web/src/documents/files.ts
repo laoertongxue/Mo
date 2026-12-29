@@ -2,12 +2,17 @@ import { openModal } from '../ui/modal'
 import { writeDraft } from './drafts'
 import { queueDraft } from './lifecycle'
 import { docState, cur } from './session'
-import { renderStats, reportFailure, docChars, updateDocInfo } from '../app/status'
+import { renderStats, reportFailure, docChars, updateCrumb, updateDocInfo } from '../app/status'
+import { srcMode } from '../app/dom'
+import { proxy } from '../editor/instance'
+import { editTabTitle } from '../ui/tabs'
+import { documentName } from '../document-title'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { revealPhrase } from '../app/help'
 import { askText } from '../ui'
 import { invoke } from '@tauri-apps/api/core'
 import { readingViews, rememberReading } from '../settings/reading'
+import { forgetPosition, rememberPosition } from './position'
 import { configState, savePrefs } from '../settings/preferences'
 import { draftKeyForPath } from '../draft-key'
 import { updateTitle } from './save'
@@ -46,19 +51,34 @@ export async function copyDocPath(): Promise<void> {
   }
 }
 
-export async function renameCurrentDoc(): Promise<void> {
+export async function renameCurrentDoc(inline = false): Promise<void> {
   const t = cur()
-  if (!t?.path) {
-    renderStats('请先保存文档再重命名')
-    return
-  }
-  const current = t.path.split(/[\\/]/).pop() || '未命名.md'
+  if (!t || t.saving || proxy.ime.isComposing || editorState.srcComposing) return
+  const current = t.path ? documentName(t) : t.draftTitle ?? ''
   const original = t.path
-  const next = await askText('新文件名', current, '重命名')
+  const tab = document.querySelector<HTMLElement>('#tabs .tab.cur')
+  if (tab?.querySelector('.tab-title-input')) return
+  const next = tab && (inline || !original)
+    ? await editTabTitle(tab, current, !original, () => {
+        if (cur() !== t) return
+        const source = editorState.viewMode === 'source' || (editorState.viewMode === 'split' && editorState.splitLastSource)
+        const body = source ? srcMode : proxy.ta
+        body.focus({ preventScroll: true })
+      })
+    : await askText('新文件名', current, '重命名')
   if (next == null) return
   const name = next.trim()
-  if (!name || name === current) return
+  if (name === current || t.saving) return
   if (cur() !== t || t.path !== original) return renderStats('当前文稿已变化，已取消重命名')
+  if (!original) {
+    t.draftTitle = name || undefined
+    updateTitle()
+    updateCrumb()
+    renderTabBar()
+    if (t.dirty) await writeDraft(t)
+    return
+  }
+  if (!name) return
   if (t.unresolvedDraft) return renderStats('请先处理待恢复的草稿，再重命名')
   try {
     const p = await invoke<string>('rename_document', { tab: t.id, newName: name })
@@ -77,6 +97,8 @@ export async function renameCurrentDoc(): Promise<void> {
     if (t.id === docState.curId) docState.docPath = p
     if (configState.prefs.recordRecent) sessionStorage.setItem('md-path', p)
     rememberReading(p, t.reading)
+    if (oldPath && oldPath !== p) forgetPosition(oldPath)
+    rememberPosition(t)
     // 在新位置保护成功前保留旧键，失败时仍可从欢迎页恢复。
     if (oldPath && oldPath !== p && t.dirty) {
       const oldKey = draftKeyForPath(oldPath)
@@ -89,6 +111,7 @@ export async function renameCurrentDoc(): Promise<void> {
       }
     }
     updateTitle()
+    updateCrumb()
     renderTabBar()
     rememberRecent(p)
     await refreshLibrary()
@@ -109,7 +132,7 @@ export function toggleStatusbar(): void {
 export function showWordCount(): void {
   const chars = docChars()
   const blocks = typeof editorState.v !== 'undefined' ? editorState.v.metaCount() : 0
-  const name = docState.docPath ? docState.docPath.split(/[\\/]/).pop()! : '未命名'
+  const name = documentName(cur())
   if (document.getElementById('wordcount-pop')) return
   updateDocInfo()
   const back = document.createElement('div')

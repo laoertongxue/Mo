@@ -43,7 +43,7 @@ export function createGeneral(h: SettingsPanelHandlers, prefs: SettingsPrefs, ma
       markDirty()
     },
   )
-  gGeneral.appendChild(rowEl('记录最近打开的文件', hintEl('关闭后停止记录、隐藏历史并暂停恢复上次文件。已有记录保留，重新开启后可见。'), recordRecent))
+  gGeneral.appendChild(rowEl('记录最近打开的文件', hintEl('同时记住阅读位置和光标。关闭后暂停记录和恢复，已有记录会保留。'), recordRecent))
   const clear = document.createElement('button')
   clear.type = 'button'
   clear.className = 'settings-inline-action'
@@ -58,7 +58,7 @@ export function createGeneral(h: SettingsPanelHandlers, prefs: SettingsPrefs, ma
     clear.textContent = pendingClear ? '撤回清空' : '清空最近记录'
     hint.textContent = pendingClear
       ? '点击「完成」后清空，不删除文件、草稿和版本。'
-      : '本机保留 ' + recentCount + ' 条记录。清空只移除文件路径。'
+      : '本机保留 ' + recentCount + ' 条记录。清空会移除路径和阅读位置，不删除文稿。'
   }
   clear.onclick = () => {
     pendingClear = !pendingClear

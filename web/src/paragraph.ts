@@ -78,7 +78,7 @@ export function sourceLineSpan(
 }
 
 /** 插入的表格模板。 */
-const TABLE_TEMPLATE = ['| 列 1 | 列 2 |', '| --- | --- |', '|  |  |'].join('\n')
+const TABLE_TEMPLATE = ['|  |  |  |', '| --- | --- | --- |', '|  |  |  |'].join('\n')
 
 /** 行首结构：缩进 + 块标记 + 正文。 */
 type Head = { indent: string; marker: string; text: string }
@@ -243,6 +243,6 @@ export function rewrite(cmd: BlockCommand, lines: string[]): string {
       // 空行隔开：紧跟在段落后面会被当成 setext 标题（"文字\n---" = H2）
       return [...texts, '', '---'].join('\n')
     case 'table':
-      return [...texts, '', TABLE_TEMPLATE].join('\n')
+      return texts.some(t => t.trim()) ? [...texts, '', TABLE_TEMPLATE].join('\n') : TABLE_TEMPLATE
   }
 }

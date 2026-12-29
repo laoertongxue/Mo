@@ -36,6 +36,7 @@ function setup() {
     }
   }
   const ctx: any = {
+    rememberPosition: noop, forgetPosition: noop,
     nodes, document: {createElement: element, body: element(), getElementById: id => nodes.get(id)},
     insertBanner: bar => nodes.set(bar.id, bar), scheduleIdle: noop, offerAutosaveOnce: noop,
     draftTails: new Map(), draftProtectedAt: new WeakMap(), updateDirtyUI: noop,

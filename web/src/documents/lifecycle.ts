@@ -7,9 +7,10 @@ import { canClose } from '../save-state'
 import { clearDocumentAlert, draftProtectedAt, renderStats } from '../app/status'
 import { invoke } from '@tauri-apps/api/core'
 import { draftKeyFor } from '../draft-key'
+import { rememberPosition } from './position'
 
 export function tabTitle(t: Tab): string {
-  return t.path ? t.path.split(/[\\/]/).pop()! : '未命名'
+  return t.path ? t.path.split(/[\\/]/).pop()! : t.draftTitle || '未命名'
 }
 
 type SaveChoice = 'save' | 'discard' | 'cancel'
@@ -98,6 +99,7 @@ export async function onCloseRequested() {
     if (!ready()) return pause()
     await Promise.all([...discarded.keys()].map(t => retireDraft(t, draftKeyFor(t), ready)))
     if (!ready()) return pause()
+    rememberPosition()
     await invoke('close_main_window')
   } catch (e) {
     renderStats(`关闭窗口失败：${String(e)}`)
@@ -125,6 +127,7 @@ export async function queueDraft<T>(key: string, work: () => Promise<T>): Promis
 }
 
 export function clearProtection(t: Tab) {
+  t.protectedRevision = undefined
   draftProtectedAt.delete(t)
   clearDocumentAlert(t, 'draft')
   clearDocumentAlert(t, 'read')

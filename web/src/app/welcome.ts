@@ -16,19 +16,41 @@ export const welcomeState = {
   shellReady: false,
 }
 
+// 图片随文稿保存。完整编码 SVG，避免空格让 Markdown 提前截断地址。
+const sampleArt = encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="48"><rect width="160" height="48" rx="6" fill="#e6f2ed"/><text x="80" y="31" text-anchor="middle" font-size="18" fill="#205749">河岸来信</text></svg>`,
+)
+
 const SAMPLE_DOC = `# 第一段
 
-这一段可以改，里面有一个[链接](https://example.com)。
+清晨的渡口还没有人，第一班船正从对岸驶来。
 
-| 甲 | 乙 |
-| --- | --- |
-| 1 | 2 |
+试着选中「第一班船」加粗，或拖动段落左侧的手柄，换一换两段的顺序。
+
+## 今天的行程
+
+| 时间 | 地点 | 随手记 |
+| --- | --- | --- |
+| 06:30 | 渡口 | 看晨雾散开 |
+| 09:00 | 老街 | 挑一张明信片 |
+
+把光标放在表格最后一格，按 Tab 添一行。在右上角「更多」里切换页宽。
+
+- [x] 拍下清晨的河面
+- [ ] 整理今天的照片
+- [ ] 给朋友写一封信
+
+## 再试试公式和图片
+
+点一下公式就能编辑。也可以打开[墨的使用指南](https://github.com/laoertongxue/Mo/blob/main/docs/guide.md)，了解更多写法。
 
 $$
-e=mc^2
+E=mc^2
 $$
 
-![示意图](data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='40'%3E%3Crect width='120' height='40' fill='%23f4efe6'/%3E%3Ctext x='12' y='26' font-size='16' fill='%23333'%3E%E7%A4%BA%E6%84%8F%3C/text%3E%3C/svg%3E)
+点击下面这张图可以调整大小和对齐。点击文末空白处继续写，保存后下次打开就能接着写。
+
+![河岸来信](data:image/svg+xml,${sampleArt})
 `
 
 export function wireWelcome(): void {

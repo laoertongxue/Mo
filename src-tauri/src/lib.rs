@@ -19,7 +19,7 @@ use app::media::SavedImage;
 use app::outline::OutlineItem;
 use app::search::SearchHit;
 use app::settings::{Settings, SyncConfig};
-use doc::edit::{EditOut, MergeMode};
+use doc::edit::{EditOut, MergeMode, MoveCaret};
 
 /// 系统显示名：中文环境「墨」，其他环境「Mo」。
 fn app_display_name() -> &'static str {
@@ -530,6 +530,8 @@ fn edit(
     merge_seed: Option<bool>,
     snapshot_source: Option<String>,
     placeholder: Option<bool>,
+    selection_backward: Option<bool>,
+    move_caret: Option<MoveCaret>,
     state: tauri::State<AppState>,
 ) -> Result<EditOut, String> {
     ensure_writable(&state)?;
@@ -546,7 +548,7 @@ fn edit(
     }
     // CORE-13：连续单字符输入/删除可合并成一帧撤销；旧调用不传 merge → 默认 false（逐次）。
     // 第四轮：merge_seed=true 表示「断旧链 + 本次作新合并链首帧」（切标签回来第一笔）；
-    // 与 merge 同时为真时 seed 优先（前端不会这样传）。多字/换行/选区替换形状由 Editor 内部判为不开启链。
+    // seed 优先。跨段替换、自动补段仅在直接键入首字时请求 seed。
     let mode = if merge_seed.unwrap_or(false) {
         MergeMode::Seed
     } else if merge.unwrap_or(false) {
@@ -555,8 +557,13 @@ fn edit(
         MergeMode::Off
     };
     with_doc(&state, &tab, |s| {
-        if placeholder == Some(true) {
+        if let Some(backward) = selection_backward {
+            s.editor
+                .replace_selection(start, end, &text, backward, mode == MergeMode::Seed)
+        } else if placeholder == Some(true) {
             s.editor.edit_placeholder(start, end, &text)
+        } else if let Some(caret) = move_caret {
+            s.editor.move_block(start, end, &text, caret)
         } else {
             s.editor.edit_with_mode(start, end, &text, mode)
         }
@@ -587,6 +594,14 @@ fn get_block_source(
     with_doc(&state, &tab, |s| {
         s.editor.block_source(index).map(|s| s.to_string())
     })
+}
+
+#[tauri::command]
+fn paragraph_end(
+    tab: String,
+    state: tauri::State<AppState>,
+) -> Result<Option<doc::edit::ParagraphEnd>, String> {
+    with_doc(&state, &tab, |s| s.editor.paragraph_end())?
 }
 
 /// 当前文档的块表（**不重读文件**）。源码模式改完文档后用它刷新前端。
@@ -648,11 +663,22 @@ fn save_document(
 async fn save_document_as(
     app: tauri::AppHandle,
     tab: String,
+    suggested_name: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<Option<SaveOut>, String> {
     let (default_name, current) = with_doc(&state, &tab, |s| {
         let name = if s.path.is_empty() {
-            "未命名.md".to_string()
+            // 标题只作新稿的默认文件名，目录与最终路径仍由原生对话框决定。
+            suggested_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| {
+                    !matches!(*name, "" | "." | "..")
+                        && !name.contains(['/', '\\', ':'])
+                        && !name.chars().any(char::is_control)
+                })
+                .map(markdown_file_name)
+                .unwrap_or_else(|| "未命名.md".to_string())
         } else {
             Path::new(&s.path)
                 .file_name()
@@ -2240,6 +2266,7 @@ pub fn run() {
             undo,
             redo,
             get_block_source,
+            paragraph_end,
             doc_meta,
             get_document_text,
             footnote_block,

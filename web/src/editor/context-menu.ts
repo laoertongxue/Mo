@@ -50,7 +50,7 @@ export function showEditorContextMenu(x: number, y: number, target: HTMLElement)
     const url = img.dataset.rel || img.getAttribute('src') || ''
     const tab = tid()
     const occurrence = imageOccurrence(img, url)
-    if (!readOnly && url && occurrence >= 0) {
+    if (!readOnly && url && (typeof occurrence !== 'number' || occurrence >= 0)) {
       const update = (edit: (token: string) => string) =>
         !readOnly && tab === tid() && img.isConnected && mutateBlock(index, (src) => editImage(src, url, occurrence, edit), undefined, tab)
       const current = Math.round(img.getBoundingClientRect().width)

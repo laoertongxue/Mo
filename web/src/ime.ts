@@ -41,12 +41,15 @@ export function isEnterKey(e: KeyboardEvent): boolean {
 export class ImeGuard {
   private composing = false
   private preedit = ''
+  // 某些输入法在 Esc 取消前会先发空 compositionupdate，代理内仍保留上一串拼音。
+  private lastMarked = ''
   private hasMarkedUpdate = false
   private beforeComposition = ''
 
   private showPreedit(text: string) {
     if (text === this.preedit) return
     this.preedit = text
+    if (text) this.lastMarked = text
     this.opt.onPreedit?.(text, this.composeAt)
   }
   /** 组字起点（compositionstart 时的 selectionStart）。 */
@@ -73,6 +76,7 @@ export class ImeGuard {
       this.beforeComposition = ta.value
       this.composing = true
       this.preedit = ''
+      this.lastMarked = ''
       this.hasMarkedUpdate = false
       this.confirmedValue = null
       this.delayedText = ''
@@ -99,7 +103,7 @@ export class ImeGuard {
       // 取消时部分输入机会先删掉选区或留下拼音。只回滚原选区内的临时改动。
       if (e.data === '') {
         const text = this.replacementText(base, ta.value)
-        if (ta.value === base || text === '' || text === this.preedit) {
+        if (ta.value === base || text === '' || text === this.lastMarked) {
           if (ta.value !== base) ta.value = base
           if (ta.selectionStart !== this.composeAt || ta.selectionEnd !== this.selectionEnd ||
               ta.selectionDirection !== this.direction) {
@@ -108,6 +112,7 @@ export class ImeGuard {
         }
       }
       this.beforeComposition = ''
+      this.lastMarked = ''
       // 组字中途合段或撤销已经落地。旧代理框只提供本次上屏串，不能覆盖新段的其余部分。
       const target = this.deferredCaret
       if (target) {
@@ -134,7 +139,10 @@ export class ImeGuard {
         // 仅用作显示预编辑串；实际提交仍以 compositionend 的 textarea 为准。
         const e = event as InputEvent
         // 有些输入法只把增量字符放入 input.data，完整组字串优先取 compositionupdate。
-        if (!this.hasMarkedUpdate && e.inputType === 'insertCompositionText' && e.data != null) this.showPreedit(e.data)
+        if (!this.hasMarkedUpdate && e.inputType === 'insertCompositionText' && e.data != null) {
+          const marked = this.replacementText(this.beforeComposition, ta.value)
+          this.showPreedit(marked || e.data)
+        }
         return
       }
       // 回声可能跨微任务甚至连续到达。值一变立即放行，避免吞掉下一键。

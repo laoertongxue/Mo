@@ -30,7 +30,7 @@ import {
 } from '../documents/files'
 import { docState } from '../documents/session'
 import { doSave, doSaveAs, saveAll } from '../documents/save'
-import { syncSrcButtons } from './layout'
+import { relayoutNow, syncSrcButtons } from './layout'
 import { decideRunCmd } from '../editor-context'
 import { modalStack } from '../ui/modal'
 import { textEntryFocused, modalLayerOpen } from '../editor/focus'
@@ -114,8 +114,37 @@ export function wireToolbar() {
   // 「更多」菜单。
   const moreBtn = document.querySelector<HTMLButtonElement>('#icon-more')!
   const moreMenu = document.querySelector<HTMLElement>('#more-menu')!
+  const widths = [...moreMenu.querySelectorAll<HTMLButtonElement>('button[data-width]')]
+  const editorFocused = () => document.activeElement === proxy.ta || document.activeElement === srcMode
+  // 鼠标连续比较版心时保留输入焦点和选区，键盘打开菜单仍交给菜单项。
+  const keepEditorFocus = (event: MouseEvent) => {
+    if (editorFocused()) event.preventDefault()
+  }
+  moreBtn.addEventListener('mousedown', keepEditorFocus)
+  function setPageWidth(width: string) {
+    document.documentElement.dataset.pageWidth = width
+    for (const button of widths) button.setAttribute('aria-checked', String(button.dataset.width === width))
+  }
+  let savedWidth = 'default'
+  try {
+    const saved = sessionStorage.getItem('mo-page-width')
+    if (saved && widths.some(button => button.dataset.width === saved)) savedWidth = saved
+  } catch { /* 存储受限时仍允许本窗口预览。 */ }
+  setPageWidth(savedWidth)
+  // 启动时首篇可能已经按文稿版心挂载。
+  if (savedWidth !== 'default') relayoutNow()
+  for (const button of widths) {
+    button.addEventListener('mousedown', keepEditorFocus)
+    button.onclick = () => {
+      const width = button.dataset.width!
+      if (width === document.documentElement.dataset.pageWidth) return
+      setPageWidth(width)
+      try { sessionStorage.setItem('mo-page-width', width) } catch { /* 仅保留当前视图。 */ }
+      relayoutNow()
+    }
+  }
   const menuItems = (): HTMLButtonElement[] => [
-    ...moreMenu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]'),
+    ...moreMenu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"], button[role="menuitemradio"]'),
   ]
   const setMenu = (open: boolean, restoreFocus = false, last = false): void => {
     const was = !moreMenu.hidden
@@ -123,8 +152,8 @@ export function wireToolbar() {
     moreBtn.setAttribute('aria-expanded', open ? 'true' : 'false')
     if (open) {
       // 随菜单一起移交焦点，连续方向键不会在下一帧又跳回首项。
-      menuItems().at(last ? -1 : 0)?.focus()
-    } else if (restoreFocus && was) {
+      if (!editorFocused()) menuItems().at(last ? -1 : 0)?.focus()
+    } else if (restoreFocus && was && !editorFocused()) {
       moreBtn.focus({ preventScroll: true })
     }
   }
@@ -155,7 +184,7 @@ export function wireToolbar() {
   })
   moreBtn.addEventListener('click', (e) => {
     e.stopPropagation()
-    setMenu(moreMenu.hasAttribute('hidden'))
+    setMenu(Boolean(moreMenu.hidden))
   })
   // 更多菜单与原生菜单栏共用一套分发：Rust 侧菜单条目的 id 就是这里的 case 值。
   const runCmd = (cmd: string | undefined): void => {
@@ -418,7 +447,10 @@ export function wireToolbar() {
     }
     runCmd(id)
   })
-  document.addEventListener('click', () => setMenu(false))
+  document.addEventListener('click', (e) => {
+    const target = e.target as Node
+    if (!moreMenu.hidden && !moreMenu.contains(target) && !moreBtn.contains(target)) setMenu(false)
+  }, true)
   document.addEventListener('click', (e) => {
     if (!readingPanel.visible || readingDocked) return
     const target = e.target as Node

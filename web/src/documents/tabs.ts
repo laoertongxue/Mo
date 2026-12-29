@@ -1,5 +1,5 @@
 import { maybeOfferDraft } from './drafts'
-import { updateTitle, saveTab } from './actions'
+import { updateTitle, saveTab, renameCurrentDoc } from './actions'
 import { srcModeOn, selection, editorState, editTail, seedTabHistory } from '../editor/session'
 import { sourceOf } from '../editor/block-source'
 import { proxy } from '../editor/instance'
@@ -8,6 +8,7 @@ import { clearImeOverlay } from '../editor/composition'
 import { clearImageSelection } from '../editor/images'
 import { clearCellRange } from '../editor/tables'
 import { tabs, docState, cur } from './session'
+import { documentName, titleStem } from '../document-title'
 import { clearSpan } from '../editor/selection'
 import { slashMenu, wikilinkMenu } from '../editor/completion'
 import { clearInlineReveal, drawCaret } from '../editor/caret'
@@ -17,13 +18,14 @@ import { searchState } from '../editor/search'
 import { flushU16 } from '../virtual'
 import { applyReading } from '../settings/reading'
 import { readingPanel } from '../settings/reading-panel'
-import { scroller, srcMode } from '../app/dom'
+import { srcMode } from '../app/dom'
 import { renderStats, statusState, updateDocInfo, updateDocStats, updateCrumb, updateDirtyUI } from '../app/status'
 import { library } from '../library/sidebar'
 import { refreshLibrary } from '../library/notes'
 import { refreshOutline } from '../library/outline'
 import { applyFocusMark, readOnly } from '../editor/modes'
-import { modalLayerOpen } from '../editor/focus'
+import { focusInForeignField, modalLayerOpen } from '../editor/focus'
+import { forgetPosition, rememberPosition, resumeEnd } from './position'
 import { configState } from '../settings/preferences'
 import { refreshBacklinks } from '../library/backlinks'
 import { sourceState } from '../editor/source'
@@ -74,14 +76,23 @@ export async function gotoTab(id: string): Promise<void> {
   // 接下来的 setBlocks 会按新设置测量、建立高度表，不再给同一篇排第二次。
   applyReading(target.reading, false)
   readingPanel.current?.refresh()
-  // 先恢复目标标签滚动位置，再 setBlocks：首轮 update 直接取目标视口（否则 activateBlock 可能找不到目标块）。
-  if (switched) scroller.scrollTop = target.scrollY ?? 0
+  const position = switched ? target.position : undefined
+  const click = selection.dragSeq
+  const navigation = editorState.v.navigationVersion
+  const rev = target.rev
+  const untouched = () => !stale() && click === selection.dragSeq && target.rev === rev &&
+    !editTail.has(id) && !proxy.ime.isComposing && !editorState.srcComposing
   editorState.v.setFrontMatterOpen(target.fmOpen ?? false)
-  editorState.v.setBlocks(target.blocks)
+  editorState.v.setBlocks(target.blocks, !switched, switched ? position ?? { index: 0, offset: 0 } : undefined)
   statusState.docCharsCache = -1
   statusState.lastSavedAt = target.savedAt
   await editorState.v.whenSettled()
   if (stale()) return
+  // 图表、表格和长段实测高度可能超过首轮估值。用户已滚动或输入则不再校正。
+  if (position && untouched() && navigation === editorState.v.navigationVersion) {
+    editorState.v.restoreViewport(position)
+    editorState.v.update()
+  }
   updateTitle()
   renderTabBar()
   updateDocInfo()
@@ -89,6 +100,22 @@ export async function gotoTab(id: string): Promise<void> {
   library.setActive(docState.docPath)
   updateCrumb()
   applyFocusMark()
+  if (position && !target.whole && untouched()) {
+    const end = await resumeEnd(target, position)
+    if (!untouched()) return
+    if (end) target.paragraphEnd = end
+    const index = end ? target.blocks.length : position.block
+    const src = end ? '' : await sourceOf(index, id)
+    if (!untouched() || src === null) return
+    const at = end ? 0 : Math.max(visualStartOffset(src, target.blocks[index]?.kind ?? 0), position.raw)
+    const focus = !readOnly && !modalLayerOpen() && !focusInForeignField()
+    await activateBlock(index, src, at, focus && !srcModeOn, false, true)
+    if (stale()) return
+    target.activeBlock = editorState.activeBlock
+    target.caretRaw = editorState.caretRaw
+    target.activeRaw = editorState.activeRaw
+    target.activeNorm = editorState.activeNorm
+  }
   if (srcModeOn) {
     const raw = await invoke<string>('get_document_text', { tab: id })
     if (stale()) return
@@ -98,9 +125,16 @@ export async function gotoTab(id: string): Promise<void> {
     target.whole = false
     editorState.wholeDoc = false
     srcMode.value = sourceState.srcNorm
-    const start = target.blocks[target.activeBlock]?.u16_start ?? 0
+    const start = target.blocks[target.activeBlock]?.u16_start ?? target.paragraphEnd?.offset ?? 0
     const pos = rawToNorm(raw, start + target.caretRaw)
     srcMode.setSelectionRange(pos, pos)
+    if (position && untouched()) {
+      if (position.sourceTop !== undefined) srcMode.scrollTop = position.sourceTop
+      if (!readOnly && !modalLayerOpen() && !focusInForeignField()) {
+        const input = editorState.viewMode === 'source' || position.sourceTop !== undefined ? srcMode : proxy.ta
+        input.focus({ preventScroll: true })
+      }
+    }
     if (editorState.viewMode === 'split' && target.activeBlock >= 0) {
       proxy.setValue(target.activeNorm, rawToNorm(target.activeRaw, target.caretRaw))
     }
@@ -112,12 +146,12 @@ export async function gotoTab(id: string): Promise<void> {
     editorState.caretRaw = editorState.activeRaw.length
     proxy.setValue(editorState.activeNorm, 0)
     proxy.ta.setSelectionRange(0, editorState.activeNorm.length)
-  } else if (target.activeBlock >= 0) {
+  } else if (!position && target.activeBlock >= 0) {
     const src = await sourceOf(target.activeBlock, id)
     if (stale() || src === null) return
     await activateBlock(target.activeBlock, src, target.caretRaw)
     if (stale()) return
-  } else if (target.blocks.length) {
+  } else if (!position && target.blocks.length) {
     // 新打开的非空文件尚无光标，先在首个可见块绑定本标签的输入框。
     const index = Math.max(0, editorState.v.viewportBlock())
     const src = await sourceOf(index, id)
@@ -148,13 +182,18 @@ export async function gotoTab(id: string): Promise<void> {
 export async function closeTab(id: string, reason: 'user' | 'trash' = 'user'): Promise<boolean> {
   if (closePrompt || closeTab.busy) return false
   closeTab.busy = true
+  let archived = false
   try {
-    return await closeOneTab(id)
+    const closing = closeOneTab(id)
+    // ⌘W 紧接 ⇧⌘T 时只等待这一张标签。取消、失败、回收或未命名都不能误开旧记录。
+    closeTab.pending = closing.then(ok => ok && archived, () => false)
+    return await closing
   } catch (e) {
     renderStats(`关闭标签失败：${String(e)}`)
     return false
   } finally {
     closeTab.busy = false
+    closeTab.pending = undefined
   }
 
   async function closeOneTab(id: string): Promise<boolean> {
@@ -180,6 +219,7 @@ export async function closeTab(id: string, reason: 'user' | 'trash' = 'user'): P
       } else discardedRev = rev
     }
     if (!tabs.includes(t) || !canClose(t, editTail.has(id), discardedRev)) return pause()
+    if (reason !== 'trash') rememberPosition(t)
     const closed = await invoke<boolean>('close_document', { tab: id })
     if (discardedRev !== undefined) void retireDraft(t)
     dropImgBytes(id)
@@ -187,7 +227,10 @@ export async function closeTab(id: string, reason: 'user' | 'trash' = 'user'): P
     if (i < 0) return true
     tabs.splice(i, 1)
     if (closed && t.path) {
-      recordTabClose(t.path, reason, configState.prefs.recordRecent && !configState.settings.recent_hidden)
+      if (reason === 'trash') forgetPosition(t.path)
+      const enabled = configState.prefs.recordRecent && !configState.settings.recent_hidden
+      recordTabClose(t.path, reason, enabled)
+      archived = enabled && reason === 'user'
     }
     clearProtection(t)
     if (docState.curId === id) {
@@ -207,11 +250,12 @@ export async function closeTab(id: string, reason: 'user' | 'trash' = 'user'): P
 }
 
 closeTab.busy = false
+closeTab.pending = undefined as Promise<boolean> | undefined
 
 /** 标签栏。 */
 export function renderTabBar() {
   const host = document.querySelector<HTMLElement>('#tabs')!
-  const names = tabs.map(t => t.path ? t.path.split(/[\\/]/).pop()!.replace(/\.(md|markdown|mdown|mkd)$/i, '') : '未命名')
+  const names = tabs.map(t => titleStem(documentName(t)))
   const groups = new Map<string, number[]>()
   names.forEach((name,i) => groups.set(name, [...(groups.get(name) ?? []), i]))
   const infos: TabInfo[] = tabs.map((t,i) => {
@@ -224,7 +268,7 @@ export function renderTabBar() {
       while (depth <= dirs.length && other.some(d => d.slice(-depth).join('/') === dirs.slice(-depth).join('/'))) depth++
       title += depth <= dirs.length ? ' · ' + dirs.slice(-depth).join('/') : ' ' + (group.indexOf(i)+1)
     }
-    return { id: t.id, title, dirty: t.dirty }
+    return { id: t.id, title, dirty: t.dirty, untitled: !t.path }
   })
   renderTabs(
     host,
@@ -232,6 +276,7 @@ export function renderTabBar() {
     docState.curId,
     (id) => void gotoTab(id),
     (id) => void closeTab(id),
+    (id, inline) => { if (docState.curId === id) void renameCurrentDoc(inline) },
   )
   updateDirtyUI()
 }
@@ -248,7 +293,7 @@ function snapshot() {
   t.caretRaw = editorState.caretRaw
   t.titleBase = docState.titleBase
   t.whole = editorState.wholeDoc
-  t.scrollY = scroller.scrollTop
+  rememberPosition(t)
 }
 
 /** 从标签页对象恢复"当前文档"状态（切进来时调用）。 */

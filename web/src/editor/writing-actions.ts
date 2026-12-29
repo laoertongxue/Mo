@@ -20,7 +20,7 @@ import { normToRaw, rawToNorm } from '../proxy'
 import { readingDefaults, applyReading, rememberReading } from '../settings/reading'
 
 /** 文档级命令一次提交，保留已存在的 CRLF 和撤销边界。 */
-async function writingEdit(plan: (raw: string) => TextChange | null, label: string) {
+async function writingEdit(plan: (raw: string) => (TextChange & { placeholder?: boolean }) | null, label: string) {
   const t = cur()
   if (!t || readOnly || editorState.srcComposing || proxy.ime.isComposing) return
   const tab = t.id
@@ -62,7 +62,7 @@ function tidyPosition(raw: string, source: boolean) {
     return { anchor: a.u16_start + span.aRaw, focus: f.u16_start + span.fRaw }
   }
   const whole = source || editorState.wholeDoc || (editorState.activeBlock < 0 && editorState.activeRaw === raw)
-  const base = whole ? 0 : editorState.v.metaAt(editorState.activeBlock)?.u16_start
+  const base = whole ? 0 : editorState.atDocumentEnd ? (cur()?.paragraphEnd?.offset ?? raw.length) : editorState.v.metaAt(editorState.activeBlock)?.u16_start
   if (base === undefined) return ta.selectionStart === ta.selectionEnd ? { anchor: 0, focus: 0 } : null
   const text = whole ? raw : editorState.activeRaw
   if (source ? sourceState.srcRaw !== raw : !raw.startsWith(text, base)) return null
@@ -191,7 +191,10 @@ export function insertDiagram(text: string) {
     const start = editorState.v.metaAt(at + 1)?.u16_start ?? raw.length
     const prefix = start && !/\n\s*\n$/.test(raw.slice(0, start)) ? '\n\n' : ''
     inserted = start + prefix.replace(/\n/g, eolOf(raw)).length
-    return { start, end: start, text: (prefix + text + '\n\n').replace(/\n/g, eolOf(raw)) }
+    // 与段尾 Enter 共用可清理的空段，插图和落点只占一次撤销。
+    const placeholder = start === raw.length && !srcModeOn
+    const suffix = placeholder ? '\n\n\u200b' : '\n\n'
+    return { start, end: start, text: (prefix + text + suffix).replace(/\n/g, eolOf(raw)), placeholder }
   }, '已插入图表').then(async ok => {
     if (!ok || inserted < 0 || tab !== docState.curId || editTail.has(tab)) return
     if (srcModeOn) {

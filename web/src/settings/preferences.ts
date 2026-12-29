@@ -21,6 +21,7 @@ const PREF = {
   recordRecent: 'md-record-recent',
   statusbar: 'md-show-statusbar',
   fold: 'md-fold-marks',
+  revealInlineMarks: 'md-reveal-inline-marks',
   brushCursor: 'md-brush-cursor',
 }
 
@@ -62,6 +63,7 @@ function loadPrefs(): SettingsPrefs {
     recordRecent: read(PREF.recordRecent) !== '0',
     showStatusbar: read(PREF.statusbar) !== '0',
     foldMarks: read(PREF.fold) !== '0',
+    revealInlineMarks: read(PREF.revealInlineMarks) === '1',
     brushCursor: read(PREF.brushCursor) !== '0',
   }
 }
@@ -84,6 +86,7 @@ export function savePrefs(): void {
     localStorage.setItem(PREF.recordRecent, configState.prefs.recordRecent ? '1' : '0')
     localStorage.setItem(PREF.statusbar, configState.prefs.showStatusbar ? '1' : '0')
     localStorage.setItem(PREF.fold, configState.prefs.foldMarks === false ? '0' : '1')
+    localStorage.setItem(PREF.revealInlineMarks, configState.prefs.revealInlineMarks ? '1' : '0')
     localStorage.setItem(PREF.brushCursor, configState.prefs.brushCursor === false ? '0' : '1')
   } catch {
     /* 隐私模式等场景忽略 */

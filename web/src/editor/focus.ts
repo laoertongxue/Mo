@@ -49,6 +49,7 @@ export function hasEditorSelection(): boolean {
   const ord = spanOrdered(selection.spanSel)
   if (ord && !(ord.b0 === ord.b1 && ord.r0 === ord.r1)) return true
   if (editorState.wholeDoc) return true
+  if (proxy.ta.value === '\u200b') return false
   const a = proxy.ta.selectionStart ?? 0
   return a !== (proxy.ta.selectionEnd ?? a)
 }

@@ -25,9 +25,9 @@ assert.ok(/activateBlock\(/.test(leave) && /beginEmptyEdit\(\)/.test(leave), 'le
 // 分栏：WYSIWYG 编辑后必须同步 srcRaw/srcNorm/srcMode.value
 const commitInput = functionSource('editor/typing', 'commitInput')
 assert.ok(/srcModeOn/.test(commitInput) && /srcMode\.value = sourceState\.srcNorm/.test(commitInput) && /t\.fullRaw =/.test(commitInput), 'commitInput must keep source pane in sync in split view')
-// gotoTab 先设 scrollTop 再 setBlocks；activateBlock 缺节点时先滚动挂载
+// 新标签必须在重建滚动范围后、首轮挂载前恢复阅读锚点。提前设置 scrollTop 会被旧文档高度截断。
 const goto = functionSource('documents/tabs', 'gotoTab')
-assert.ok(goto.indexOf("scroller.scrollTop = target.scrollY") < goto.indexOf('v.setBlocks(target.blocks)'), 'gotoTab must restore scroll before setBlocks')
+assert.match(goto, /v\.setBlocks\(target\.blocks, !switched, switched \? position/)
 const activate = functionSource('editor/activation', 'activateBlock')
 assert.ok(/scrollToBlock\(index\)/.test(activate), 'activateBlock must scroll target into view when unmounted')
 // 欢迎页/空态 focus 下一帧重试（reduced-motion 下 visibility 过渡会让同 tick focus 被拒）
@@ -85,7 +85,7 @@ console.log('wysiwyg-hotfix ok')
 // 否则切走再切回用旧块表：长文 Enter 后 meta 321 vs 源 322 块，下一键按旧 u16_start 写错位。
 const applyEditFull = between(main, 'const deferDom = proxy.ime.isComposing', '} else {\n    // 块表与索引平移')
 assert.ok(/t\.blocks = out\.meta/.test(applyEditFull) && /t\.u16 = \{ from: 0, bias: 0 \}/.test(applyEditFull), 'full applyEdit must update current tab block table/u16')
-assert.ok(applyEditFull.indexOf('t.blocks = out.meta') < applyEditFull.indexOf('v.setBlocks(out.meta)'), 'update tab table before/with setBlocks')
+assert.ok(applyEditFull.indexOf('t.blocks = out.meta') < applyEditFull.indexOf('v.setBlocks(out.meta, true)'), 'update tab table before/with setBlocks')
 console.log('tab-full ok')
 
 
@@ -132,7 +132,8 @@ console.log('tab-full ok')
   assert.ok(/if \(proxy\.ime\.isComposing\) return/.test(docKey), 'document shortcuts must not run during IME composing')
   const syncProxy = functionSource('editor/composition', 'syncProxyFont')
   assert.ok(/fallbackCaretElement\(blk, off\)/.test(syncProxy), 'syncProxyFont must fall back to empty/atom block element font')
-  const act = functionSource('editor/activation', 'activateAt')
+  const act = functionSource('editor/activation', 'hitOffset')
+  assert.ok(functionSource('editor/activation', 'activateAt').includes('hitOffset('))
   assert.ok(/pointToSource\(blk, src, x, y\) \?\? visualStartOffset\(src, kind\)/.test(act), 'activateAt must fall back to visible start, never raw 0')
   const blockCmdBody = functionSource('editor/paragraphs', 'runBlockCommand')
   assert.ok(/if \(nextText === target\.lines\.join\('\\n'\)\)/.test(blockCmdBody), 'Ctrl+0 on already-body paragraph must not create no-op undo frame')
@@ -148,7 +149,7 @@ console.log('tab-full ok')
 // 第三轮：原生 <details> toggle 不冒泡 → 捕获监听 remeasure 当前块，否则展开正文被下一块盖住
 // 第四轮：toggle 把 open 写回块源码（mutateBlock 正常 edit 队列）；memo 只作只读/写回在途兜底，写回成功后删除。
 {
-  const tg = between(main, "content.addEventListener(\n    'toggle'", "content.addEventListener('dragover'")
+  const tg = between(main, "content.addEventListener(\n    'toggle'", "wireBlockControls()")
   assert.ok(/el\.tagName !== 'DETAILS'/.test(tg) && /closest\('\.blk'\)/.test(tg) && /v\?\.remeasure\(idx\)/.test(tg), 'details toggle must remeasure its block')
   assert.ok(/true,\s*\n\s*\)/.test(tg), 'toggle listener must use capture (toggle does not bubble)')
   assert.ok(/rememberDetailsOpen\(blk, d\)/.test(tg), 'toggle must remember runtime open state')

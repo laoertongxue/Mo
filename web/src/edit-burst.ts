@@ -18,7 +18,7 @@ export function isBurstEdit(
 }
 
 /** 输入来源是否允许并入上一帧：只有真正的连续键入（非 IME 确认、非粘贴）才合并。 */
-export type BurstReason = 'input' | 'ime-confirm' | 'paste' | 'placeholder' | 'selection'
+export type BurstReason = 'input' | 'ime-confirm' | 'paste' | 'placeholder' | 'selection' | 'paragraph' | 'paragraph-input' | 'replacement-input'
 
 /**
  * 一次 edit 的合并模式（与 Rust `MergeMode` 三态对应）：
@@ -35,6 +35,14 @@ export function burstMode(
   d: { start: number; end: number; text: string },
   seed = false,
 ): BurstMode {
+  // 替换选区或回车生成的占位符时，首键不能并到上一笔，下一键可以跟它一起撤销。
+  if (reason === 'replacement-input')
+    return d.start < d.end && d.text && isBurstEdit('', { start: 0, end: 0, text: d.text }) ? 'seed' : 'off'
+  // 自动开始的新段不与前一段合并。图片后的分隔符在差分中，文末的分隔符在差分外。
+  if (reason === 'paragraph-input') {
+    const typed = d.text.replace(/^\n\n/, '')
+    return typed && isBurstEdit(baseNorm, { ...d, text: typed }) ? 'seed' : 'off'
+  }
   if (reason !== 'input' || !isBurstEdit(baseNorm, d)) return 'off'
   return seed ? 'seed' : 'merge'
 }

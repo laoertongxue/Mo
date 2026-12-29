@@ -1,4 +1,4 @@
-import { defaultMeasure } from './typography'
+import { dailyReading, defaultMeasure } from './typography'
 import { createFileSettings } from './files'
 import { createImageSettings } from './images'
 import type { SettingsPanelHandlers, SettingsPrefs, Settings, ReadingView } from './types'
@@ -119,7 +119,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   const general = createGeneral(h, prefs, markDirty)
   const { gGeneral, gDocTags, autosave, recordRecent, paintDocTags } = general
   const { gPaper, paintPaper, gAppearance, gWorkspace, sidebarSwitch, outlineSwitch, statusbarSwitch, paintReading, fonts } = createAppearance(h, prefs, markDirty)
-  const { gEditor, spell, fold, brush, modeButtons, paintEditorModes } = createEditorSettings(h, prefs, markDirty)
+  const { gEditor, spell, reveal, fold, brush, modeButtons, paintEditorModes } = createEditorSettings(h, prefs, markDirty)
   const { gExport, gPage, exportSel, paperSel, marginSel } = createExportSettings()
 
   const images = createImageSettings(h, prefs)
@@ -354,7 +354,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
   foot.appendChild(actions)
   el.appendChild(foot)
 
-  let defaultFontSize = 16.5
+  let defaultFontSize: number = dailyReading.fontSize
   let settingsDirty = false
   let openedSnap: {
     settings: Settings
@@ -388,6 +388,8 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
     paintSwitch(sidebarSwitch, prefs.showSidebar)
     paintSwitch(statusbarSwitch, prefs.showStatusbar)
     paintSwitch(spell, prefs.spellcheck)
+    paintSwitch(reveal, !!prefs.revealInlineMarks)
+    fold.disabled = !prefs.revealInlineMarks
     paintSwitch(fold, prefs.foldMarks !== false)
     paintSwitch(brush, prefs.brushCursor !== false)
     paintSwitch(recordRecent, prefs.recordRecent)
@@ -412,6 +414,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
       recordRecent: true,
       showStatusbar: true,
       foldMarks: true,
+      revealInlineMarks: false,
       brushCursor: true,
     } satisfies SettingsPrefs)
     fonts.close()
@@ -491,7 +494,7 @@ export function createSettingsPage(h: SettingsPanelHandlers) {
         reading: JSON.parse(JSON.stringify(h.onGetReading())) as ReadingView,
       }
       if (category) activeCategory = category
-      defaultFontSize = s.font_size > 0 ? s.font_size : 16.5
+      defaultFontSize = s.font_size > 0 ? s.font_size : dailyReading.fontSize
       Object.assign(prefs, h.getPrefs())
       general.loadRecent(s.recent?.length ?? 0)
       exportSel.value = prefs.exportFormat

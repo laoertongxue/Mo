@@ -1,5 +1,5 @@
 import { lazyPanel } from '../ui/lazy-panel'
-import { paintFindMarks, nudgeFindClear, revealSourceOffset } from './actions'
+import { drawCaret, paintFindMarks, nudgeFindClear, revealSourceOffset } from './actions'
 import { sourceOf } from './block-source'
 import { proxy } from './instance'
 import { createSearchPanel } from '../ui'
@@ -69,7 +69,12 @@ export function closeSearchPanel(): void {
   searchPanel.el.style.top = ''
   searchPanel.close()
   if (editorState.viewMode === 'source' || (editorState.viewMode === 'split' && editorState.splitLastSource)) srcMode.focus({ preventScroll: true })
-  else proxy.ta.focus({ preventScroll: true })
+  else {
+    // WebKit 会在首键把屏外代理框卷回可见区。先把框移到已挂载的命中，
+    // 不能依赖下一次动画帧（窗口失焦时可能延后很久）。
+    if (editorState.v.nodeAt(editorState.activeBlock) && !proxy.ime.isComposing) drawCaret()
+    proxy.ta.focus({ preventScroll: true })
+  }
 }
 
 export async function openSearch() {
@@ -269,8 +274,12 @@ export async function jumpTo(block: number, globalU16: number, focus = true, cur
   const tab = tid()
   const mode = editorState.viewMode
   const stale = () => tab !== docState.curId || mode !== editorState.viewMode || !current()
-  await editorState.v.scrollToBlock(block)
-  if (stale()) return
+  // 查找框仍有焦点时必须先绑定目标段，再展示远处视口。否则 Esc 会作废
+  // 尚在等待绘制的跳转，接下来的第一个字就会写进已经滚出屏幕的旧段。
+  if (focus) {
+    await editorState.v.scrollToBlock(block)
+    if (stale()) return
+  }
   const src = await sourceOf(block, tab)
   if (stale() || src === null) return
   const meta = editorState.v.metaAt(block)
@@ -278,6 +287,14 @@ export async function jumpTo(block: number, globalU16: number, focus = true, cur
   // 大纲/块级跳转（globalU16=块起点）：落到可见内容起点，别停在 `## ` / `- ` / `> ` 前面，
   // 否则用户看着在标题开头，一打字或 IME 组字却插到标记前，直接破坏块结构。
   if (meta && local === 0 && globalU16 <= meta.u16_start) local = visualStartOffset(src, meta.kind)
-  await activateBlock(block, src, local, focus)
+  await activateBlock(block, src, local, focus, false, !focus)
+  if (!focus) {
+    if (stale() || editorState.activeBlock !== block) return
+    const scrolling = editorState.v.scrollToBlock(block)
+    await editorState.v.whenSettled()
+    if (!stale() && editorState.activeBlock === block) drawCaret()
+    await scrolling
+    if (stale()) return
+  }
   requestAnimationFrame(() => nudgeFindClear())
 }

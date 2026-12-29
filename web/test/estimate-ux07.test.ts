@@ -156,8 +156,8 @@ const r3: Sample[] = [
   { name: 'table3Long', meta: { kind: KIND.TABLE, lines: 7, chars: 147, est_chars: 42, table_cols: 3, max_cell_chars: 42, table_rows: 6, table_row_chars: [2, 42, 1, 1, 1, 1], table_row_breaks: [0, 0, 0, 0, 0, 0], table_col_chars: [2, 2, 42] }, actual: 309, tol: 1 },
   // EST-04 单元格 <br>：table_row_breaks 计行（该行 3 行）
   { name: 'tableBr', meta: { kind: KIND.TABLE, lines: 4, chars: 61, est_chars: 9, table_cols: 2, max_cell_chars: 9, table_rows: 3, table_row_chars: [2, 9, 1], table_row_breaks: [0, 2, 0], table_col_chars: [2, 9] }, actual: 190, tol: 1 },
-  // 空单元格行没有行盒（只有 padding + 底边）：实测 77（旧公式 101.3）
-  { name: 'tableEmpty', meta: { kind: KIND.TABLE, lines: 3, chars: 31, est_chars: 1, table_cols: 2, max_cell_chars: 1, table_rows: 2, table_row_chars: [1, 0], table_row_breaks: [0, 0], table_col_chars: [1, 1] }, actual: 77, tol: 1 },
+  // 空白数据行保留完整行高，和单行表头等高。
+  { name: 'tableEmpty', meta: { kind: KIND.TABLE, lines: 3, chars: 31, est_chars: 1, table_cols: 2, max_cell_chars: 1, table_rows: 2, table_row_chars: [1, 0], table_row_breaks: [0, 0], table_col_chars: [1, 1] }, actual: 101, tol: 1 },
   // EST-05 列表：list_item_chars 逐项 ceil + list_loose 段距 + list_code_lines 代码高度
   { name: 'listLoose', meta: { kind: KIND.LIST, lines: 19, chars: 109, est_chars: 89, list_items: 10, list_depth: 1, list_loose: true, list_item_chars: [7, 7, 7, 7, 7, 7, 7, 7, 7, 8], list_code_lines: 0 }, actual: 479, tol: 2 },
   { name: 'listLooseWrap', meta: { kind: KIND.LIST, lines: 19, chars: 779, est_chars: 759, list_items: 10, list_depth: 1, list_loose: true, list_item_chars: [74, 74, 74, 74, 74, 74, 74, 74, 74, 75], list_code_lines: 0 }, actual: 776, tol: 2 },

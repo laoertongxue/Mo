@@ -14,10 +14,11 @@ let reopening = false
 
 /** 只重读磁盘文件，不持有关闭前的 Tab、编辑历史或草稿。 */
 export async function reopenClosedTab(): Promise<void> {
-  if (reopening || closePrompt || closeTab.busy) return
+  if (reopening || closePrompt) return
   reopening = true
   let failed = 0
   try {
+    if (closeTab.busy && (!closeTab.pending || !await closeTab.pending)) return
     while (!closePrompt && !closeTab.busy) {
       if (!configState.prefs.recordRecent || configState.settings.recent_hidden) {
         clearClosedTabs()

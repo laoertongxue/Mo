@@ -24,7 +24,7 @@ function setup(span = false, rewrite = false) {
   const selection = { spanSel: span }
   const proxy = runInNewContext(code + '\nlet proxy; function installProxy(h) { proxy = new Proxy(overlay, h) } wireProxy(); proxy', {
     document: Object.assign(new EventTarget(), { createElement: () => ta }), overlay: { appendChild: noop },
-    safeSuffixLength, selection, editorState: { activeRaw: ta.value }, overlayState: {}, toolsBar: {},
+    safeSuffixLength, selection, selectedCells: () => null, editorState: { activeRaw: ta.value }, overlayState: {}, toolsBar: {},
     caretEl: { classList: { toggle: noop } }, drawCaret: noop, flushDeferredPatch: noop,
     setPendingFromCommit: noop, refreshSlashMenu: noop, refreshWikilinkMenu: noop, performance, queueMicrotask,
     clearSpan: () => { selection.spanSel = false },
@@ -111,4 +111,21 @@ test('取消残留拼音时保留原文，随后普通键入仍生效', () => {
   ta.value = '😀A。'
   fire('input', 'A', 'insertText')
   assert.deepEqual(edits, [['input', '😀A。']])
+})
+
+test('Esc 前先发空更新也不得提交残留拼音，保留选区并可继续上屏', () => {
+  const { ta, fire, edits } = setup()
+  ta.value = '😀chun。'
+  ta.setSelectionRange(6, 6)
+  fire('compositionupdate', '')
+  fire('compositionend')
+  fire('input', '', 'deleteCompositionText')
+  assert.deepEqual([ta.value, ta.selectionStart, ta.selectionEnd, ta.selectionDirection], ['😀春天。', 2, 4, 'backward'])
+  assert.deepEqual(edits, [])
+  fire('compositionstart')
+  fire('compositionupdate', 'xin')
+  ta.value = '😀新。'
+  fire('compositionend', '新')
+  fire('input', '新', 'insertFromComposition')
+  assert.deepEqual(edits, [['ime-confirm', '😀新。']])
 })

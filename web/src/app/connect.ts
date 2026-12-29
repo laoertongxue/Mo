@@ -7,7 +7,7 @@ import { applyPrefs, setSidebarTab } from './sidebar'
 import { renderStats, reportFailure, updateDocInfo } from './status'
 import { offerAutosaveOnce } from './updates'
 import { updateWelcome } from './welcome'
-import { doOpen } from '../documents/files'
+import { doOpen, renameCurrentDoc } from '../documents/files'
 import { newDoc, openDoc } from '../documents/open'
 import { fillWelcomeRecent, rememberRecent } from '../documents/recent'
 import { saveTab, updateTitle } from '../documents/save'
@@ -23,7 +23,7 @@ import { jumpTo } from '../editor/search'
 import { clearSpan, drawSpan, syncImeStrip, syncWholeSelection, updateWholeBand } from '../editor/selection'
 import { syncSourceView } from '../editor/source'
 import { clearCellRange, paintTableCell } from '../editor/tables'
-import { beginEmptyEdit } from '../editor/typing'
+import { beginEmptyEdit, moveTableInput } from '../editor/typing'
 import { revealSourceOffset } from '../editor/writing-actions'
 import { showCard } from '../export/preview'
 import { jumpToDocLine } from '../library/backlinks'
@@ -53,6 +53,7 @@ export function connectActions() {
   })
   documentsActions.connectDocuments({
     offerAutosaveOnce,
+    renameCurrentDoc,
     gotoTab,
     saveTab,
     closeTab,
@@ -67,6 +68,7 @@ export function connectActions() {
     updateTitle,
   })
   editorActions.connectEditor({
+    moveTableInput,
     clearSpan,
     paintTableCell,
     syncImeStrip,

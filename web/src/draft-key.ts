@@ -34,9 +34,9 @@ export function draftKeyFor(t: DraftKeyTab): string {
 
 /** 恢复未命名草稿时复用哪个空标签：第一个无路径、不脏、尚无块的未命名 tab。 */
 export function pickReusableUntitledTab<
-  T extends { id: string; path: string; dirty: boolean; blocks: unknown[]; draftKeyOverride?: string; restoredPending?: boolean },
+  T extends { id: string; path: string; dirty: boolean; blocks: unknown[]; draftKeyOverride?: string; restoredPending?: boolean; draftTitle?: string },
 >(tabs: T[]): T | undefined {
-  return tabs.find((t) => !t.path && !t.draftKeyOverride && !t.restoredPending && !t.dirty && t.blocks.length === 0)
+  return tabs.find((t) => !t.path && !t.draftTitle && !t.draftKeyOverride && !t.restoredPending && !t.dirty && t.blocks.length === 0)
 }
 
 /** 另存为成功/重命名/丢弃时要清理的草稿键：旧 key（可能是恢复绑定的 override）与新路径键去重。 */

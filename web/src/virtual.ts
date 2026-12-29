@@ -10,7 +10,7 @@
  *    视口要同步补偿，否则滚动过程中内容会往上跳。
  */
 
-import { defaultMeasure } from './settings/typography.ts'
+import { dailyReading, defaultMeasure } from './settings/typography.ts'
 
 /** 块类型编码——必须与 Rust 侧 `src-tauri/src/app/files.rs` 的 `kind` 模块一致。 */
 export const KIND = {
@@ -33,6 +33,8 @@ export const KIND = {
 } as const
 
 export type BlockMeta = {
+  /** 从后往前，前置空段距本块起点的 UTF-16 偏移。 */
+  blank_offsets?: number[]
   kind: number
   lines: number
   chars: number
@@ -66,6 +68,7 @@ export type BlockMeta = {
   list_item_chars?: number[]
   list_code_lines?: number
   table_rows?: number
+  table_chars?: number
   table_row_chars?: number[]
   table_row_breaks?: number[]
   table_col_chars?: number[]
@@ -209,16 +212,17 @@ export type EstimateMetrics = {
   gap: number
   /** 代码块行高（--md-code-line-h 的真实 px） */
   codeLineH: number
-  /** 正文字号 px（表格/警告框等固定字号块估算列宽用；缺省 16.5）。 */
+  /** 正文字号 px（表格/警告框等固定字号块估算列宽用；缺省跟随日常）。 */
   fontSize?: number
   /** 版心宽 px（--md-col-w 的真实 px）。 */
   colW?: number
 }
 
 export const DEFAULT_METRICS: EstimateMetrics = {
-  lineH: 29.7,
+  fontSize: dailyReading.fontSize,
+  lineH: dailyReading.fontSize * dailyReading.lineHeight,
   colW: defaultMeasure,
-  gap: 16,
+  gap: dailyReading.paraGap,
   codeLineH: 13.5 * 1.72,
 }
 const OVERSCAN_PX = 1500 // 视口上下各多挂载多少 px
@@ -270,8 +274,8 @@ function estimateTableHeight(b: BlockMeta, m: EstimateMetrics): number {
     const rc = rowChars[r] ?? 0
     const br = rowBreaks[r] ?? 0
     if (rc <= 0 && br <= 0) {
-      // 空行没有行盒，只剩 padding + 底边（表头/数据行均如此）。
-      total += TABLE_ROW_PAD
+      // 空行与有内容的一行等高，保持挂载前后滚动位置一致。
+      total += TABLE_LINE_H + TABLE_ROW_PAD
       continue
     }
     let driverCpl = colCpl[0]
@@ -477,7 +481,7 @@ export function estimateHeight(
     case KIND.H1:
     case KIND.H2:
     case KIND.H3: {
-      const body = m.fontSize ?? 16.5
+      const body = m.fontSize ?? dailyReading.fontSize
       const width = Math.max(1, m.colW ?? defaultMeasure)
       // 保留小字号下的标题层级，放大正文时让标题一起增长。
       const layout = (px: number, leading: number, space: number) =>
@@ -593,14 +597,14 @@ export function estimateHeight(
       // 重元素：KaTeX 行间公式块（OTHER）与段落内的行间公式（`$$…$$` 单行）。
       if (b.heavy_kind === 1 && (b.heavy_content_h ?? 0) > 0) return b.heavy_content_h! + 3 + m.gap
       if (b.heavy_kind === 3 && (b.heavy_content_h ?? 0) > 0) {
-        const fs = m.fontSize ?? 16.5
+        const fs = m.fontSize ?? dailyReading.fontSize
         return Math.max(m.lineH, b.heavy_content_h!) + 0.2 * fs + m.gap
       }
       // 含内联图片的段落：图片占位高度 + 文本行（见 mediaContentHeight）；标定时 has_media 段不入样。
       if ((b.media_count ?? 0) > 0 && (b.media_height ?? 0) > 0) {
         const colW = m.colW ?? defaultMeasure
         const inlineExtra = (b.code_span_count ?? 0) > 0 ? 2.3 : 0
-        return mediaContentHeight(b, est, visual, m.lineH, m.fontSize ?? 16.5, colW) + m.gap + inlineExtra
+        return mediaContentHeight(b, est, visual, m.lineH, m.fontSize ?? dailyReading.fontSize, colW) + m.gap + inlineExtra
       }
       // 行内图片拿不到尺寸（坏图）：编辑器渲染成 `.img-fail` 行内占位（行盒 = lineH + 18px）。
       if (b.has_media && (b.media_count ?? 0) === 0) {
@@ -706,6 +710,11 @@ export class Virtualizer {
   /** offsets[i] = 前 i 个块的高度和；offsets[n] 是总高。 */
   private offsets: number[] = [0]
   private nodes = new Map<number, HTMLElement>()
+  // 只记挂载中的小图片块。增强会改写 src、样式和控件，不能拿 innerHTML 反推原文。
+  private imageHTML = new WeakMap<HTMLElement, { html: string; scope: string }>()
+  private readonly imageScope: () => string
+  private pendingImages = new Set<HTMLElement>()
+  private pendingSplice?: { at: number; count: number }
   private inflight = new Set<number>()
   /** 窗口之后的块还没写进对象的 UTF-16 平移。 */
   private u16: U16Adjust = { from: 0, bias: 0 }
@@ -715,7 +724,7 @@ export class Virtualizer {
   private overscan = OVERSCAN_PX
   private restoreOverscan = 0
   private waiters: (() => void)[] = []
-  private charsPerLine = 48
+  private charsPerLine = defaultMeasure / dailyReading.fontSize
   /** 当前排版指标（真实 CSS 计算值，见 calibrate）。 */
   private metrics: EstimateMetrics = { ...DEFAULT_METRICS }
   /** 高度标定是否已经做过（只做一次，见 recalibrate）。 */
@@ -746,6 +755,7 @@ export class Virtualizer {
     onMount?: OnMount,
     prefetch?: (from: number, count: number) => void,
     onRelease?: (el: HTMLElement) => void,
+    imageScope: () => string = () => '',
   ) {
     this.scroller = scroller
     this.spacer = spacer
@@ -753,6 +763,9 @@ export class Virtualizer {
     this.fetchBlocks = fetchBlocks
     this.onMount = onMount
     this.onRelease = onRelease
+    this.imageScope = imageScope
+    // 主动滚动优先于仍在等待正文回包的光标跟随。
+    scroller.addEventListener('wheel', () => { this.navigation++ }, { passive: true })
     let previousTop = scroller.scrollTop
     let previousTime = -Infinity
     let previousGeneration = this.gen
@@ -798,7 +811,7 @@ export class Virtualizer {
    */
   private calibrate() {
     const root = getComputedStyle(document.documentElement)
-    const fs = parseFloat(root.getPropertyValue('--md-font-size')) || 16
+    const fs = parseFloat(root.getPropertyValue('--md-font-size')) || dailyReading.fontSize
     const gapPx = parseFloat(root.getPropertyValue('--md-gap'))
     const gap = Number.isFinite(gapPx) ? gapPx : DEFAULT_METRICS.gap
     const probe = document.createElement('span')
@@ -811,7 +824,7 @@ export class Virtualizer {
     document.body.appendChild(probe)
     const sample = probe.textContent ?? ''
     const cs = getComputedStyle(probe)
-    const lineH = parseFloat(cs.lineHeight) || fs * 1.8
+    const lineH = parseFloat(cs.lineHeight) || fs * dailyReading.lineHeight
     const w = probe.getBoundingClientRect().width / Math.max(1, sample.length)
     probe.remove()
     const colW = this.content.clientWidth - 32
@@ -820,6 +833,7 @@ export class Virtualizer {
   }
 
   private release(el: HTMLElement) {
+    this.imageHTML.delete(el)
     this.onRelease?.(el)
     el.querySelectorAll<HTMLImageElement>('img[data-blob]').forEach((img) => {
       const url = img.dataset.blob
@@ -827,15 +841,65 @@ export class Virtualizer {
     })
   }
 
-  setBlocks(meta: BlockMeta[]) {
+  private writeHTML(el: HTMLElement, html: string) {
+    el.innerHTML = html
+    enableCheckboxes(el)
+    if (html.length > 8192 || !/<img\b/i.test(html)) return
+    const local = [...el.querySelectorAll('img[src]')].some(img => {
+      const src = img.getAttribute('src')
+      return src && !/^(?:[a-z][a-z0-9+.\-]+:|\/\/)/i.test(src)
+    })
+    if (local) {
+      this.imageHTML.set(el, { html, scope: this.imageScope() })
+    }
+  }
+
+  private sameImage(el: HTMLElement, html: string) {
+    const saved = this.imageHTML.get(el)
+    return saved?.html === html && saved.scope === this.imageScope() &&
+      !!el.querySelector('img') && !el.querySelector('.img-fail')
+  }
+
+  // 同篇重排先保留已挂载的图片，等视口 HTML 回来再按内容逐一认领，不能按块号或宽度猜。
+  private retire(el: HTMLElement, preserve: boolean) {
+    const saved = preserve && this.imageHTML.get(el)
+    if (saved && saved.scope === this.imageScope()) {
+      this.pendingImages.add(el)
+      return
+    }
+    this.release(el)
+    el.remove()
+  }
+
+  private takeImage(html: string) {
+    if (this.pendingImages.size && /<img\b/i.test(html)) {
+      for (const el of this.pendingImages) {
+        if (!this.sameImage(el, html)) continue
+        this.pendingImages.delete(el)
+        return el
+      }
+    }
+  }
+
+  private discardPending() {
+    this.pendingSplice = undefined
+    for (const el of this.pendingImages) this.retire(el, false)
+    this.pendingImages.clear()
+  }
+
+  setBlocks(meta: BlockMeta[], preserveView = false, resume?: { index: number; offset: number }) {
+    // 同一篇文稿的重解析会丢掉上千个已测高度。以未改动的视口首段为锚，
+    // 避免首屏到此处的估算差值累加到光标位置。切换文稿不沿用旧锚点。
+    const top = this.scroller.scrollTop
+    const anchor = preserveView && top > 0 ? this.indexAt(top) : -1
+    const prior = anchor >= 0 ? this.metaAt(anchor) : undefined
+    const delta = prior && prior.u16_start === meta[anchor]?.u16_start ? top - this.yAt(anchor) : undefined
     clearTimeout(this.restoreOverscan)
     this.overscan = OVERSCAN_PX
-    // 换文档：已挂载的节点是**上一篇**的内容 → 全部摘掉重来
-    // （`update()` 不会重取已挂载的块，不清就会留着旧文档的 HTML）。
-    for (const [, el] of [...this.nodes]) {
-      this.release(el)
-      el.remove()
-    }
+    this.refreshSeq++
+    this.pendingSplice = undefined
+    if (!preserveView || !meta.length) this.discardPending()
+    for (const el of this.nodes.values()) this.retire(el, preserveView && !!meta.length)
     this.nodes.clear()
     this.gen++ // 在途的取块请求全部作废（否则旧文档的 HTML 会盖到新文档上）
     this.inflight.clear()
@@ -844,25 +908,41 @@ export class Virtualizer {
     this.off = { from: 0, bias: 0 }
     this.calibrate()
     this.heights = meta.map((b, i) => this.estimateBlock(i, b))
+    // 只用旧高度临时撑住滚动范围，最终尺寸由新视口实测。
+    for (const el of this.pendingImages) {
+      const i = Number(el.dataset.index)
+      if (meta[i]?.has_media) this.heights[i] = el.offsetHeight || this.heights[i]
+    }
     this.measured = meta.map(() => false)
     this.calibrated = false
     this.calibSamples.clear()
     this.calibAttempts = 0
     this.calibSig = ''
     this.recompute()
+    // 新文档的滚动范围直到 recompute 之后才存在。在第一次取块前就定位到阅读段落。
+    if (resume) this.restoreViewport(resume)
+    else if (delta !== undefined) this.scroller.scrollTop = this.yAt(anchor) + Math.min(delta, Math.max(0, this.heights[anchor] - 1))
     this.update()
+    this.checkSettled()
   }
 
   /**
    * 块 `i` 的估算高度。front matter 展开时按展开态（代码行高公式）估；
    * 其余块走公开的 `estimateHeight`（默认折叠 27px）。对外签名保持不变。
    */
+  private spaceBefore(el: HTMLElement, index: number) {
+    const rows = this.meta[index]?.blank_offsets?.length
+    if (rows || el.style.paddingTop)
+      el.style.paddingTop = rows ? `calc((var(--md-line-h) + var(--md-gap)) * ${rows})` : ''
+  }
+
   private estimateBlock(i: number, b: BlockMeta = this.meta[i]): number {
     if (b.front_matter && this.fmOpen) {
       // 展开态：按钮（折叠态实测 27px）+ 代码行高公式（5 行 168.1 → 实测 195）。
       return estimateHeight({ ...b, front_matter: false }, this.charsPerLine, this.metrics, i === 0) + 27
     }
-    return estimateHeight(b, this.charsPerLine, this.metrics, i === 0)
+    return estimateHeight(b, this.charsPerLine, this.metrics, i === 0) +
+      (b.blank_offsets?.length ?? 0) * (this.metrics.lineH + this.metrics.gap)
   }
 
   /**
@@ -1014,6 +1094,7 @@ export class Virtualizer {
     } finally {
       if (gen === this.gen) {
         for (let i = from; i < from + count; i++) this.inflight.delete(i)
+        if (!htmls.length) this.checkSettled()
       }
     }
     // 期间换了文档 → 这批结果作废。再排一次，避免旧请求占着块号时把新文档的首屏跳过了。
@@ -1031,15 +1112,18 @@ export class Virtualizer {
     for (let k = 0; k < htmls.length; k++) {
       const i = from + k
       if (i < first || i > last || this.nodes.has(i)) continue
-      const el = document.createElement('div')
-      el.className = 'blk'
+      const reused = this.takeImage(htmls[k])
+      const el = reused ?? document.createElement('div')
+      if (!reused) el.className = 'blk'
       el.dataset.index = String(i)
+      this.spaceBefore(el, i)
       // 先按估算高度定位再挂上去：不然新块会全部堆在 top:0，
       // 量"内容跳动"时量到的是"从 0 跳到正确位置"，不是真的跳。
       el.style.top = `${this.yAt(i)}px`
-      el.innerHTML = htmls[k]
-      enableCheckboxes(el)
-      this.content.appendChild(el)
+      if (!reused) {
+        this.writeHTML(el, htmls[k])
+        this.content.appendChild(el)
+      }
       this.nodes.set(i, el)
       added.push({ i, el })
     }
@@ -1107,7 +1191,7 @@ export class Virtualizer {
       const meta = this.meta[m.i]
       // 用可见字符数反推：长 URL / 标记不再把 cpl 抬高。
       // 含图段落的高度主要是图片（est_chars 不含图片），会把 cpl 拉低 → 不入样。
-      if (!meta || meta.kind !== KIND.PARAGRAPH || meta.has_media) continue
+      if (!meta || meta.kind !== KIND.PARAGRAPH || meta.has_media || meta.blank_offsets?.length) continue
       const chars = meta.est_chars ?? meta.chars
       if (!(chars > 0)) continue
       const prev = this.calibSamples.get(m.i)
@@ -1252,6 +1336,7 @@ export class Virtualizer {
 
   private checkSettled() {
     if (this.inflight.size === 0) {
+      this.discardPending()
       const w = this.waiters
       this.waiters = []
       for (const f of w) f()
@@ -1322,6 +1407,11 @@ export class Virtualizer {
   /** 视口顶部所在的块索引。 */
   viewportBlock(): number {
     return this.indexAt(this.scroller.scrollTop)
+  }
+
+  restoreViewport({ index, offset }: { index: number; offset: number }) {
+    const frame = this.blockFrame(index)
+    this.scroller.scrollTop = frame ? frame.top + Math.min(offset, Math.max(0, frame.height - 1)) : 0
   }
 
   /**
@@ -1436,6 +1526,7 @@ export class Virtualizer {
     const from = idxs[0]
     const to = idxs[idxs.length - 1]
     const seq = ++this.refreshSeq
+    const before = new Map(idxs.map(i => [i, this.meta[i]]))
     const htmls = await this.fetchBlocks(from, to - from + 1)
     // 期间又发生了新的刷新 → 这次的结果作废（否则旧内容会盖掉新内容）
     if (seq !== this.refreshSeq) return
@@ -1443,10 +1534,11 @@ export class Virtualizer {
     for (let k = 0; k < htmls.length; k++) {
       const i = from + k
       const el = this.nodes.get(i)
-      if (!el) continue
-      this.release(el)
-      el.innerHTML = htmls[k]
-      enableCheckboxes(el)
+      if (!el || before.get(i) !== this.meta[i]) continue
+      if (!this.sameImage(el, htmls[k])) {
+        this.release(el)
+        this.writeHTML(el, htmls[k])
+      }
       measured.push({ i, h: el.offsetHeight })
       // 定义改了 → 块里的图片/公式/图表要重新处理（不然还是旧内容）
       this.onMount?.(el, i)
@@ -1465,16 +1557,19 @@ export class Virtualizer {
     // 先摘再建会让「同 html 跳过」永远打不中，表/引用每键整窗闪一次。
     const keepDom = inserted.length === removed
     if (!keepDom) {
+      this.refreshSeq++
+      if (this.pendingSplice) this.discardPending()
+      const awaitingFull = this.pendingImages.size > 0
       // 在途 HTML 仍按修改前的坐标排列，不可写入已经平移的块。
       this.gen++
       this.inflight.clear()
       for (const [i, el] of [...this.nodes]) {
         if (i >= at && i < at + removed) {
-          this.release(el)
-          el.remove()
+          this.retire(el, inserted.length > 0)
           this.nodes.delete(i)
         }
       }
+      if (!awaitingFull && this.pendingImages.size) this.pendingSplice = { at, count: inserted.length }
     }
     // 其余节点的索引平移（data-index 也要跟着改，否则点击会算错块）。
     const shift = inserted.length - removed
@@ -1512,6 +1607,7 @@ export class Virtualizer {
     }
     // 同一已挂载段落的输入无需在 HTML 落地前再次读取布局。
     if (!keepDom || removed !== 1 || !this.nodes.has(at)) this.update()
+    if (!keepDom) this.checkSettled()
   }
 
   /**
@@ -1542,22 +1638,27 @@ export class Virtualizer {
       let el = this.nodes.get(i)
       if (!el) {
         positionChanged = true
-        el = document.createElement('div')
-        el.className = 'blk'
+        el = this.takeImage(htmls[k])
+        if (!el) {
+          el = document.createElement('div')
+          el.className = 'blk'
+          this.content.appendChild(el)
+        }
         el.dataset.index = String(i)
-        this.content.appendChild(el)
         this.nodes.set(i, el)
       }
+      this.spaceBefore(el, i)
       // 同 html 跳过：连打时少一次销毁重建（表格等大块尤其明显）。
-      if (el.innerHTML === htmls[k]) {
+      if (this.imageHTML.has(el) ? this.sameImage(el, htmls[k]) : el.innerHTML === htmls[k]) {
         patched.push({ i, el })
         continue
       }
       this.release(el)
-      el.innerHTML = htmls[k]
-      enableCheckboxes(el)
+      this.writeHTML(el, htmls[k])
       patched.push({ i, el })
     }
+    // 同步补丁已覆盖拆并窗口，无需等异步取块返回才移除被替换的旧图。
+    if (this.pendingSplice?.at === from && this.pendingSplice.count === htmls.length) this.discardPending()
     // 一次性量高度（一次布局），再统一重建偏移表 + 重排已挂载节点。
     for (const { i, el } of patched) {
       const h = el.offsetHeight

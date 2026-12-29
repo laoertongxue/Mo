@@ -63,12 +63,14 @@ export async function showAbout(): Promise<void> {
   motto.className = 'mo-about-motto'
   motto.textContent = MO_MOTTO
   const p = document.createElement('p')
-  p.textContent = [ver && `v${ver}`, '为中文写作与排版设计的开源 Markdown 编辑器'].filter(Boolean).join(' · ')
+  p.textContent = [ver && `v${ver}`, '为中文写作设计的本地开源 Markdown 编辑器'].filter(Boolean).join(' · ')
   const a = document.createElement('button')
   a.type = 'button'
   a.textContent = '查看版本说明与下载'
   a.onclick = () => void openUrl('https://github.com/laoertongxue/Mo/releases')
-  body.append(name, motto, p)
+  const intro = document.createElement('p')
+  intro.textContent = '在正文中整理段落、图片和表格，重新打开时接着写。可导出 PDF、Word、HTML 和 PNG。'
+  body.append(name, motto, p, intro)
   if (ver.includes('-')) {
     const note = document.createElement('p')
     note.textContent = '当前为预发布版，请备份重要文稿。'

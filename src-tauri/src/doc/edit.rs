@@ -29,6 +29,44 @@ pub struct Change {
     pub inserted: String,
     snapshot_eol: Option<(bool, bool)>,
     placeholder: bool,
+    // 仅正文选区替换有方向。位置复用本次变更范围，随撤销栈裁剪、保存清理一起移动。
+    selection_backward: Option<bool>,
+    // 相对 start 的字节位置，分别对应 removed 和 inserted。保存清理可平移 start。
+    move_caret: Option<(usize, usize)>,
+}
+
+/// 移动前后在替换区间内的 UTF-16 插入点，不表示选区。
+#[derive(serde::Deserialize)]
+pub struct MoveCaret {
+    before: u32,
+    after: u32,
+}
+
+impl MoveCaret {
+    fn bytes(&self, removed: &str, inserted: &str) -> Option<(usize, usize)> {
+        fn point(text: &str, offset: u32) -> Option<usize> {
+            let mut left = offset as usize;
+            for (i, ch) in text.char_indices() {
+                if left == 0 {
+                    return Some(i);
+                }
+                left = left.checked_sub(ch.len_utf16())?;
+            }
+            (left == 0).then_some(text.len())
+        }
+        Some((point(removed, self.before)?, point(inserted, self.after)?))
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoredSelection {
+    pub a_block: usize,
+    pub a_raw: usize,
+    pub f_block: usize,
+    pub f_raw: usize,
+    pub start: usize,
+    pub end: usize,
 }
 
 /// 编辑结果：前端据此更新 DOM、光标与虚拟滚动器的块表。
@@ -44,6 +82,8 @@ pub struct EditOut {
     pub caret_block_u16: u32,
     /// 光标所在块的源码（前端要拿它填代理 textarea）。
     pub caret_source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restored_selection: Option<RestoredSelection>,
     /// 本次编辑让文档的 **UTF-16 长度**变化了多少（插入 - 删除）。
     /// 窗口之后的块，其全局 UTF-16 起点都要跟着平移这么多。
     pub u16_delta: i32,
@@ -431,7 +471,7 @@ enum MergeTail {
 /// - `Seed`：**不**并入上一帧（强制断开旧链），但本次编辑若是单字符纯插入/删除，
 ///   就作为新合并链的首帧——后续 `Merge` 的连续键入/删字会并进这一帧。
 ///   用于「切标签回来后的第一笔」：既不把切走前 A 的 burst 并进来，又让回来后的 `c`+`d`+`e` 仍是同一帧。
-///   非可合并形状的 `Seed` 等价于 `Off`（绝不把多字/IME/粘贴/换行/选区替换开启合并链）。
+///   另允许明确标为键入的跨段替换和自动补段从首字起合并。普通替换、IME、粘贴和换行仍单独成帧。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MergeMode {
     Off,
@@ -447,6 +487,23 @@ fn simple_insert(removed: &str, inserted: &str) -> bool {
 /// 一次简单删除：纯删除一个字符、不含换行。
 fn simple_delete(removed: &str, inserted: &str) -> bool {
     inserted.is_empty() && removed.chars().count() == 1 && !removed.contains(['\n', '\r'])
+}
+
+/// 渲染区文末的待输入段。只计算位置，第一笔实际输入时才写分隔符。
+#[derive(Debug, Serialize)]
+pub struct ParagraphEnd {
+    pub offset: usize,
+    pub prefix: String,
+    pub eol: &'static str,
+    pub line: usize,
+}
+
+enum EditOrigin {
+    Normal,
+    Placeholder,
+    Snapshot,
+    Selection(bool),
+    Move(MoveCaret),
 }
 
 /// 文档 + 块索引 + 撤销栈。
@@ -535,18 +592,22 @@ impl Editor {
     /// `Seed` 仅对单字符纯插入/纯删除开启新合并链；它不读取上一帧，因此切标签回来后
     /// 第一笔 `c` 单独成帧（不并入切走前 `ab`），紧接着的 `d`/`e` 以 `Merge` 并入 `c` → `cde` 一帧。
     pub fn edit_with_mode(&mut self, start: u32, end: u32, text: &str, mode: MergeMode) -> EditOut {
-        self.edit_inner(start, end, text, mode, false, false)
+        self.edit_inner(start, end, text, mode, EditOrigin::Normal)
     }
 
     /// 仅渲染编辑器的段落/列表回车允许产生可在保存时移除的占位。
     pub fn edit_placeholder(&mut self, start: u32, end: u32, text: &str) -> EditOut {
-        self.edit_inner(start, end, text, MergeMode::Off, false, true)
+        self.edit_inner(start, end, text, MergeMode::Off, EditOrigin::Placeholder)
+    }
+
+    pub fn move_block(&mut self, start: u32, end: u32, text: &str, caret: MoveCaret) -> EditOut {
+        self.edit_inner(start, end, text, MergeMode::Off, EditOrigin::Move(caret))
     }
 
     /// 完整草稿或历史版本来自磁盘，不能按目标标签的换行风格重写。
     pub fn restore_snapshot(&mut self, text: &str) -> EditOut {
         let end = self.doc.text().encode_utf16().count() as u32;
-        self.edit_inner(0, end, text, MergeMode::Off, true, false)
+        self.edit_inner(0, end, text, MergeMode::Off, EditOrigin::Snapshot)
     }
 
     fn edit_inner(
@@ -555,9 +616,9 @@ impl Editor {
         end: u32,
         text: &str,
         mode: MergeMode,
-        snapshot: bool,
-        placeholder: bool,
+        origin: EditOrigin,
     ) -> EditOut {
+        let snapshot = matches!(origin, EditOrigin::Snapshot);
         let sb = self.doc.utf16_to_byte(start as usize);
         let eb = if start == end {
             sb
@@ -617,14 +678,23 @@ impl Editor {
         if let Some((_, new)) = snapshot_eol {
             self.crlf = new;
         }
-        let out = self.apply(sb, &removed, &inserted);
+        let move_caret = match &origin {
+            EditOrigin::Move(caret) => caret.bytes(&removed, &inserted),
+            _ => None,
+        };
+        let out = self.apply(sb, &removed, &inserted, move_caret.map(|p| p.1));
         if !merged {
             self.undo.push(Change {
                 start: sb,
                 removed,
                 inserted,
                 snapshot_eol,
-                placeholder,
+                placeholder: matches!(origin, EditOrigin::Placeholder),
+                move_caret,
+                selection_backward: match origin {
+                    EditOrigin::Selection(backward) if eb > sb => Some(backward),
+                    _ => None,
+                },
             });
             // 长会话里每键一条记录。超过上限就丢掉最老的，避免撤销栈跟打字时长一起涨。
             if self.undo.len() > UNDO_LIMIT {
@@ -636,12 +706,19 @@ impl Editor {
         self.merge_tail = match mode {
             MergeMode::Off => None,
             MergeMode::Merge if merged => self.merge_tail,
-            // Merge（未并上，新一帧）与 Seed（强制新一帧）：只有本帧是简单单字符插入/删除才开启新合并链；
-            // 多字/换行/选区替换/IME 粘贴等形状 → None（Seed 也绝不能把不可合并的帧变成链首）。
             MergeMode::Merge | MergeMode::Seed => {
                 let last = self.undo.last();
                 last.and_then(|ch| {
-                    if simple_insert(&ch.removed, &ch.inserted) {
+                    // 键入首字可替换原选区、回车空段占位，或带上自动补的分隔符。
+                    // 仅显式的 Seed 开启新链，撤销仍保留原选区或回车本身。
+                    let typed_start = mode == MergeMode::Seed
+                        && (((ch.selection_backward.is_some() || ch.removed == "\u{200b}")
+                            && simple_insert("", &ch.inserted))
+                            || simple_insert(
+                                &ch.removed,
+                                ch.inserted.trim_start_matches(['\r', '\n']),
+                            ));
+                    if typed_start || simple_insert(&ch.removed, &ch.inserted) {
                         Some(MergeTail::Insert)
                     } else if simple_delete(&ch.removed, &ch.inserted) {
                         Some(MergeTail::Delete)
@@ -654,6 +731,28 @@ impl Editor {
         out
     }
 
+    /// 替换原有选区，记录方向但不额外保存文档/块快照。
+    pub fn replace_selection(
+        &mut self,
+        start: u32,
+        end: u32,
+        text: &str,
+        backward: bool,
+        typing: bool,
+    ) -> EditOut {
+        self.edit_inner(
+            start,
+            end,
+            text,
+            if typing {
+                MergeMode::Seed
+            } else {
+                MergeMode::Off
+            },
+            EditOrigin::Selection(backward),
+        )
+    }
+
     /// 撤销一步。
     pub fn undo(&mut self) -> Option<EditOut> {
         let ch = self.undo.pop()?;
@@ -661,7 +760,46 @@ impl Editor {
             self.crlf = old;
         }
         self.merge_tail = None;
-        let out = self.apply(ch.start, &ch.inserted, &ch.removed);
+        let mut out = self.apply(
+            ch.start,
+            &ch.inserted,
+            &ch.removed,
+            ch.move_caret.map(|p| p.0),
+        );
+        if let Some(backward) = ch.selection_backward {
+            let end = ch.start + ch.removed.len();
+            let start_u16 = self.doc.byte_to_utf16(ch.start);
+            let end_u16 = self.doc.byte_to_utf16(end);
+            let (a, f) = if backward {
+                (end, ch.start)
+            } else {
+                (ch.start, end)
+            };
+            let a_block = self.block_of(a);
+            let f_block = self.block_of(f);
+            if let (Some(anchor), Some(focus)) = (
+                self.index.blocks.get(a_block),
+                self.index.blocks.get(f_block),
+            ) {
+                let base = self.doc.byte_to_utf16(focus.start_byte);
+                let f_raw = self.doc.byte_to_utf16(f).saturating_sub(base);
+                out.restored_selection = Some(RestoredSelection {
+                    a_block,
+                    a_raw: self
+                        .doc
+                        .byte_to_utf16(a)
+                        .saturating_sub(self.doc.byte_to_utf16(anchor.start_byte)),
+                    f_block,
+                    f_raw,
+                    start: start_u16,
+                    end: end_u16,
+                });
+                out.caret_block = f_block as u32;
+                out.caret_block_u16 = base as u32;
+                out.caret_u16 = f_raw as u32;
+                out.caret_source = focus.editing_source(&self.doc).to_string();
+            }
+        }
         self.redo.push(ch);
         Some(out)
     }
@@ -673,7 +811,12 @@ impl Editor {
             self.crlf = new;
         }
         self.merge_tail = None;
-        let out = self.apply(ch.start, &ch.removed, &ch.inserted);
+        let out = self.apply(
+            ch.start,
+            &ch.removed,
+            &ch.inserted,
+            ch.move_caret.map(|p| p.1),
+        );
         self.undo.push(ch);
         Some(out)
     }
@@ -709,7 +852,58 @@ impl Editor {
 
     /// 某个块的源码（代理 textarea 要的就是它）。
     pub fn block_source(&self, index: usize) -> Option<&str> {
-        self.index.blocks.get(index).map(|b| b.source(&self.doc))
+        self.index
+            .blocks
+            .get(index)
+            .map(|b| b.editing_source(&self.doc))
+    }
+
+    /// None 表示已有由编辑器创建的空段，可以直接选中占位符。
+    /// 使用行首索引和尾行，避免因点击而展开整个分页文稿。
+    pub fn paragraph_end(&self) -> Result<Option<ParagraphEnd>, String> {
+        if let Some(last) = self.index.blocks.last() {
+            if last.end_byte - last.start_byte == '\u{200b}'.len_utf8()
+                && last.source(&self.doc) == "\u{200b}"
+                && self.trailing_zwsp_is_placeholder(last.start_byte)
+            {
+                return Ok(None);
+            }
+            if last.kind == BlockKind::CodeBlock
+                && super::blocks::fence_state(last.source(&self.doc)) == Some(false)
+            {
+                return Err("请先闭合文末的代码围栏，再在下方续写".into());
+            }
+        }
+        let doc = &self.doc;
+        let line = doc.line_count();
+        let end = doc.len();
+        let start = doc.line_start_byte(line);
+        let breaks = if doc.is_empty() {
+            0
+        } else if start < end {
+            // 最后一行只有空格时，不能直接在缩进后打字，否则可能变成代码块。
+            if doc.slice(start, end).trim_matches([' ', '\t']).is_empty() {
+                1
+            } else {
+                2
+            }
+        } else if line > 1
+            && !doc
+                .slice(doc.line_start_byte(line - 1), end)
+                .trim()
+                .is_empty()
+        {
+            1
+        } else {
+            0
+        };
+        let eol = if self.crlf { "\r\n" } else { "\n" };
+        Ok(Some(ParagraphEnd {
+            offset: doc.byte_to_utf16(end),
+            prefix: eol.repeat(breaks),
+            eol,
+            line: line + breaks,
+        }))
     }
 
     /// 脚注定义所在的块索引（前端点脚注引用时要跳过去）。
@@ -884,6 +1078,9 @@ impl Editor {
             strip.sort_by_key(|x| x.0);
             for &(a, b) in strip.iter().rev() {
                 ch.inserted.replace_range(a..b, "");
+                if let Some((_, after)) = &mut ch.move_caret {
+                    *after -= (*after).min(b).saturating_sub(a);
+                }
             }
             ch.start = s - before;
             p = next;
@@ -911,6 +1108,9 @@ impl Editor {
             strip.sort_by_key(|x| x.0);
             for &(a, b) in strip.iter().rev() {
                 ch.removed.replace_range(a..b, "");
+                if let Some((before, _)) = &mut ch.move_caret {
+                    *before -= (*before).min(b).saturating_sub(a);
+                }
             }
             ch.start = s - before;
             p = next;
@@ -921,8 +1121,15 @@ impl Editor {
     // ---------- 内部 ----------
 
     /// 应用一次字节区间变更，并重算块结构。
-    fn apply(&mut self, start: usize, removed: &str, inserted: &str) -> EditOut {
+    fn apply(
+        &mut self,
+        start: usize,
+        removed: &str,
+        inserted: &str,
+        move_offset: Option<usize>,
+    ) -> EditOut {
         let end = start + removed.len();
+        let caret = start + move_offset.unwrap_or(inserted.len());
         // 受影响的旧块要在改之前算出来（改完偏移就变了）。
         let (bs, bend) = self.blocks_around(start, end);
         // 分页仅用于无全局定义的普通正文。单行内修改只要保留块首字母，
@@ -951,7 +1158,7 @@ impl Editor {
                 bs,
                 1,
                 1,
-                start + inserted.len(),
+                caret,
                 utf16_len(inserted) as i32 - utf16_len(removed) as i32,
                 false,
             );
@@ -1039,7 +1246,7 @@ impl Editor {
             win_from,
             win_old_len,
             win_new_len,
-            start + inserted.len(),
+            caret,
             u16_delta,
             defs_changed,
         )
@@ -1434,7 +1641,7 @@ impl Editor {
                 // attempt to subtract with overflow）。
                 self.doc.byte_to_utf16(caret_byte).saturating_sub(bu),
                 bu,
-                b.source(&self.doc).to_string(),
+                b.editing_source(&self.doc).to_string(),
             )
         };
         let meta: Vec<BlockMeta> = (win_from..win_from + win_new_len)
@@ -1460,6 +1667,7 @@ impl Editor {
             caret_u16: caret_u16 as u32,
             caret_block_u16: caret_block_u16 as u32,
             caret_source,
+            restored_selection: None,
             u16_delta,
             win_from: win_from as u32,
             win_old_len: win_old_len as u32,
@@ -2630,6 +2838,231 @@ mod tests {
         assert_eq!(held.index.blocks.len(), 2, "ZWSP 占住新段");
         assert_eq!(out.caret_block, 1);
         assert_eq!(out.caret_source, "\u{200b}");
+    }
+
+    #[test]
+    fn trailing_hard_break_keeps_real_line_ending_and_next_input() {
+        for (src, eol) in [
+            ("甲😀", "\n"),
+            ("甲😀\n\n后文", "\n"),
+            ("甲😀\r\n\r\n后文", "\r\n"),
+        ] {
+            let mut e = Editor::new(src);
+            let out = e.edit(3, 3, "\\\n");
+            assert_eq!(out.caret_source, format!("甲😀\\{eol}"));
+            assert_eq!(out.caret_u16 as usize, utf16_len(&out.caret_source));
+            assert_eq!(e.block_source(0), Some(out.caret_source.as_str()));
+            let html = &e.blocks_html(0, 1)[0];
+            assert!(
+                html.contains("data-mo-line-end")
+                    && !html.contains('\\')
+                    && !html.contains('\u{200b}'),
+                "{html}"
+            );
+            let mut reopened = Editor::new(&e.text_for_save());
+            reopened.edit(out.caret_u16, out.caret_u16, "123");
+            assert_eq!(
+                reopened.doc.text(),
+                format!("甲😀\\{eol}123{}", &src["甲😀".len()..])
+            );
+            e.undo().unwrap();
+            assert_eq!(e.doc.text(), src);
+            assert_eq!(e.redo().unwrap().caret_source, out.caret_source);
+        }
+        let escaped = Editor::new("字\\\\\n");
+        assert_eq!(escaped.block_source(0), Some("字\\\\"));
+        assert!(!escaped.blocks_html(0, 1)[0].contains("data-mo-line-end"));
+    }
+
+    #[test]
+    fn move_caret_follows_the_same_paragraph_through_typing_save_and_replay() {
+        for eol in ["\n", "\r\n"] {
+            let gap = eol.repeat(2);
+            let head = format!("前言😀{gap}");
+            let left = format!("安排送检，{eol}等待👩‍🔬");
+            let body = format!("{left}回执。");
+            let other = format!("样衣留档。{gap}");
+            let old = format!("{body}{gap}{other}");
+            let new = format!("{other}{body}{gap}");
+            let original = format!("{head}{old}- 裁剪");
+            let mut e = Editor::new(&original);
+            let start = utf16_len(&head) as u32;
+            let before = utf16_len(&left) as u32;
+            let after = utf16_len(&other) as u32 + before;
+            let check = |out: EditOut, block, offset| {
+                assert_eq!(out.caret_block, block);
+                assert_eq!(out.caret_source, body);
+                assert_eq!(out.caret_u16, before);
+                assert_eq!(out.caret_block_u16 + out.caret_u16, start + offset);
+                assert!(out.restored_selection.is_none());
+                start + offset
+            };
+            let moved = e.move_block(
+                start,
+                start + utf16_len(&old) as u32,
+                &new,
+                MoveCaret { before, after },
+            );
+            let pos = check(moved, 2, after);
+            e.edit_with_merge(pos, pos, "9", true);
+            e.undo().unwrap();
+            check(e.undo().unwrap(), 1, before);
+            assert_eq!(e.doc.text(), original);
+            check(e.redo().unwrap(), 2, after);
+            assert_eq!(e.text_for_save(), format!("{head}{new}- 裁剪"));
+            assert!(!e.scrub_zwsp_placeholders());
+            let pos = check(e.undo().unwrap(), 1, before);
+            e.edit(pos, pos, "9");
+            assert_eq!(e.text_for_save(), original.replace("回执", "9回执"));
+            assert!(e.redo().is_none());
+        }
+    }
+
+    #[test]
+    fn move_caret_rebases_when_save_removes_an_earlier_placeholder() {
+        for redo_pending in [false, true] {
+            let mut e = Editor::new("样衣留档。\n\n安排送检，等待回执。\n\n- 裁剪");
+            e.edit_placeholder(0, 0, "\u{200b}\n\n");
+            let start = 3;
+            let end = start + utf16_len("样衣留档。\n\n安排送检，等待回执。\n\n") as u32;
+            let moved = "安排送检，等待回执。\n\n样衣留档。\n\n";
+            e.move_block(
+                start,
+                end,
+                moved,
+                MoveCaret {
+                    before: 12,
+                    after: 5,
+                },
+            );
+            if redo_pending {
+                e.undo().unwrap();
+            }
+            assert!(e.scrub_zwsp_placeholders());
+            let out = if redo_pending { e.redo() } else { e.undo() }.unwrap();
+            assert_eq!(out.caret_source, "安排送检，等待回执。");
+            assert_eq!(out.caret_block, if redo_pending { 0 } else { 1 });
+            assert_eq!(out.caret_u16, 5);
+            let at = out.caret_block_u16 + out.caret_u16;
+            e.edit(at, at, "9");
+            assert!(e.text_for_save().contains("安排送检，9等待回执。"));
+            assert!(e.text_for_save().ends_with("\n\n- 裁剪"));
+        }
+    }
+
+    #[test]
+    fn undo_restores_direction_and_endpoints_only_for_selection_edits() {
+        for backward in [true, false] {
+            let raw = "甲😀A\r\n\r\nB乙";
+            let mut e = Editor::new(raw);
+            e.replace_selection(3, 9, "替换", backward, false);
+            assert_eq!(e.doc.text(), "甲😀替换乙");
+            for _ in 0..2 {
+                let out = e.undo().unwrap();
+                let s = out.restored_selection.unwrap();
+                assert_eq!((s.start, s.end), (3, 9));
+                assert_eq!(
+                    (s.a_block, s.a_raw, s.f_block, s.f_raw),
+                    if backward { (1, 1, 0, 3) } else { (0, 3, 1, 1) }
+                );
+                assert_eq!(
+                    (out.caret_block as usize, out.caret_u16 as usize),
+                    (s.f_block, s.f_raw)
+                );
+                assert_eq!(e.doc.text(), raw);
+                assert!(e.redo().unwrap().restored_selection.is_none());
+            }
+            e.edit(0, 0, "另");
+            e.replace_selection(0, 1, "另", true, false);
+            assert!(e.undo().unwrap().restored_selection.is_none());
+        }
+    }
+
+    #[test]
+    fn only_typed_selection_starts_a_new_insert_chain() {
+        for typing in [true, false] {
+            let raw = "甲😀A\r\n\r\nB乙";
+            let mut e = Editor::new(raw);
+            e.replace_selection(3, 9, "8", true, typing);
+            e.edit_with_mode(4, 4, "9", MergeMode::Merge);
+            assert_eq!(e.doc.text(), "甲😀89乙");
+            if !typing {
+                assert!(e.undo().unwrap().restored_selection.is_none());
+                assert_eq!(e.doc.text(), "甲😀8乙");
+            }
+            let s = e.undo().unwrap().restored_selection.unwrap();
+            assert_eq!((s.a_block, s.a_raw, s.f_block, s.f_raw), (1, 1, 0, 3));
+            assert_eq!(e.doc.text(), raw);
+            e.redo().unwrap();
+            assert_eq!(
+                e.doc.text(),
+                if typing {
+                    "甲😀89乙"
+                } else {
+                    "甲😀8乙"
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn typed_burst_after_enter_keeps_the_empty_paragraph_on_undo() {
+        let mut e = Editor::new("前段\r\n\r\n后段");
+        e.edit_placeholder(2, 2, "\r\n\r\n\u{200b}");
+        e.edit_with_mode(6, 7, "8", MergeMode::Seed);
+        e.edit_with_mode(7, 7, "9", MergeMode::Merge);
+        assert_eq!(e.doc.text(), "前段\r\n\r\n89\r\n\r\n后段");
+        assert!(e.undo().unwrap().restored_selection.is_none());
+        assert_eq!(e.doc.text(), "前段\r\n\r\n\u{200b}\r\n\r\n后段");
+        e.undo().unwrap();
+        assert_eq!(e.doc.text(), "前段\r\n\r\n后段");
+    }
+
+    #[test]
+    fn new_paragraph_typing_undo_includes_automatic_prefix() {
+        for raw in ["末尾", "末尾\n", "末尾\r\n", "末尾\r\n\r\n"] {
+            let mut e = Editor::new(raw);
+            let p = e.paragraph_end().unwrap().unwrap();
+            let at = p.offset as u32;
+            let first = p.prefix + "6";
+            let next = at + first.encode_utf16().count() as u32;
+            e.edit_with_mode(at, at, &first, MergeMode::Seed);
+            e.edit_with_mode(next, next, "7", MergeMode::Merge);
+            e.undo().unwrap();
+            assert_eq!(e.doc.text(), raw);
+            e.redo().unwrap();
+            assert_eq!(e.doc.text(), format!("{raw}{first}7"));
+        }
+    }
+
+    #[test]
+    fn paragraph_end_preserves_source_and_history() {
+        for (src, prefix) in [
+            ("", ""),
+            ("😀甲", "\n\n"),
+            ("甲\n", "\n"),
+            ("甲\r\n", "\r\n"),
+            ("甲\r\n\r\n", ""),
+            ("甲\n   ", "\n"),
+            ("甲\n \n", ""),
+            ("甲\n\n\u{200b}", "\n\n"),
+            ("# 甲\n\n~~~js\na\n~~~", "\n\n"),
+        ] {
+            let mut e = Editor::new(src);
+            let p = e.paragraph_end().unwrap().unwrap();
+            assert_eq!(p.offset, src.encode_utf16().count());
+            assert_eq!(p.prefix, prefix);
+            assert!(e.undo().is_none());
+            let at = p.offset as u32;
+            e.edit(at, at, &(p.prefix + "新段"));
+            assert_eq!(e.doc.text(), format!("{src}{prefix}新段"));
+            e.undo().unwrap();
+            assert_eq!(e.doc.text(), src);
+        }
+        let mut e = Editor::new("文字");
+        e.edit_placeholder(2, 2, "\n\n\u{200b}");
+        assert!(e.paragraph_end().unwrap().is_none());
+        assert!(Editor::new("````js\nx\n```").paragraph_end().is_err());
     }
 
     #[test]

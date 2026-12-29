@@ -1,6 +1,7 @@
 import { selection, editorState, editInflight } from './session'
 import { installProxy, proxy } from './instance'
-import { diff, normToRaw, normalizeSource } from '../proxy'
+import { diff, normToRaw, normalizeSource, rawToNorm } from '../proxy'
+import { explainCellSelection, selectedCells } from './table-input'
 import { afterGrapheme, caretBoundary } from '../caret-boundary'
 import { KIND } from '../virtual'
 import { caretEl } from '../app/dom'
@@ -14,18 +15,54 @@ import { drawCaret } from './caret'
 import { toolsBar } from './selection-tools'
 import { overlayState } from './overlay'
 
-let compositionBase = ''
 export function wireProxy() {
+  let compositionBase = ''
   let paintedCommit = false
+  let typedRange: { block: number; base: string; start: number; end: number; backward: boolean } | undefined
+  const flushCompositionPatch = () => {
+    const range = overlayState.deferredPatch?.restored_selection
+    if (range) {
+      // 撤销在组字中途返回。代理框已按新焦点重定位，取上屏串也要用同一段作基准。
+      compositionBase = editorState.activeNorm
+      const { aBlock, aRaw, fBlock, fRaw } = range
+      selection.spanSel = { aBlock, aRaw, fBlock, fRaw }
+    }
+    flushDeferredPatch()
+  }
   installProxy({
     onInput: (value, sel, reason) => {
+      const range = typedRange
+      typedRange = undefined
+      // 确认先于 onComposing(false)。先恢复块表和选区，取消时则留给结束回调恢复。
+      if (reason === 'ime-confirm' && overlayState.deferredPatch?.restored_selection) flushCompositionPatch()
+      // 不可取消的 input / 组字确认也不得把整片选区当作拖动起点处的一次追加。
+      if (reason !== 'paste' && selectedCells()) {
+        proxy.setValue(editorState.activeNorm, rawToNorm(editorState.activeRaw, editorState.caretRaw))
+        explainCellSelection()
+        return
+      }
+      // 原生选区被覆盖后已经折叠。42 → 45 的首键是 4，按公共前缀求差会误认为只删掉了 2。
+      if (range && reason === 'input' && !selection.spanSel && range.block === editorState.activeBlock &&
+          range.base === editorState.activeNorm && sel > range.start &&
+          value.slice(0, range.start) === range.base.slice(0, range.start) &&
+          value.slice(sel) === range.base.slice(range.end)) {
+        const left = normToRaw(editorState.activeRaw, range.start)
+        const right = normToRaw(editorState.activeRaw, range.end)
+        selection.spanSel = {
+          aBlock: range.block, aRaw: range.backward ? right : left,
+          fBlock: range.block, fRaw: range.backward ? left : right,
+        }
+        void replaceSpan(value.slice(range.start, sel), 'input')
+        return
+      }
       // 代理框仅持有焦点块，跨块拖选不能交给 textarea 的默认插入处理。
       if (selection.spanSel) {
         const text = reason === 'ime-confirm'
           ? proxy.ime.replacementText(compositionBase, value) ?? diff(compositionBase, value, sel)?.text
           : diff(editorState.activeNorm, value, sel)?.text
         if (text !== undefined && (text || reason !== 'ime-confirm')) {
-          void replaceSpan(text)
+          // WebKit 的首键可能只有有效的 input（keydown 为 Process/229）。
+          void replaceSpan(text, reason === 'input' ? 'input' : 'selection')
           return
         }
         if (reason === 'ime-confirm') return
@@ -74,6 +111,7 @@ export function wireProxy() {
     },
     onComposing: (composing) => {
       if (composing) {
+        typedRange = undefined
         paintedCommit = false
         compositionBase = proxy.ta.value
         toolsBar.hidden = true
@@ -85,7 +123,7 @@ export function wireProxy() {
         overlayState.imeComposingText = ''
         // 普通确认已经同步定位过待提交文字。跨段替换和延迟补丁仍需重新定位。
         const repaint = !paintedCommit || !!overlayState.deferredPatch
-        flushDeferredPatch()
+        flushCompositionPatch()
         if (!repaint) return
       }
       drawCaret()
@@ -99,5 +137,13 @@ export function wireProxy() {
       }
       drawCaret()
     },
+  })
+  proxy.ta.addEventListener('beforeinput', event => {
+    typedRange = undefined
+    if (event.inputType !== 'insertText' || event.defaultPrevented || event.isComposing || proxy.ime.isComposing ||
+        editorState.wholeDoc || selection.spanSel || editorState.activeBlock < 0) return
+    const { value, selectionStart: start, selectionEnd: end, selectionDirection } = proxy.ta
+    if (start === end || value !== editorState.activeNorm || value.slice(start, end) === '\u200b') return
+    typedRange = { block: editorState.activeBlock, base: value, start, end, backward: selectionDirection === 'backward' }
   })
 }

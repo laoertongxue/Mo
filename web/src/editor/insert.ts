@@ -1,6 +1,6 @@
 import { blockMeta } from './block-source'
 import { readOnly } from './modes'
-import { tid, docState } from '../documents/session'
+import { cur, tid, docState } from '../documents/session'
 import { editorState, enqueueTabEdit } from './session'
 import { invoke } from '@tauri-apps/api/core'
 import type { EditOut } from '../app/types'
@@ -27,10 +27,11 @@ export async function insertFootnote(): Promise<void> {
     let n = 1
     while (fresh.includes(`[^${n}]`)) n++
     const meta = !whole && block >= 0 ? blockMeta(tab, block) : undefined
-    const at = source ? normToRaw(fresh, sourceAt) : Math.min(fresh.length, (meta?.u16_start ?? 0) + offset)
+    const tail = !source && editorState.atDocumentEnd ? cur()?.paragraphEnd : undefined
+    const at = source ? normToRaw(fresh, sourceAt) : tail?.offset ?? Math.min(fresh.length, (meta?.u16_start ?? 0) + offset)
     const eol = fresh.match(/\r\n|\n|\r/)?.[0] ?? '\n'
     // 引用与定义共用一次版本校验和撤销。快照保留原有混合换行。
-    const marked = fresh.slice(0, at) + `[^${n}]` + fresh.slice(at)
+    const marked = fresh.slice(0, at) + (tail?.prefix ?? '') + `[^${n}]` + fresh.slice(at)
     const gap = marked.endsWith(eol + eol) ? '' : marked.endsWith(eol) ? eol : eol + eol
     return invoke<EditOut>('edit', {
       tab, start: 0, end: fresh.length, snapshotSource: fresh,

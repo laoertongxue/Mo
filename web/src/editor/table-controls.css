@@ -1,0 +1,53 @@
+/* 固定在文稿外层。指示线不命中鼠标，也不参与表格测量、导出、选区和拖宽。 */
+.table-controls {
+  position: fixed;
+  inset: 0;
+  z-index: 59;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  color: var(--fg);
+}
+.table-controls > * { position: absolute; box-sizing: border-box; }
+.table-guide { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.table-drop { background: var(--accent); border-radius: 2px; }
+.table-drop.deleting { background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.table-axis, .table-axis-menu {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  pointer-events: auto;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 7%);
+}
+.table-axis { display: flex; align-items: stretch; }
+.table-axis.row { flex-direction: column; }
+.table-controls button {
+  flex: 1;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--fg-dim);
+  background: transparent;
+  cursor: pointer;
+}
+.table-axis button:first-child { cursor: grab; }
+.table-axis button:last-child { font-size: 16px; color: var(--accent); }
+.table-controls button:enabled:is(:hover,:focus-visible) { color: var(--accent); background: var(--accent-soft); }
+.table-controls button:disabled { opacity: .4; cursor: default; }
+.table-axis-menu {
+  z-index: 1;
+  padding: 4px;
+  width: 136px;
+  max-height: min(240px, 60vh);
+  overflow: auto;
+  border-radius: 9px;
+  box-shadow: var(--shadow-menu);
+}
+.table-axis-menu strong { display: block; padding: 5px 9px; color: var(--fg-dim); font-size: 12px; }
+.table-axis-menu button { display: block; width: 100%; height: 30px; padding: 0 9px; text-align: left; font-size: 13px; color: inherit; }
+.table-axis-menu button[data-table-action="delete"] { color: var(--danger); }
+html:is([data-printing],[data-native-print],[data-view="source"]) .table-controls { display: none; }
+@media print { .table-controls { display: none; } }

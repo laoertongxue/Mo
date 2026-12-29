@@ -62,6 +62,34 @@ test('closing clears completed results and rows', async () => {
   assert.equal(c.searchState.searchBind, null)
 })
 
+test('查找跨屏时先绑定命中，滚动未结束退出也不能退回旧输入点', async () => {
+  const {c} = setup()
+  c.editorState.viewMode = 'wysiwyg'
+  c.editorState.activeBlock = 9
+  const order: string[] = []
+  let done: () => void
+  const pending = new Promise<void>(resolve => { done = resolve })
+  c.editorState.v.nodeAt = () => ({})
+  c.editorState.v.metaAt = () => ({ u16_start: 0, kind: 0 })
+  c.editorState.v.whenSettled = async () => {}
+  c.editorState.v.scrollToBlock = () => { order.push('scroll'); return pending }
+  c.activateBlock = (block, _src, at, focus) => {
+    c.editorState.activeBlock = block
+    order.push('bind '+block+' '+at+' '+focus)
+  }
+  c.drawCaret = () => order.push('paint')
+  c.proxy.ta.focus = () => order.push('focus')
+  const opening = c.openSearch()
+  await new Promise(resolve => setImmediate(resolve))
+  c.closeSearchPanel()
+  done!()
+  await opening
+  assert.deepEqual(order.slice(0, 2), ['bind 0 5 false','scroll'])
+  assert.deepEqual(order.slice(-2), ['paint','focus'])
+  assert.equal(c.editorState.activeBlock, 0)
+  assert.equal(c.searchState.searchBind, null)
+})
+
 test('tab reset cannot carry rows or replace-all into another document', async () => {
   const { c, panel } = setup()
   await c.openSearch()

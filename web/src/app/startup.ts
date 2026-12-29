@@ -2,8 +2,9 @@ import { repeatedTemplate } from '../documents/open-meta'
 import type { BlockMeta } from '../virtual'
 import { requireActions } from './connect'
 import { baseCommands } from './palette'
+import { scheduleDrawCaret } from '../editor/overlay'
 import { elementsOf, scroller, spacer, content } from './dom'
-import { sourceOf } from '../editor/block-source'
+import { sourceOf, rememberMounted } from '../editor/block-source'
 import { wireProxy } from '../editor/proxy-input'
 import { proxy } from '../editor/instance'
 import { applySettings, openSettings } from '../settings/controller'
@@ -37,6 +38,7 @@ import { tid, docState, cur } from '../documents/session'
 import { editTimings, beginEmptyEdit } from '../editor/typing'
 import { autosaveSecs, autosaveTimer } from '../documents/drafts'
 import { openDoc, newDoc } from '../documents/open'
+import { wirePositions } from '../documents/position'
 import type { DocMeta } from './types'
 import { reportFailure, renderStats, statusState, updateDocInfo, updateDocStats, updateDirtyUI } from './status'
 import { wireInput } from '../editor/input'
@@ -168,6 +170,7 @@ export async function main() {
     content,
     (from, count) => fetchBlocks(from, count),
     (el, i) => {
+      if (i === editorState.activeBlock) scheduleDrawCaret()
       // details 展开态跨重渲染保留（否则块内打一个字就闭合）；高度变了立即重新量。
       if (restoreDetailsOpen(el, i)) editorState.v?.remeasure(i)
       // 专注模式：重挂当下就标 .focus，避免先以 0.3 透明度上屏再闪亮。
@@ -212,19 +215,22 @@ export async function main() {
         if (!current()) return
         if (el.querySelector('code.language-mermaid')) {
           diagrams.watch(el, current, () => {
-            for (const diagram of el.querySelectorAll<HTMLElement>('.md-mermaid, .md-mermaid-error')) {
-              diagram.title = '点击在分栏中编辑图表源码'
-            }
             editorState.v.remeasure(i)
+            scheduleDrawCaret()
             paintFindMarks()
           })
         }
         if (el.querySelector('img')) await resolveLocalImages(el, i)
+        // patchBlocks 同步调用挂载回调，当前块的源码要等本次 applyEdit 完成才是新值。
+        // 否则 /目录 等命令仍会按旧查询做增强。
+        else if (i === editorState.activeBlock) await Promise.resolve()
         if (!current()) return
         const tab = cur()
         const cached = tab && viewportTab === tab.id && viewportRev === tab.rev ? viewportSource.get(i) : undefined
+        const meta = tab?.blocks[i]
         const src = i === editorState.activeBlock && editorState.activeRaw ? editorState.activeRaw : cached ?? await sourceOf(i)
         if (!current()) return
+        if (meta && tab?.blocks[i] === meta && src != null) rememberMounted(el, meta, src)
         enhanceWikilinks(el, src ?? undefined)
         wireFrontMatter(el, i)
         // `==高亮==` 是正式渲染语法，与「标记在光标离开后是否收起」无关；旧门控让 foldMarks=false
@@ -247,7 +253,10 @@ export async function main() {
         // 高度变了才重量。重量很贵（要读全量布局）——每次按键都重量的话，
         // "按键→上屏"的 P95 会从 3 ms 顶到 50 ms 以上（实测踩过）。
         const heavy = !!el.querySelector('.md-math, .md-math-display, .md-mermaid')
-        if (heavy || el.offsetHeight !== h0) editorState.v.remeasure(i)
+        if (heavy || el.offsetHeight !== h0) {
+          editorState.v.remeasure(i)
+          if (editorState.atDocumentEnd || editorState.activeBlock >= i) scheduleDrawCaret()
+        }
         if (configState.prefs.spellcheck) scheduleSpellSoon(420)
       })()
     },
@@ -255,6 +264,7 @@ export async function main() {
       if (!proxy.ime.isComposing && performance.now() - lastInput > 50) prefetchViewport(from, count)
     },
     diagrams.release,
+    () => `${docState.curId}\u0000${cur()?.path ?? ''}`,
   )
   // 调试钩子：调估算器时用 CDP 直接对账"估算 vs 真实"。
   ;(window as unknown as { __md: Virtualizer }).__md = editorState.v
@@ -299,6 +309,7 @@ export async function main() {
   if (path) statusState.lastSavedAt = Date.now()
 
   wireInput()
+  wirePositions()
   paintShortcutChrome()
   // 冷启动多文件（Finder 多选/命令行多个）：首篇已打开，其余逐个开新标签。
   if (pending.length > 1) void openManyPaths(pending.slice(1))

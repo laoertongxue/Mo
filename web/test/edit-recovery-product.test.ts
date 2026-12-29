@@ -78,7 +78,7 @@ for (const whole of [true, false]) {
 }
 test('伪闭合行仍是代码，合法的加长围栏允许插图', async () => {
   const c: any = {
-    tid: () => 'a', editingSource: () => false, srcMode: {}, KIND: { CODE: 1 },
+    tid: () => 'a', editingSource: () => false, srcModeOn: false, srcMode: {}, KIND: { CODE: 1 },
     editorState: { activeBlock: 0, v: { metaAt: (i: number) => i === 0 ? { kind: 1, u16_start: 0 } : null } },
     writingEdit: async (plan: any) => { c.edit = plan(c.raw); return false },
     renderStats: (s: string) => { c.msg = s },
@@ -92,7 +92,12 @@ test('伪闭合行仍是代码，合法的加长围栏允许插图', async () =>
     assert.match(c.msg, /闭合/)
     c.raw = fence + 'js\r\nx\r\n' + fence + fence
     await c.insertDiagram('图')
+    assert.equal(c.edit.text, '\r\n\r\n图\r\n\r\n\u200b')
+    assert.equal(c.edit.placeholder, true)
+    c.srcModeOn = true
+    await c.insertDiagram('图')
     assert.equal(c.edit.text, '\r\n\r\n图\r\n\r\n')
+    c.srcModeOn = false
   }
 })
 test('公式编辑保留 CRLF，失焦时不能覆盖已变更的块', () => {

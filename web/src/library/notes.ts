@@ -10,6 +10,7 @@ import type { NoteScan } from '../app/types'
 import { refreshBacklinks } from './backlinks'
 import { openDoc } from '../documents/open'
 import { tagsToFrontMatter } from '../markup-edit'
+import { renameCurrentDoc } from '../documents/actions'
 import { applyDocumentText, trashCurrentFile } from '../documents/history'
 import type { NoteCard } from '../library'
 import { settingsPanel, openSettings } from '../settings/controller'
@@ -218,6 +219,7 @@ export function showLibraryContextMenu(x: number, y: number, path: string): void
       reportFailure(`无法操作这篇笔记：${String(e)}`)
     }
   }
+  add('重命名…', () => void withNote(renameCurrentDoc))
   add('编辑标签…', () => void withNote(() => openSettings('tags')))
   add('移入回收站', () => void withNote(trashCurrentFile), true)
   document.body.appendChild(menu)

@@ -4,7 +4,8 @@ import { blockMeta } from './block-source'
 import { proxy } from './instance'
 import { rawToNorm, normToRaw, normalizeSource } from '../proxy'
 import { drawCaret } from './caret'
-import { type InlineCommand, applyInline } from '../inline-format'
+import { type InlineCommand, type InlineResult, applyInline } from '../inline-format'
+import { canChangeBlock, changeSelectionBlock, type SelectionBlock } from './selection-block'
 import { readOnly } from './modes'
 import { spanOrdered } from '../editor-context'
 import { editingSource } from './focus'
@@ -51,16 +52,22 @@ export function handleFormatChord(e: KeyboardEvent): boolean {
   return false
 }
 
-export function placeProxySel(raw: string, selStart: number, selEnd: number): void {
+export function placeProxySel(raw: string, selStart: number, selEnd: number, backward = false): void {
   const ns = rawToNorm(raw, Math.max(0, Math.min(selStart, raw.length)))
   const ne = rawToNorm(raw, Math.max(0, Math.min(selEnd, raw.length)))
-  proxy.ta.setSelectionRange(Math.min(ns, ne), Math.max(ns, ne))
+  proxy.ta.setSelectionRange(Math.min(ns, ne), Math.max(ns, ne), backward ? 'backward' : undefined)
   editorState.caretRaw = Math.min(selStart, raw.length)
   drawCaret()
 }
 
+function backwardSelection() {
+  const span = selection.spanSel
+  return span ? span.aRaw > span.fRaw : proxy.ta.selectionDirection === 'backward'
+}
+
 export async function runInline(cmd: InlineCommand): Promise<void> {
   if (readOnly || proxy.ime.isComposing || editorState.srcComposing) return
+  const backward = backwardSelection()
   const ord = spanOrdered(selection.spanSel)
   clearSpan()
   if (editingSource()) {
@@ -107,9 +114,36 @@ export async function runInline(cmd: InlineCommand): Promise<void> {
   const empty = raw === '\u200b' && a === 0 && b === 1
   const r = empty ? applyInline('', 0, 0, cmd) : applyInline(raw, a, b, cmd)
   if (empty) r.end = 1
+  await commitBodyFormat(tab, raw, r, backward)
+}
+
+// 浮条以选区为准，不能按当前光标只改拖选的最后一项。
+export async function runSelectionBlock(cmd: SelectionBlock) {
+  if (readOnly || editingSource() || editorState.wholeDoc || proxy.ime.isComposing || editorState.srcComposing) return
+  const tab = tid()
+  const index = editorState.activeBlock
+  const ord = spanOrdered(selection.spanSel)
+  if (ord && ord.b0 !== ord.b1) {
+    await runInlineSpan({ block: cmd }, ord)
+    return
+  }
+  const kind = blockMeta(tab, index)?.kind
+  if (kind === undefined || index < 0 || (ord && ord.b0 !== index)) return
+  const raw = editorState.activeRaw
+  const a = ord?.r0 ?? normToRaw(raw, proxy.ta.selectionStart)
+  const b = ord?.r1 ?? normToRaw(raw, proxy.ta.selectionEnd)
+  if (a >= b || proxy.ta.value !== editorState.activeNorm) return
+  const r = changeSelectionBlock(raw, kind, a, b, cmd)
+  if (!r) return
+  const backward = backwardSelection()
+  clearSpan()
+  await commitBodyFormat(tab, raw, r, backward)
+}
+
+async function commitBodyFormat(tab: string, raw: string, r: InlineResult, backward: boolean) {
   proxy.ta.focus({ preventScroll: true })
   if (r.selectionOnly) {
-    placeProxySel(raw, r.selStart, r.selEnd)
+    placeProxySel(raw, r.selStart, r.selEnd, backward)
     return
   }
   const next = raw.slice(0, r.start) + r.text + raw.slice(r.end)
@@ -117,7 +151,7 @@ export async function runInline(cmd: InlineCommand): Promise<void> {
   const lo = rawToNorm(next, r.selStart)
   const hi = rawToNorm(next, r.selEnd)
   proxy.ta.value = norm
-  proxy.ta.setSelectionRange(lo, hi)
+  proxy.ta.setSelectionRange(lo, hi, backward ? 'backward' : 'forward')
   queueTyping(norm, performance.now(), 'paste')
   const op = editorState.lastEdit
   await op
@@ -127,18 +161,21 @@ export async function runInline(cmd: InlineCommand): Promise<void> {
     editorState.activeNorm === norm &&
     !proxy.ime.isComposing
   ) {
-    placeProxySel(editorState.activeRaw, normToRaw(editorState.activeRaw, lo), normToRaw(editorState.activeRaw, hi))
+    placeProxySel(editorState.activeRaw, normToRaw(editorState.activeRaw, lo), normToRaw(editorState.activeRaw, hi), backward)
   }
 }
 
 async function runInlineSpan(
-  cmd: InlineCommand,
+  cmd: InlineCommand | { block: SelectionBlock },
   ord: { b0: number; r0: number; b1: number; r1: number },
 ): Promise<void> {
   const tab = tid()
   if (cmd === 'link') return renderStats('请在一个段落内选择链接文字')
   for (let i = ord.b0; i <= ord.b1; i++) {
-    if (blockMeta(tab, i)?.kind !== KIND.PARAGRAPH) {
+    const kind = blockMeta(tab, i)?.kind
+    if (typeof cmd === 'object') {
+      if (!canChangeBlock(kind)) return renderStats('选区含有不能转换的块')
+    } else if (kind !== KIND.PARAGRAPH) {
       renderStats('跨块格式只支持普通段落；列表/标题/代码块请逐块选择')
       return
     }
@@ -154,11 +191,15 @@ async function runInlineSpan(
       const a = i === ord.b0 ? ord.r0 : 0
       const b = i === ord.b1 ? ord.r1 : src.length
       if (b <= a) continue
-      const r = applyInline(src, a, b, cmd)
+      const r = typeof cmd === 'object'
+        ? changeSelectionBlock(src, blockMeta(tab, i)!.kind, a, b, cmd.block)
+        : applyInline(src, a, b, cmd)
+      if (!r) return renderStats('选区含有不能转换的块')
       if (!r.selectionOnly) changes.push({ start: start + r.start, end: start + r.end, text: r.text })
     }
     const change = combineChanges(raw, changes)
     if (!change) return
+    if (typeof cmd === 'object') clearSpan()
     const out = await invoke<EditOut>('edit', { tab, ...change })
     applyEdit(out, false, tab)
     await syncSourceView(tab)

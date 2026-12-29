@@ -236,7 +236,7 @@ export async function runWritingTests(testDocument, pagedDocument) {
     ck(popup.querySelector('.font-sample span').style.fontFamily.includes('HarmonyOS Sans SC'), 'blur restores inherited preview')
     family.click()
     const presets = popup.querySelectorAll('.reading-presets button')
-    const params = [[15,1.6,12,640],[16.5,1.8,16,680],[18,1.9,20,744]]
+    const params = [[15,1.6,12,640],[16,1.625,8,820],[18,1.9,20,744]]
     for (const i of [0,2,1]) {
       presets[i].click()
       await wait(150)
@@ -468,9 +468,12 @@ export async function runWritingTests(testDocument, pagedDocument) {
     zoomGraph?.click()
     ck(zoomGraph?.getAttribute('aria-pressed') === 'false' && (await read()) === withDiagram, 'restore diagram width preserves source')
     svg?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+    ck(editorState.viewMode === 'wysiwyg' && !!document.querySelector('.object-tools[data-object="diagram"]'),
+      'single click selects diagram without changing view')
+    document.querySelector('.object-tools [data-object-action="edit"]')?.click()
     const atChart = () => editorState.viewMode === 'split' && srcMode.value.slice(srcMode.selectionStart).startsWith('flowchart')
     for (let n = 0; n < 50 && !atChart(); n++) await wait(40)
-    ck(atChart(), 'click lazy SVG enters split source at diagram')
+    ck(atChart(), 'explicit edit opens split source at diagram')
     const nodeStart = srcMode.value.indexOf('收到需求')
     srcMode.setRangeText('收到新稿', nodeStart, nodeStart + 4, 'end')
     srcMode.dispatchEvent(new InputEvent('input', { bubbles: true, data: '收到新稿', inputType: 'insertText' }))
@@ -706,6 +709,192 @@ export async function runWritingTests(testDocument, pagedDocument) {
       await doRedo()
       ck((await read())===result, 'one redo reinserts the entire footnote '+mode)
       if (mode !== 'wysiwyg') await setViewMode('wysiwyg')
+    }
+    {
+      const choose = async width => {
+        if (document.querySelector('#more-menu').hidden) document.querySelector('#icon-more').click()
+        const option = document.querySelector('#more-menu [data-width="' + width + '"]')
+        option.click()
+        await wait(70)
+        ck(option.getAttribute('aria-checked') === 'true', 'page width selected ' + width)
+        return document.querySelector('#content').clientWidth
+      }
+      const initial = await choose('default')
+      const wide = await choose('wide')
+      const full = await choose('full')
+      ck(initial <= wide && wide <= full && full === document.querySelector('#spacer').clientWidth - 44 &&
+        await choose('default') === initial, 'page width uses available pane', { initial, wide, full })
+      if (!document.querySelector('#more-menu').hidden) document.querySelector('#icon-more').click()
+      const map = diagrams.find(d => d.cmd === 'mermaid-mindmap').text
+      await reset('开头')
+      await insertDiagram(map)
+      proxy.ta.blur()
+      document.querySelector('#scroller').dispatchEvent(new MouseEvent('mousedown', {
+        bubbles: true, clientY: editorState.v.nodeAt(2).getBoundingClientRect().bottom + 20,
+      }))
+      await wait(80)
+      ck(document.activeElement === proxy.ta && editorState.activeBlock === 2, 'blank click reuses existing paragraph after mindmap')
+      type('下文')
+      await editorState.lastEdit
+      ck(await read() === '开头\n\n' + map + '\n\n下文', 'type directly after mindmap', await read())
+      await reset(map)
+      const zoom = await until('#content .diagram-zoom')
+      for (const label of ['还原', '放大']) {
+        const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+        zoom.dispatchEvent(down)
+        zoom.click()
+        await wait(80)
+        ck(down.defaultPrevented && zoom.textContent === label && !caretEl.getBoundingClientRect().height &&
+          await read() === map, 'no text caret on diagram control ' + label)
+      }
+      proxy.ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+      await navTail
+      await editorState.lastEdit
+      ck(editorState.atDocumentEnd && await read() === map, 'down arrow leaves final diagram without changing Markdown')
+      type('下文')
+      await editorState.lastEdit
+      await doUndo()
+      ck(await read() === map, 'undo leaves saved diagram intact')
+      await activate(0)
+      await until('#content .diagram-zoom')
+      const bottom = editorState.v.nodeAt(0).getBoundingClientRect().bottom
+      document.querySelector('#scroller').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientY: bottom + 20 }))
+      for (let n = 0; n < 50 && editorState.activeBlock !== 1; n++) await wait(20)
+      await editorState.lastEdit
+      await wait(80)
+      ck(editorState.activeBlock === 1 && caretEl.getBoundingClientRect().top >=
+        editorState.v.nodeAt(0).getBoundingClientRect().bottom - 1, 'caret below saved mindmap', editorState.activeBlock)
+      type('继续')
+      await editorState.lastEdit
+      ck(await read() === map + '\n\n继续', 'continue below saved mindmap', await read())
+    }
+    // 通过真实布局命中的空白区域派发，覆盖短文滚动区、长文底部和分栏预览。
+    const clickEnd = async (options = {}) => {
+      const bounds = scroller.getBoundingClientRect()
+      const last = editorState.v.nodeAt(editorState.v.metaCount() - 1)
+      const clientY = Math.floor(bounds.bottom - 28)
+      const clientX = Math.floor(bounds.right - 68)
+      const target = document.elementFromPoint(clientX, clientY)
+      if (!target || (last && clientY <= last.getBoundingClientRect().bottom))
+        throw Error('no blank space below last block ' + target?.id)
+      const event = new MouseEvent('mousedown', { clientX, clientY, bubbles: true, cancelable: true, ...options })
+      target.dispatchEvent(event)
+      await wait(55)
+      return event.defaultPrevented
+    }
+    {
+      const map = diagrams.find(d => d.cmd === 'mermaid-mindmap').text
+      const image = '![图](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==)'
+      for (const [name, raw] of [
+        ['text', '第一行\n\n第二行😀'], ['single character', '字'], ['image', image],
+        ['table', '|甲|乙|\n|---|---|\n|1|2|'], ['code', '```js\nlet a = 1\n```'],
+        ['list', '- 甲\n- 乙'], ['heading', '# 最后一节'], ['quote', '> 引用'],
+        ['video', map + '\n\n哈哈\n\n的哇大\n\n的哇大\n\n的哇大'],
+      ]) {
+        await reset(raw)
+        if (name === 'video') await until('#content .diagram-zoom')
+        if (name === 'image') await until('#content .blk img')
+        const n = editorState.v.metaCount()
+        const rev = t.rev
+        const handled = await clickEnd()
+        await clickEnd()
+        const box = editorState.v.nodeAt(n - 1).getBoundingClientRect()
+        const caret = caretEl.getBoundingClientRect()
+        ck(handled && document.activeElement === proxy.ta && editorState.atDocumentEnd && caret.height > 0 &&
+          caret.top >= box.bottom - 1 && Math.abs(caret.left - box.left - 16) < 2 &&
+          t.rev === rev && await read() === raw, 'document end click twice ' + name, { caret, box, n })
+        type('继续输入')
+        await editorState.lastEdit
+        ck(await read() === raw + '\n\n继续输入' && editorState.activeBlock === n,
+          'document end input ' + name, await read())
+        await doUndo()
+        ck(await read() === raw, 'document end single undo ' + name, await read())
+      }
+      await reset('切换前')
+      await clickEnd()
+      await newDoc()
+      const other = tid()
+      await gotoTab(tab)
+      ck(editorState.atDocumentEnd && document.activeElement === proxy.ta, 'document end restored on tab switch')
+      type('切换后')
+      await editorState.lastEdit
+      ck(await read() === '切换前\n\n切换后' && await invoke('get_document_text', { tab: other }) === '',
+        'document end input belongs to restored tab', await read())
+      await closeTab(other)
+      await reset('保存前')
+      await activate(0, 3)
+      handleEnter(false)
+      await editorState.lastEdit
+      await clickEnd()
+      ck(await saveTab(t, false) && editorState.atDocumentEnd && !t.dirty,
+        'document end survives saving empty paragraph')
+      type('保存后')
+      await editorState.lastEdit
+      ck(await read() === '保存前\n\n保存后', 'document end typing after save', await read())
+      await reset('文末甲')
+      await clickEnd()
+      type('一')
+      type('二')
+      type('三')
+      await editorState.lastEdit
+      ck(await read() === '文末甲\n\n一二三', 'fast typing at document end', await read())
+      await reset('原稿\r\n')
+      await setViewMode('split')
+      await wait(100)
+      await clickEnd()
+      const input = proxy.ta
+      input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+      input.setRangeText('中文', input.selectionStart, input.selectionEnd, 'end')
+      input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '中文' }))
+      await editorState.lastEdit
+      ck(await read() === '原稿\r\n\r\n中文' && srcMode.value === '原稿\n\n中文',
+        'split IME and CRLF at document end', await read())
+      await setViewMode('wysiwyg')
+      await reset('正文\n\n')
+      await clickEnd()
+      const { replaceEditorText } = await import('/src/editor/clipboard.ts')
+      await replaceEditorText('粘贴')
+      ck(await read() === '正文\n\n粘贴', 'paste at document end reuses trailing lines', await read())
+      await reset('首段\n\n尾段')
+      const { setReadOnly } = await import('/src/editor/modes.ts')
+      await setReadOnly(true)
+      ck(!await clickEnd() && editorState.activeBlock === 0, 'read only document end ignores click')
+      await setReadOnly(false)
+      await wait(70)
+      ck(!await clickEnd({button: 2}) && !await clickEnd({shiftKey: true}) &&
+        editorState.activeBlock === 0 && await read() === '首段\n\n尾段', 'document end ignores right and shift clicks')
+      const long = Array.from({ length: 100 }, (_, i) => '段落' + i).join('\n\n')
+      await reset(long)
+      await editorState.v.scrollToBlock(99)
+      await wait(100)
+      scroller.scrollTop = scroller.scrollHeight
+      await wait(100)
+      await clickEnd()
+      ck(editorState.atDocumentEnd && caretEl.getBoundingClientRect().bottom <= scroller.getBoundingClientRect().bottom,
+        'scrollable document end shows next line')
+      type('新段')
+      await editorState.lastEdit
+      ck(await read() === long + '\n\n新段', 'long document end appends once')
+      await applyDocumentText(t, '')
+      await editorState.v.whenSettled()
+      proxy.ta.blur()
+      await clickEnd()
+      ck(document.activeElement === proxy.ta && await read() === '', 'empty document end restores input')
+      type('第一段')
+      await editorState.lastEdit
+      ck(await read() === '第一段', 'empty document end has no leading whitespace')
+    }
+    for (const name of ['临时改名', 'native']) {
+      if (name === 'native') document.querySelector('#tabs .cur .tab-main').dispatchEvent(new MouseEvent('dblclick'))
+      else {
+        document.querySelector('#icon-more').click()
+        document.querySelector('#more-menu [data-cmd="rename"]').click()
+      }
+      const field = await until('.modal-back input')
+      field.value = name
+      document.querySelector('.modal-back .confirm-action').click()
+      for (let i = 0; i < 60 && document.querySelector('#tabs .cur .tab-name').textContent !== name; i++) await wait(25)
+      ck(t.path.endsWith('/' + name + '.md') && document.querySelector('#tabs .cur .tab-name').textContent === name, 'rename updates path and tab ' + name, t.path)
     }
     await reset('/flow')
     await applySlashCommand('mermaid-flow', { start: 0, query: 'flow' })
@@ -1104,7 +1293,21 @@ export async function runWritingTests(testDocument, pagedDocument) {
     ck((await invoke('trash_restore', { id: discardedDraft.id })) === '', 'draft restore never returns a disk file')
     const detached = (await invoke('list_untitled_drafts')).find(d => d.key === 'untitled-restored-' + discardedDraft.id)
     ck(!!detached && !detached.path && detached.title === '丢弃验证', 'recovery is a separate untitled draft')
-    await invoke('delete_draft', { key: detached.key })
+    await invoke('trash_draft', { entry: detached })
+    trashPanel.get().show()
+    const purge = await until('#trash-panel .trash-actions .ghost')
+    purge.click()
+    const purgeConfirm = await until('.modal-back .confirm-action')
+    const bounds = purgeConfirm.getBoundingClientRect()
+    ck(document.elementFromPoint(bounds.left + 4, bounds.top + 4) === purgeConfirm, 'trash confirmation above trash panel')
+    escapePanel()
+    await wait(30)
+    ck(trashPanel.visible && !purge.disabled && (await invoke('trash_list')).some(e => e.name === '丢弃验证'), 'cancel preserves trash entry')
+    purge.click()
+    document.querySelector('.modal-back .confirm-action').click()
+    await until('#trash-panel .trash-empty')
+    ck(!(await invoke('trash_list')).length, 'permanent deletion refreshes trash')
+    trashPanel.get().close()
     await fillWelcomeRecent()
     await closeTab(tid())
     await gotoTab(tab)
@@ -1315,7 +1518,12 @@ export async function runWritingTests(testDocument, pagedDocument) {
       sandbox.querySelector('.md-mermaid-error')?.innerText,
     )
     sandbox.remove()
-    await reset()
+    await reset(seed.slice(0, seed.lastIndexOf('\n\n')))
+    if (!(await saveTab(t, false))) throw Error('save before tail click failed')
+    await clickEnd()
+    ck(!t.dirty && editorState.atDocumentEnd, 'clean document end click does not dirty the file')
+    type('最后段')
+    await editorState.lastEdit
     if (cur() !== t || t.path !== testDocument) throw Error('test document changed')
     if (!(await saveTab(t, false))) throw Error('save failed')
     await closeTab(tab)

@@ -1,31 +1,71 @@
 import { blockMeta } from './block-source'
 import { readOnly } from './modes'
-import { tid, docState, tabs } from '../documents/session'
-import { editorState, enqueueTabEdit } from './session'
+import { cur, tid } from '../documents/session'
+import { editorState, selection } from './session'
 import { invoke } from '@tauri-apps/api/core'
 import { planBlockMove } from '../block-move'
 import type { EditOut, OutlineItem } from '../app/types'
-import { applyEdit } from './patch'
-import { syncSourceView } from './source'
 import { jumpTo } from './search'
+import { queueCaretEdit } from './replace-selection'
+import { clearSpan } from './actions'
+import { proxy } from './instance'
+import { KIND } from '../virtual'
+import { renderStats, reportFailure } from '../app/status'
+import { objectChange, type ObjectAction } from './object-edit'
+import { changeSelectionBlock, type SelectionBlock } from './selection-block'
 
-export async function moveBlock(from: number, to: number): Promise<void> {
-  if (readOnly || from === to) return
-  const tab = tid()
-  editorState.lastEdit = enqueueTabEdit(tab, async () => {
-    // 一次 edit 完成重排：undo 一步恢复原样，不会重复/丢块；块起点以 queue 执行时为准。
-    const n = tab === docState.curId ? editorState.v.metaCount() : (tabs.find((x) => x.id === tab)?.blocks.length ?? 0)
-    if (from < 0 || to < 0 || from >= n || to >= n) return
+export type BlockAction = 'move' | ObjectAction | SelectionBlock
+
+/** 拖动、菜单和键盘都经同一笔历史记录。连续输入在移动后的光标处接续。 */
+export async function moveBlock(from: number, to: number, action: BlockAction = 'move'): Promise<void> {
+  const owner = cur()
+  if (!owner || (from === to && action === 'move')) return
+  const tab = owner.id
+  const { path, rev } = owner
+  const visit = editorState.historyVisit
+  const valid = () => cur() === owner && owner.path === path && owner.rev === rev &&
+    editorState.historyVisit === visit && editorState.viewMode !== 'source' &&
+    !readOnly && !editorState.srcComposing && !proxy.ime.isComposing
+  if (!valid()) return
+  const caret = !editorState.wholeDoc && editorState.activeBlock === from ? editorState.caretRaw : null
+  clearSpan()
+  selection.dragSeq++
+  proxy.ta.focus({ preventScroll: true })
+  queueCaretEdit(tab, async () => {
+    if (!valid()) return
+    const n = editorState.v.metaCount()
+    const meta = blockMeta(tab, from)
+    if (!meta || meta.front_matter || to < 0 || to >= n || blockMeta(tab, to)?.front_matter) return
     const text = await invoke<string>('get_document_text', { tab })
-    const starts = Array.from({ length: n }, (_, i) => blockMeta(tab, i)?.u16_start ?? 0)
-    const plan = planBlockMove(text, starts, from, to)
-    if (!plan || plan.text === text.slice(plan.start, plan.end)) return
-    const out = await invoke<EditOut>('edit', { tab, start: plan.start, end: plan.end, text: plan.text })
-    applyEdit(out, false, tab)
-    await syncSourceView(tab)
-    if (tab === docState.curId && to < editorState.v.metaCount()) await jumpTo(to, editorState.v.metaAt(to)!.u16_start)
+    if (!valid()) return
+    const first = meta.u16_start
+    const next = blockMeta(tab, from + 1)?.u16_start
+    let plan: { start: number; end: number; text: string; placeholder?: boolean } | null
+    if (action === 'move') {
+      const starts = Array.from({ length: n }, (_, i) => blockMeta(tab, i)!.u16_start)
+      plan = planBlockMove(text, starts, from, to, { kind: meta.kind, raw: caret })
+    } else if (action === 'before' || action === 'after' || action === 'delete' || action === 'duplicate') {
+      plan = objectChange(text, first, next, { kind: 'block' }, action)
+    } else {
+      const target = text.slice(first, next).replace(/(?:\r?\n[ \t]*)+$/, '')
+      const change = changeSelectionBlock(target, meta.kind, 0, target.length, action)
+      plan = change && { start: first + change.start, end: first + change.end, text: change.text }
+    }
+    if (!plan) {
+      renderStats('无法确定完整段落范围，已保留原文')
+      return
+    }
+    if (plan.text === text.slice(plan.start, plan.end)) return
+    const out = await invoke<EditOut>('edit', { tab, ...plan, merge: false })
+    if (plan.placeholder) {
+      const point = plan.start + plan.text.indexOf('\u200b')
+      const at = out.meta.findIndex(m => m.kind === KIND.PARAGRAPH && m.u16_start === point)
+      if (at >= 0) Object.assign(out, { caret_block: out.win_from + at, caret_block_u16: point,
+        caret_source: '\u200b', caret_u16: 1, replacePlaceholder: true })
+    }
+    return out
   })
-  await editorState.lastEdit
+  await editorState.lastEdit?.catch(error => reportFailure('段落操作失败 · ' + String(error)))
 }
 
 export function wireLinkHints(el: HTMLElement): void {
@@ -40,17 +80,17 @@ export function wireBlockGrip(el: HTMLElement, index: number): void {
   const grip = document.createElement('button')
   grip.type = 'button'
   grip.className = 'blk-grip'
-  grip.draggable = true
-  grip.title = '拖动调整这段的顺序'
-  grip.setAttribute('aria-label', '拖动调整这段的顺序')
+  grip.draggable = false
+  grip.title = '点击打开段落菜单，拖动调整顺序'
+  grip.setAttribute('aria-label', '段落操作，拖动调整顺序')
+  grip.setAttribute('aria-haspopup', 'menu')
   grip.tabIndex = -1
   grip.textContent = '⋮⋮'
-  grip.addEventListener('dragstart', (e) => {
-    // spliceBlocks 只平移 .blk 的 data-index，不重绑闭包：拖拽时现读，避免搬错块。
+  // 虚拟滚动会平移 index，每次操作时再核对目标，不能使用旧索引。
+  grip.onpointerdown = e => {
     const live = (el.closest('.blk') as HTMLElement | null)?.dataset.index ?? String(index)
-    e.dataTransfer?.setData('application/x-mo-block', live)
-    if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
-  })
+    if (editorState.v.nodeAt(Number(live)) !== el) e.stopPropagation()
+  }
   el.appendChild(grip)
 }
 

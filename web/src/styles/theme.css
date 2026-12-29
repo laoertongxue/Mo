@@ -65,6 +65,7 @@ html[data-sidebar='0'] #sidebar { display: none !important; }
 .tree-note .tree-label > span { display: block; overflow: hidden; text-overflow: ellipsis; }
 .tree-note .tree-label .tree-path { display: none; direction: rtl; text-align: left; font-size: 12px; font-weight: 400; color: var(--fg-dim); }
 /* 重名时允许完整相对路径换行，避免截去唯一不同的祖先目录。 */
+.tree-note.has-heading .tree-label .tree-path { display: block; }
 .tree-note.duplicate .tree-label .tree-path { display: block; direction: ltr; white-space: normal; overflow-wrap: anywhere; }
 .tree-note.duplicate .tree-ico, .tree-note.duplicate .tree-star { align-self: flex-start; margin-top: 3px; }
 #lib-tree .tree-note:focus-visible .tree-label > span { display: block; white-space: normal; overflow-wrap: anywhere; direction: ltr; }

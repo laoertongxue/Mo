@@ -176,7 +176,8 @@ async function main() {
   const fmGate = new Promise((r) => { releaseFm = r })
   const fmSeed = [
     { kind: KIND.CODE, lines: 5, chars: 47, est_chars: 43, front_matter: true, u16_start: 0, start_line: 1 },
-    ...Array.from({ length: 12 }, (_, i) => ({ kind: KIND.PARAGRAPH, lines: 1, chars: 14, est_chars: 14, u16_start: 100 + i * 30, start_line: i + 2 })),
+    // 34px 的新段高下仍须能滚过展开的文件头，不能把滚动距离夹在 195px 以内。
+    ...Array.from({ length: 28 }, (_, i) => ({ kind: KIND.PARAGRAPH, lines: 1, chars: 14, est_chars: 14, u16_start: 100 + i * 30, start_line: i + 2 })),
   ]
   let fmOpenState = false
   const vFm = new Virtualizer(scroller, spacer, content, async (from, count) => {
@@ -228,7 +229,8 @@ async function main() {
   // ---- round-4：标定重试（首屏只有短段 → 靠近文首出现更长段落时允许再标一次） ----
   scroller.scrollTop = 0
   content.innerHTML = ''
-  const shortN = 46
+  // 短段至少盖住首屏和 1500px 预挂载区。滚动 900px 才看到足够的英文样本。
+  const shortN = Math.ceil((scroller.clientHeight + 1500) / 34) + 2
   const calMetas = [
     ...Array.from({ length: shortN }, (_, i) => ({ kind: KIND.PARAGRAPH, lines: 1, chars: 12, est_chars: 12, u16_start: i * 40, start_line: i * 2 + 1 })),
     ...Array.from({ length: 6 }, (_, i) => ({ kind: KIND.PARAGRAPH, lines: 1, chars: 420, est_chars: 420, u16_start: 5000 + i * 500, start_line: 100 + i * 2 })),
@@ -262,7 +264,7 @@ async function main() {
   vCal.resetDrift()
   await vCal.scrollTo(900)
   await settle(vCal, 220)
-  ok('calibration: long English paragraphs near top trigger one re-calibration', vCal.calibratedCharsPerLine() > 60 && vCal.calibratedCharsPerLine() <= 90.2, `cpl=${vCal.calibratedCharsPerLine().toFixed(2)}`)
+  ok('calibration: long English paragraphs near top trigger one re-calibration', vCal.calibratedCharsPerLine() > calInitial * 1.45 && vCal.calibratedCharsPerLine() <= calInitial * 2, `cpl=${vCal.calibratedCharsPerLine().toFixed(2)}`)
   ok('calibration re-run near top does not jump visible content', vCal.driftPx() <= 2, `drift=${vCal.driftPx().toFixed(1)}px ${vCal.driftDetail()}`)
   vCal.setBlocks([])
 

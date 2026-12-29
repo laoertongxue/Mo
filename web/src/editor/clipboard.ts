@@ -1,4 +1,7 @@
+import { copyCellRange, clearCopiedCells } from './table-input'
+import { standaloneImage } from './image-layout'
 import { insertImage } from './actions'
+import { queueTyping, typingState } from './typing'
 import { selection, editorState, enqueueTabEdit } from './session'
 import { eolOf, blockMeta } from './block-source'
 import { proxy } from './instance'
@@ -31,7 +34,7 @@ async function writeClipboardText(text: string, done: string): Promise<void> {
   }
 }
 
-async function writeClipboardRich(plain: string, html: string, done: string): Promise<void> {
+async function writeClipboardRich(plain: string, html: string, done: string): Promise<boolean> {
   const text = stripPlaceholderZwsp(plain)
   const markup = stripPlaceholderZwsp(html)
   try {
@@ -42,13 +45,17 @@ async function writeClipboardRich(plain: string, html: string, done: string): Pr
       }),
     ])
     renderStats(done)
+    return true
   } catch (e) {
-    if (legacyCopy(text)) renderStats(done)
-    else
-      reportFailure(`复制失败：${String(e)}`, {
-        label: '再试一次',
-        run: () => void writeClipboardRich(text, markup, done),
-      })
+    if (legacyCopy(text)) {
+      renderStats(done)
+      return true
+    }
+    reportFailure(`复制失败：${String(e)}`, {
+      label: '再试一次',
+      run: () => void writeClipboardRich(text, markup, done),
+    })
+    return false
   }
 }
 
@@ -127,6 +134,8 @@ export async function gatherCopy(): Promise<Copied> {
     const slice = stripPlaceholderZwsp(a === b ? srcMode.value : srcMode.value.slice(Math.min(a, b), Math.max(a, b)))
     return { plain: slice, html: `<pre>${escapeHtml(slice)}</pre>`, markdown: slice }
   }
+  const cells = copyCellRange()
+  if (cells) return cells
   const ord = spanOrdered(selection.spanSel)
   if (ord && !(ord.b0 === ord.b1 && ord.r0 === ord.r1)) return gatherSpan(ord)
   if (editorState.wholeDoc) {
@@ -200,6 +209,11 @@ export async function copyHtml(): Promise<void> {
 }
 
 export async function cutSelection(): Promise<void> {
+  const cells = copyCellRange()
+  if (cells) {
+    if (await writeClipboardRich(cells.plain, cells.html, '已复制所选单元格')) clearCopiedCells(cells.range)
+    return
+  }
   if (!hasEditorSelection()) return
   await copyRendered()
   await replaceEditorText('')
@@ -228,6 +242,13 @@ export async function replaceEditorText(text: string): Promise<void> {
       applyEdit(out, false, tab)
       await syncSourceView(tab)
     })
+    await editorState.lastEdit
+    return
+  }
+  if (editorState.atDocumentEnd || typingState.inputRun?.start === -1 ||
+      (!editorState.wholeDoc && proxy.ta.selectionStart === proxy.ta.selectionEnd && standaloneImage(editorState.activeRaw))) {
+    proxy.ta.setRangeText(text, proxy.ta.selectionStart, proxy.ta.selectionEnd, 'end')
+    queueTyping(proxy.ta.value, performance.now(), 'paste', proxy.ta.selectionEnd)
     await editorState.lastEdit
     return
   }
