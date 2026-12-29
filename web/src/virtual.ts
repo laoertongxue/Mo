@@ -1136,6 +1136,11 @@ export class Virtualizer {
       this.applyMeasured(measured, added.map((a) => a.i))
       // 前端渲染完（KaTeX / mermaid）高度会变 → 重新量一次
       for (const { i, el } of added) this.onMount?.(el, i)
+      // 首批文字在不同字体下可能比估算多折行或少折行。实测后重新核对
+      // 像素范围，及时回收多出的块或补齐缺口，不等用户再滚动一次。
+      const y = this.scroller.scrollTop
+      if (gen === this.gen && (this.indexAt(y) !== first ||
+          this.indexAt(y + this.scroller.clientHeight + this.overscan) !== last)) this.update()
     }
     this.checkSettled()
   }

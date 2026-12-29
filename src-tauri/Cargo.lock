@@ -2348,7 +2348,7 @@ dependencies = [
 
 [[package]]
 name = "mo"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "cc",
  "chrono",

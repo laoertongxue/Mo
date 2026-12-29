@@ -1,6 +1,6 @@
 [package]
 name = "mo"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2021"
 description = "Local-first Markdown editor for Chinese writing with block editing, adjustable page width, reading and caret restoration, and PDF, Word, HTML and PNG export"
 license = "MIT"

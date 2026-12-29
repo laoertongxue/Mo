@@ -4,9 +4,9 @@
 
 墨是一款为中文写作设计的开源 Markdown 编辑器，适用于 macOS、Windows 和 Linux。直接打开本地 `.md` 文件，写文章、排图表、整理笔记。关掉文稿再打开，墨会记住你读到的段落和上次落笔的位置。
 
-[下载 v0.6.0 正式版](https://github.com/laoertongxue/Mo/releases/tag/v0.6.0) · [这次更新了什么](docs/releases/v0.6.0.md) · [使用指南](docs/guide.md) · [体验文稿](docs/写作体验试用稿.md) · [反馈问题](https://github.com/laoertongxue/Mo/issues)
+[下载 v0.6.1 正式版](https://github.com/laoertongxue/Mo/releases/tag/v0.6.1) · [这次更新了什么](docs/releases/v0.6.1.md) · [使用指南](docs/guide.md) · [体验文稿](docs/写作体验试用稿.md) · [反馈问题](https://github.com/laoertongxue/Mo/issues)
 
-[![墨 0.6.0 写作窗口，正文、表格和待办清单](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@8fb9a24d7f918d29d39ca6a3a3fac98523fcfdef/docs/screenshot.png)](docs/screenshot.png)
+[![墨 0.6.1 写作窗口，正文、表格和待办清单](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@8fb9a24d7f918d29d39ca6a3a3fac98523fcfdef/docs/screenshot.png)](docs/screenshot.png)
 
 ## 写到哪里，下次就从哪里继续
 
@@ -33,7 +33,7 @@
 
 ## 从一篇文章开始
 
-下载[写作体验试用稿](https://raw.githubusercontent.com/laoertongxue/Mo/v0.6.0/docs/写作体验试用稿.md)，在墨中打开副本。试试写下第一段、整理排版，再把文章导出给朋友。
+下载[写作体验试用稿](https://raw.githubusercontent.com/laoertongxue/Mo/v0.6.1/docs/写作体验试用稿.md)，在墨中打开副本。试试写下第一段、整理排版，再把文章导出给朋友。
 
 - **写作**　初次打开普通文稿时，正文居中，顶部保留一行常用工具。输入 `/` 选择表格、公式或 Mermaid 图表。需要查找章节时展开大纲。
 - **改稿**　把网址粘贴到选中文字上可生成链接。插入脚注后，一次撤销可以同时移除正文编号和文末定义。在表格中框选多格即可复制或清空。要改单格内容，先点击目标格。
@@ -75,13 +75,13 @@
 
 ## 下载与安装
 
-| 平台 | v0.6.0 安装包 |
+| 平台 | v0.6.1 安装包 |
 | --- | --- |
-| macOS | [Apple Silicon](https://github.com/laoertongxue/Mo/releases/download/v0.6.0/Mo_0.6.0_macOS_aarch64.dmg) · [Intel](https://github.com/laoertongxue/Mo/releases/download/v0.6.0/Mo_0.6.0_macOS_x64.dmg) |
-| Windows x64 | [EXE 自定义安装](https://github.com/laoertongxue/Mo/releases/download/v0.6.0/Mo_0.6.0_x64-setup.exe) · [MSI](https://github.com/laoertongxue/Mo/releases/download/v0.6.0/Mo_0.6.0_x64.msi) |
-| Linux amd64 | [Debian / Ubuntu](https://github.com/laoertongxue/Mo/releases/download/v0.6.0/Mo_0.6.0_amd64.deb) · [AppImage](https://github.com/laoertongxue/Mo/releases/download/v0.6.0/Mo_0.6.0_amd64.AppImage) |
+| macOS | [Apple Silicon](https://github.com/laoertongxue/Mo/releases/download/v0.6.1/Mo_0.6.1_macOS_aarch64.dmg) · [Intel](https://github.com/laoertongxue/Mo/releases/download/v0.6.1/Mo_0.6.1_macOS_x64.dmg) |
+| Windows x64 | [EXE 自定义安装](https://github.com/laoertongxue/Mo/releases/download/v0.6.1/Mo_0.6.1_x64-setup.exe) · [MSI](https://github.com/laoertongxue/Mo/releases/download/v0.6.1/Mo_0.6.1_x64.msi) |
+| Linux amd64 | [Debian / Ubuntu](https://github.com/laoertongxue/Mo/releases/download/v0.6.1/Mo_0.6.1_amd64.deb) · [AppImage](https://github.com/laoertongxue/Mo/releases/download/v0.6.1/Mo_0.6.1_amd64.AppImage) |
 
-升级前，请先保存文稿并退出旧版。新旧版本共用本机数据位置。macOS 安装包未通过 Apple 公证，首次打开可能受到系统限制。请核对[发布说明与签名状态](https://github.com/laoertongxue/Mo/releases/tag/v0.6.0)和 [SHA-256 校验清单](https://github.com/laoertongxue/Mo/releases/download/v0.6.0/SHA256SUMS.txt)。
+升级前，请先保存文稿并退出旧版。新旧版本共用本机数据位置。macOS 安装包未通过 Apple 公证，首次打开可能受到系统限制。请核对[发布说明与签名状态](https://github.com/laoertongxue/Mo/releases/tag/v0.6.1)和 [SHA-256 校验清单](https://github.com/laoertongxue/Mo/releases/download/v0.6.1/SHA256SUMS.txt)。
 
 ## 本地数据与长文
 
@@ -91,7 +91,7 @@
 
 ## 版本记录
 
-**[v0.6.0 正式版](docs/releases/v0.6.0.md)**　重开文稿恢复阅读位置和光标，新增页宽切换、段落菜单、图片拖动与表格行列操作。修复查找后误写、连续输入撤销残留和粗体合段时标记外露。
+**[v0.6.1 正式版](docs/releases/v0.6.1.md)**　重开文稿恢复阅读位置和光标，新增页宽切换、段落菜单、图片拖动与表格行列操作。修复查找后误写、连续输入撤销残留和粗体合段时标记外露。
 
 以下为历史记录。
 

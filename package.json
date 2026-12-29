@@ -1,6 +1,6 @@
 {
   "name": "mo",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Mo is a local-first Markdown editor for Chinese writing. Edit paragraphs, lists, images and tables in place, resume where you left off and export to PDF, Word, HTML or PNG.",
   "private": true,
   "type": "module",
