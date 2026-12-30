@@ -794,14 +794,16 @@ mod tests {
     #[test]
     fn 保存保护以磁盘基线校验历史并拒绝覆盖晚到的外部修改() {
         use super::super::{history, settings};
-        // macOS 的 TMPDIR 可能通过 /var 指向 /private/var，历史记录与打开会话使用同一路径键。
-        let dir = settings::use_test_data_dir("save-protection").canonicalize().unwrap();
+        let dir = settings::use_test_data_dir("save-protection");
         let path = dir.join("校验.md");
-        let file = path.to_str().unwrap();
         let original = ("甲😀乙".repeat(40) + "\r\n\r\n").repeat(25000);
         let changed = original.replacen('甲', "丙", 1);
         std::fs::write(&path, &original).unwrap();
-        let mut doc = DocSession::open_indexed(file).unwrap().0;
+        // 历史查询沿用打开时的授权键，兼容 macOS 的目录别名和 Windows 的扩展路径前缀。
+        let key = canonical_key(path.to_str().unwrap()).unwrap();
+        let file = key.as_str();
+        let mut doc = DocSession::open_indexed(path.to_str().unwrap()).unwrap().0;
+        assert_eq!(doc.path, file);
         doc.editor.edit(1, 1, "修订");
         let save = doc.prepare_save().unwrap();
         std::fs::write(&path, &changed).unwrap();

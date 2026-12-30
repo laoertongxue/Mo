@@ -1,5 +1,8 @@
 //! 另存时跟随文稿的本地图片。保持 Markdown 原字节和撤销栈不变。
-use super::{files::DocSession, media};
+use super::{
+    files::{strip_verbatim, DocSession},
+    media,
+};
 use quick_xml::{events::Event, Reader};
 use std::collections::BTreeSet;
 use std::fs;
@@ -94,6 +97,9 @@ pub fn save(doc: &mut DocSession, path: &str) -> Result<bool, CopyError> {
     if doc.path.is_empty() || Path::new(&doc.path).parent() == Some(base) {
         return Ok(doc.save_as(path)?);
     }
+    // Windows 的授权路径通常不含扩展前缀，canonicalize 返回的子目录却带前缀。
+    // 两侧沿用会话路径格式，仍按路径组件核对原授权目录，不跟随它的新指向。
+    let base_key = PathBuf::from(strip_verbatim(base));
     let mut copies = Copies::default();
     let mut seen = BTreeSet::new();
     for src in sources(doc)? {
@@ -133,7 +139,9 @@ pub fn save(doc: &mut DocSession, path: &str) -> Result<bool, CopyError> {
                     Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
                     Err(e) => return Err(e.into()),
                 }
-                if !fs::symlink_metadata(&dir)?.is_dir() || !dir.canonicalize()?.starts_with(base) {
+                if !fs::symlink_metadata(&dir)?.is_dir()
+                    || !Path::new(&strip_verbatim(&dir.canonicalize()?)).starts_with(&base_key)
+                {
                     return Err(format!("无法安全复制图片到 {}", dir.display()).into());
                 }
             }
@@ -184,12 +192,15 @@ mod tests {
         fs::write(src.join("img.png"), b"second").unwrap();
         fs::write(dest.join("img.png"), b"other").unwrap();
         let mut doc = DocSession::open(orig.to_str().unwrap()).unwrap();
-        let path = dst.to_str().unwrap();
+        let before = doc.path.clone();
+        // 采用与原生另存对话框授权后相同的路径格式。
+        let target = crate::app::files::canonical_key(dst.to_str().unwrap()).unwrap();
+        let path = target.as_str();
         let first = save(&mut doc, path);
         assert!(matches!(first, Err(CopyError::Conflict(_))), "{first:?}");
         assert!(!dst.exists() && !dest.join("附件/红 蓝.png").exists());
         assert_eq!(fs::read(dest.join("img.png")).unwrap(), b"other");
-        assert_eq!(doc.path, orig.to_str().unwrap());
+        assert_eq!(doc.path, before);
         fs::remove_file(dest.join("img.png")).unwrap();
         save(&mut doc, path).unwrap();
         assert_eq!(fs::read_to_string(&dst).unwrap(), md);
