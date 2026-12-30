@@ -51,7 +51,8 @@ function loadPrefs(): SettingsPrefs {
     mode: showSidebar ? 'detailed' : 'minimal',
     colWidth: columnWidths.includes(col) ? col : defaultMeasure,
     spellcheck: read(PREF.spell) === '1',
-    autoUpload: read(PREF.upload) !== '0',
+    autoUpload: read(PREF.upload) === '1',
+    networkImages: read('md-network-images') === 'always' ? 'always' : read('md-network-images') === 'never' ? 'never' : 'ask',
     showOutline: legacyOutline || outlineRaw === '1',
     showSidebar,
     sidebarTab: tab === 'search' || tab === 'files' || tab === 'backlinks' ? tab : 'files',
@@ -76,6 +77,7 @@ export function savePrefs(): void {
     localStorage.setItem(PREF.mode, configState.prefs.showSidebar ? 'detailed' : 'minimal')
     localStorage.setItem(PREF.col, String(configState.prefs.colWidth))
     localStorage.setItem(PREF.spell, configState.prefs.spellcheck ? '1' : '0')
+    localStorage.setItem('md-network-images', configState.prefs.networkImages ?? 'ask')
     localStorage.setItem(PREF.upload, configState.prefs.autoUpload ? '1' : '0')
     localStorage.setItem(PREF.outlineOpen, configState.prefs.showOutline ? '1' : '0')
     localStorage.setItem(PREF.sidebar, configState.prefs.showSidebar ? '1' : '0')

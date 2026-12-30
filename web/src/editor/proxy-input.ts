@@ -1,3 +1,4 @@
+import { cur } from '../documents/session'
 import { selection, editorState, editInflight } from './session'
 import { installProxy, proxy } from './instance'
 import { diff, normToRaw, normalizeSource, rawToNorm } from '../proxy'
@@ -100,6 +101,10 @@ export function wireProxy() {
           const end = afterGrapheme(value, b)
           if (a !== start || b !== end) ta.setSelectionRange(start, end, selectionDirection)
         }
+      }
+      if (editorState.wholeDoc && (cur()?.wholeExtent !== undefined || editorState.activeNorm.length >= 1024 * 1024)) {
+        editorState.caretRaw = ta.selectionDirection === 'backward' ? 0 : cur()?.wholeExtent ?? editorState.activeRaw.length
+        return
       }
       const caret = ta.selectionDirection === 'backward' ? ta.selectionStart : ta.selectionEnd
       editorState.caretRaw = normToRaw(editorState.activeRaw, caret)

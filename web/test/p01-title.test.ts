@@ -16,7 +16,7 @@ const source = stripTypeScriptTypes([
 ].join('\n'))
 
 function setup(path = '') {
-  const t: any = { id: '1', path, dirty: false, rev: 0, savedAt: 0 }
+  const t: any = { id: '1', blocks: [], path, dirty: false, rev: 0, savedAt: 0 }
   const noop = () => {}
   let field: any
   const tab = { prepend: el => { field = el }, scrollIntoView: noop, querySelector: () => field }
@@ -29,9 +29,10 @@ function setup(path = '') {
       focus: noop, setAttribute: noop, setSelectionRange: noop, remove: () => { field = null },
       setCustomValidity(message) { this.error = message }, reportValidity() { return !this.error },
     }) },
+    writeDraft: async t => events.push('保护 ' + (t.draftTitle || '未命名')),
     updateTitle: noop, updateCrumb: noop, renderTabBar: noop, rememberReading: noop, readingViews: {},
     armSaveCadence: noop, rememberRecent: noop, refreshLibrary: noop, renderStats: noop,
-    rememberPosition: noop, forgetPosition: noop,
+    splitInputBurst: noop, rememberPosition: noop, forgetPosition: noop,
     invoke: async cmd => { throw Error('Unexpected ' + cmd) },
     updateDirtyUI: () => events.push(ctx.saveFeedback(t, ctx.protectedAt, ctx.failed, false)),
     documentAlert: (_t, _kind, _msg, retry) => { ctx.failed = true; ctx.retry = retry },
@@ -90,7 +91,7 @@ test('标题组字、无效路径、回车、取消和跳过均不产生正文�
   key('Enter')
   await skip
   assert.equal(title.documentName(t), '未命名')
-  assert.deepEqual([t.dirty, t.rev, events], [false, 0, ['focus', 'focus', 'focus']])
+  assert.deepEqual([t.dirty, t.rev, events], [true, 2, ['focus', '保护 今日小记', 'focus', 'focus', '保护 未命名']])
 })
 
 test('已有文件失焦不改名，回车只调用文件重命名', async () => {

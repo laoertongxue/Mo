@@ -1,3 +1,4 @@
+import { readBlockWindow, absoluteChange } from './block-window'
 import { clearSpan } from './actions'
 import { selection, editorState, enqueueTabEdit, editTail } from './session'
 import { blockMeta } from './block-source'
@@ -11,7 +12,7 @@ import { spanOrdered } from '../editor-context'
 import { editingSource } from './focus'
 import { tid, docState } from '../documents/session'
 import { srcMode } from '../app/dom'
-import { commitSource, syncSourceView } from './source'
+import { commitSource, syncSourceView, queuePageInput, replaceSourceRange } from './source'
 import { typingState, queueTyping } from './typing'
 import { KIND } from '../virtual'
 import { renderStats } from '../app/status'
@@ -72,6 +73,18 @@ export async function runInline(cmd: InlineCommand): Promise<void> {
   clearSpan()
   if (editingSource()) {
     const tab = tid()
+    const pages = srcMode.pages
+    if (pages?.clipped && pages.page) {
+      const range = pages.selection()
+      const current = pages.page
+      const selected = await pages.read(range.start, range.end)
+      if (current !== pages.page || tab !== tid()) return
+      const result = applyInline(selected, 0, selected.length, cmd)
+      const after = {start:range.start+result.selStart,end:range.start+result.selEnd,direction:range.direction}
+      if (result.selectionOnly) return pages.select(after.start, after.end)
+      const updated = selected.slice(0,result.start)+result.text+selected.slice(result.end)
+      return replaceSourceRange(range, updated, after)
+    }
     const norm = srcMode.value
     const a = srcMode.selectionStart ?? 0
     const b = srcMode.selectionEnd ?? a
@@ -83,7 +96,8 @@ export async function runInline(cmd: InlineCommand): Promise<void> {
     srcMode.setRangeText(r.text, r.start, r.end, 'end')
     srcMode.setSelectionRange(r.selStart, r.selEnd)
     const value = srcMode.value
-    editorState.lastEdit = enqueueTabEdit(tab, () => commitSource(tab, value, 'paste'))
+    if (!queuePageInput(value, 'paste', srcMode.selectionStart))
+      editorState.lastEdit = enqueueTabEdit(tab, () => commitSource(tab, value, 'paste'))
     await editorState.lastEdit
     return
   }
@@ -181,12 +195,12 @@ async function runInlineSpan(
     }
   }
   editorState.lastEdit = enqueueTabEdit(tab, async () => {
-    const raw = await invoke<string>('get_document_text', { tab })
+    const {text:raw, origin, starts} = await readBlockWindow(tab, i => blockMeta(tab,i), ord.b0, ord.b1)
     if (docState.curId !== tab) return
     const changes: TextChange[] = []
     for (let i = ord.b0; i <= ord.b1; i++) {
-      const start = blockMeta(tab, i)!.u16_start
-      const next = blockMeta(tab, i + 1)?.u16_start ?? raw.length
+      const start = starts[i - ord.b0]
+      const next = starts[i - ord.b0 + 1] ?? raw.length
       const src = raw.slice(start, next).replace(/[\r\n]+$/, '')
       const a = i === ord.b0 ? ord.r0 : 0
       const b = i === ord.b1 ? ord.r1 : src.length
@@ -197,8 +211,9 @@ async function runInlineSpan(
       if (!r) return renderStats('选区含有不能转换的块')
       if (!r.selectionOnly) changes.push({ start: start + r.start, end: start + r.end, text: r.text })
     }
-    const change = combineChanges(raw, changes)
-    if (!change) return
+    const local = combineChanges(raw, changes)
+    if (!local) return
+    const change = absoluteChange(local,origin)
     if (typeof cmd === 'object') clearSpan()
     const out = await invoke<EditOut>('edit', { tab, ...change })
     applyEdit(out, false, tab)

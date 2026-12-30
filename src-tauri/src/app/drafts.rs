@@ -73,7 +73,34 @@ pub fn write_draft(key: &str, path: &str, title: &str, text: &str) -> Result<(),
     write_unlocked(key, path, title, text)
 }
 
+pub(crate) fn write_snapshot(
+    key: &str,
+    path: &str,
+    title: &str,
+    body: &super::files::SaveBody,
+) -> Result<(), String> {
+    let _guard = crate::lock(&CHANGES);
+    store_unlocked(key, path, title, |target| {
+        super::atomic::atomic_write_with_commit(
+            target,
+            |f| body.write_draft(f),
+            |(), replace| replace(),
+        )
+    })
+}
+
 fn write_unlocked(key: &str, path: &str, title: &str, text: &str) -> Result<(), String> {
+    store_unlocked(key, path, title, |target| {
+        atomic_write(target, text.as_bytes())
+    })
+}
+
+fn store_unlocked(
+    key: &str,
+    path: &str,
+    title: &str,
+    write: impl FnOnce(&std::path::Path) -> Result<(), String>,
+) -> Result<(), String> {
     let key = safe_key(key)?;
     let dir = drafts_root();
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建草稿目录失败：{e}"))?;
@@ -92,7 +119,7 @@ fn write_unlocked(key: &str, path: &str, title: &str, text: &str) -> Result<(), 
     };
     let json = serde_json::to_string(&meta).map_err(|e| e.to_string())?;
     // 先写正文再写 meta：两步之间崩溃时旧 meta 不会把旧正文伪装成最新草稿。
-    atomic_write(&dir.join(format!("{key}.md")), text.as_bytes())?;
+    write(&dir.join(format!("{key}.md")))?;
     atomic_write(&dir.join(format!("{key}.json")), json.as_bytes())?;
     Ok(())
 }

@@ -1,5 +1,5 @@
 import type { ParagraphEnd } from '../app/types'
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from './document-channel.ts'
 import { docState, tid, tabs } from '../documents/session'
 import { editorState } from './session'
 import { type BlockMeta, readU16 } from '../virtual'

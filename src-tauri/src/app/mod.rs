@@ -1,3 +1,4 @@
+pub mod attachments;
 pub mod atomic;
 pub mod docx;
 pub mod drafts;
@@ -13,3 +14,6 @@ pub mod secrets;
 pub mod settings;
 pub mod spell;
 pub mod trash;
+
+#[cfg(test)]
+mod roundtrip_tests;

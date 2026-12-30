@@ -11,6 +11,7 @@ import {
   isTable,
   isHtmlTable,
   tableAlign,
+  sizeTableColumns, addsWidthComment,
   tableAddRow,
   tableCellStartAtIndex,
   tableRowCount,
@@ -194,6 +195,16 @@ export function showEditorContextMenu(x: number, y: number, target: HTMLElement)
           label: '上方加一行',
           onPick: () => void mutateBlock(index, (src) => insertTableRow(src, clickedRow, tableIndex),
             (next) => tableCellStart(next, clickedRow, 0, tableIndex)),
+        })
+        tableItems.push({
+          label: '列宽',
+          children: ['按内容分配', '恢复等宽'].map((label, i) => ({
+            label,
+            onPick: () => void mutateBlock(index, src => ({
+              text: sizeTableColumns(src, tableIndex, table.clientWidth, i === 1),
+              notice: !i && addsWidthComment(src, tableIndex) ? 'columns' : undefined,
+            }), next => tableCellStart(next, Math.max(0, clickedRow), Math.max(0, clickedCol), tableIndex), tab, table),
+          })),
         })
         tableItems.push({
           label: '整表对齐',

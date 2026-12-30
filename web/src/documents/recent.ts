@@ -1,17 +1,19 @@
 import { askInApp } from '../ui/dialogs'
-import { openRecentDocument } from './actions'
+import { openRecentDocument, updateTitle } from './actions'
 import { configState } from '../settings/preferences'
 import { invoke } from '@tauri-apps/api/core'
 import type { Tab } from '../app/types'
 import { draftKeyFor, pickReusableUntitledTab } from '../draft-key'
 import { tabs, docState } from './session'
-import { gotoTab } from './tabs'
+import { gotoTab, renderTabBar } from './tabs'
 import { createEmptyTab } from './open'
 import { applyDocumentText, trashPanel } from './history'
 import { clearClosedTabs, recordTabClose } from '../command-preferences'
 import { queueDraft } from './lifecycle'
-import { reportFailure, draftProtectedAt } from '../app/status'
-import { editTail, enqueueTabEdit } from '../editor/session'
+import { proxy } from '../editor/instance'
+import { srcMode } from '../app/dom'
+import { reportFailure, draftProtectedAt, updateDirtyUI, updateCrumb } from '../app/status'
+import { editorState, editTail, enqueueTabEdit } from '../editor/session'
 import { scheduleIdle } from './drafts'
 import { updateWelcome } from '../app/welcome'
 import { forgetPosition } from './position'
@@ -263,13 +265,26 @@ async function openUntitledDraft(entry: DraftEntry): Promise<void> {
         }
         throw e
       }
+      // 正文和空白占位稿相同时，applyDocumentText 不会产生编辑，仍须恢复草稿元数据。
+      if (!draft.text && !t.dirty) {
+        t.rev++
+        t.dirty = true
+        if (docState.curId === t.id) docState.dirty = true
+        renderTabBar()
+      }
       t.restoredPending = true
       if (reuse && draft.mtime_ms) {
         t.protectedRevision = t.rev
         draftProtectedAt.set(t, draft.mtime_ms)
       }
       scheduleIdle()
+      if (docState.curId !== t.id) return
       updateWelcome(true)
+      updateTitle()
+      updateCrumb()
+      updateDirtyUI()
+      const input = editorState.viewMode === 'source' ? srcMode : proxy.ta
+      input.focus({ preventScroll: true })
     })
   } catch (e) {
     reportFailure(`恢复草稿失败：${String(e)}`, { label: '刷新列表', run: fillWelcomeRecent })

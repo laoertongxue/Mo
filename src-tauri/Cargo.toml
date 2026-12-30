@@ -1,8 +1,8 @@
 [package]
 name = "mo"
-version = "0.6.1"
+version = "0.7.0"
 edition = "2021"
-description = "Local-first Markdown editor for Chinese writing with block editing, adjustable page width, reading and caret restoration, and PDF, Word, HTML and PNG export"
+description = "Local Markdown editor for Chinese writing with draft recovery, paged source editing, attachment checks and PDF, Word, HTML and PNG export"
 license = "MIT"
 repository = "https://github.com/laoertongxue/Mo"
 
@@ -36,6 +36,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1"
 regex = "1"
 memchr = "2"
+flate2 = "1"
 zstd = { version = "0.13", default-features = false }
 sha2 = "0.10"
 hmac = "0.12"
@@ -64,3 +65,19 @@ objc2-web-kit = { version = "=0.3.2", features = ["WKWebView", "WKPDFConfigurati
 keyring = { version = "3.6", default-features = false, features = ["sync-secret-service"] }
 
 [workspace]
+
+# 长文读写的逐字节校验及压缩也跑在开发窗口中。保留调试断言与溢出检查。
+[profile.dev.package.mo]
+opt-level = 1
+
+[profile.dev.package."sha2:0.10.9"]
+opt-level = 3
+
+[profile.dev.package."digest:0.10.7"]
+opt-level = 2
+
+[profile.dev.package.flate2]
+opt-level = 2
+
+[profile.dev.package.miniz_oxide]
+opt-level = 2

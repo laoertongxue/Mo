@@ -48,7 +48,12 @@ assert.ok(/async function doUndo\(\) \{\s*clearSpan\(\)/.test(doUndo) && /async 
 const runInlineBody = functionSource('editor/formatting', 'runInline')
 const runInlineSpanBody = functionSource('editor/formatting', 'runInlineSpan')
 const blockCmd = functionSource('editor/paragraphs', 'runBlockCommand')
-assert.ok(/async function runBlockCommand[\s\S]{0,80}clearSpan\(\)/.test(blockCmd) && /const ord = spanOrdered\(selection\.spanSel\)\s+clearSpan\(\)/.test(runInlineBody), 'inline formatting must capture span before clearing it')
+// 尺寸弹窗取消时不应清空选区。校验执行次序，避免依赖声明到 clearSpan 之间的字符数。
+const clearAt = blockCmd.indexOf('clearSpan()')
+assert.ok(blockCmd.indexOf('await chooseTableSize()') >= 0 &&
+  blockCmd.indexOf('await chooseTableSize()') < clearAt && clearAt < blockCmd.indexOf('enqueueTabEdit('),
+  'clear selection only after accepting the table dialog and before applying any block edit')
+assert.ok(/const ord = spanOrdered\(selection\.spanSel\)\s+clearSpan\(\)/.test(runInlineBody), 'inline formatting must capture span before clearing it')
 // 补全菜单 Enter 必须先于拆段处理
 const onKey = functionSource('editor/keyboard', 'onKey')
 assert.ok(onKey.indexOf('handleSlashKey(e)') < onKey.indexOf('handleEnter(e.shiftKey)') && onKey.indexOf('handleWikilinkKey(e)') < onKey.indexOf('handleEnter(e.shiftKey)'), 'slash/wikilink key handling must precede Enter split')

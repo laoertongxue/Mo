@@ -123,6 +123,12 @@ export function smallSelection(): string | null {
   )
     return null
   if (editingSource()) {
+    if (srcMode.pages?.active) {
+      if (srcMode.pages.clipped) return null
+      const {start, end} = srcMode.pages.selection()
+      if (start === end || end - start > 4096) return null
+      return srcMode.value.slice(srcMode.selectionStart, srcMode.selectionEnd)
+    }
     const pos = normToRaw(sourceState.srcRaw, srcMode.selectionStart)
     let i = 0
     while (i + 1 < editorState.v.metaCount() && editorState.v.metaAt(i + 1)!.u16_start <= pos) i++

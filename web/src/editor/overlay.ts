@@ -25,9 +25,10 @@ export const overlayState = {
 }
 let caretSteadyTimer = 0
 let caretRaf = 0
+let afterCaret: (() => void) | undefined
 
 export function holdCaretSteady(): void {
-  caretEl.classList.add('steady')
+  if (!caretEl.classList.contains('steady')) caretEl.classList.add('steady')
   if (caretSteadyTimer) clearTimeout(caretSteadyTimer)
   caretSteadyTimer = window.setTimeout(() => {
     caretSteadyTimer = 0
@@ -35,11 +36,22 @@ export function holdCaretSteady(): void {
   }, 320)
 }
 
-export function scheduleDrawCaret(): void {
+export function cancelCaretFrame(): void {
   if (caretRaf) cancelAnimationFrame(caretRaf)
+  caretRaf = 0
+  afterCaret = undefined
+}
+
+/** WebKit 可能长时间暂停后台帧。只保留一次绘制和最新的落点检查。 */
+export function scheduleDrawCaret(after?: () => void): void {
+  if (after) afterCaret = after
+  if (caretRaf) return
   caretRaf = requestAnimationFrame(() => {
     caretRaf = 0
+    const check = afterCaret
+    afterCaret = undefined
     drawCaret()
+    check?.()
   })
 }
 

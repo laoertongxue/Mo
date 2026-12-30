@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="墨 Mo 是为中文写作设计的本地开源 Markdown 编辑器。在正文中拖动段落、编辑列表和表格、调整图片与页宽，重开文稿时恢复阅读位置和光标。支持源码分栏及 PDF、Word、HTML、PNG 导出。" />
+    <meta name="description" content="墨 Mo 是为中文写作设计的开源 Markdown 编辑器。用本地文件写长文、排图表，重开时接着写。可核对草稿与文件保存状态，另存时保留本地配图，导出前检查缺图和链接。支持 macOS、Windows 和 Linux。" />
     <title>墨</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
@@ -108,15 +108,16 @@
               </header>
               <div class="welcome-actions">
                 <button type="button" data-welcome="new">
-                  <span>新建文档</span><kbd data-accel="CmdOrCtrl+N">⌘N</kbd>
+                  <span>新建空白文档</span><kbd data-accel="CmdOrCtrl+N">⌘N</kbd>
                 </button>
                 <button type="button" data-welcome="open">
                   <span>打开文件</span><kbd data-accel="CmdOrCtrl+O">⌘O</kbd>
                 </button>
-                <button type="button" data-welcome="sample" title="插入可编辑的示例文稿">写出第一段</button>
+                <button type="button" data-welcome="sample" title="插入可编辑的示例文稿">打开示例文稿</button>
                 <button type="button" data-welcome="folder">选择笔记库文件夹</button>
               </div>
               <div id="welcome-recent" class="welcome-recent"></div>
+              <button type="button" class="welcome-trash" data-welcome="trash">回收站</button>
             </div>
           </section>
 
@@ -132,6 +133,7 @@
         <div id="stats" aria-live="polite"></div>
         <div class="status-left" title="文档状态">
           <button type="button" id="status-saved" class="status-saved" aria-live="polite">已保存</button>
+          <button type="button" id="status-details" class="status-chip" title="查看保存位置、版本与草稿" aria-label="保存详情">详情</button>
           <button type="button" id="status-chars" class="status-chip">0 字</button>
           <span id="status-line" class="status-chip faint">第 1 行</span>
         </div>

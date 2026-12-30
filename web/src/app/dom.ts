@@ -1,4 +1,5 @@
 import { editorState } from '../editor/session'
+import { SourcePages } from '../editor/source-pages'
 import { installSplit } from '../writing-ui'
 
 export const scroller = document.querySelector<HTMLElement>('#scroller')!
@@ -15,13 +16,16 @@ caretEl.className = 'md-caret'
 overlay.appendChild(caretEl)
 /** 组字预编辑幽灵：代理 textarea 透明，必须单独画出来。 */
 export const preeditEl = document.createElement('span')
+// 连续确认和清空都修改这个节点，避免 WebKit 保留一队被替换的文字。
+export const preeditText = document.createTextNode('')
+preeditEl.appendChild(preeditText)
 preeditEl.className = 'md-ime-preedit'
 preeditEl.hidden = true
 overlay.appendChild(preeditEl)
 content.appendChild(overlay)
 
 /** 源码编辑模式（逃生开关）：一块覆盖全屏的纯 textarea。 */
-export const srcMode = document.createElement('textarea')
+export const srcMode = document.createElement('textarea') as HTMLTextAreaElement & { pages?: SourcePages }
 srcMode.id = 'srcmode'
 srcMode.spellcheck = false
 srcMode.setAttribute('aria-label', 'Markdown 源码')
@@ -35,6 +39,7 @@ srcMode.addEventListener('focus', () => {
   editorState.splitLastSource = true
 })
 installSplit(srcMode, scroller)
+srcMode.pages = new SourcePages(srcMode)
 
 /** #content 里当前的 DOM 元素数（诊断用）。 */
 export function elementsOf(): number {

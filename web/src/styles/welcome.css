@@ -139,3 +139,15 @@ html[data-view="wysiwyg"] #workarea:has(#welcome:not([hidden])) + #statusbar .st
   .welcome-actions button { min-height: 44px; }
   .welcome-brand { margin-bottom: 12px; }
 }
+
+.welcome-trash {
+  margin: 12px auto 0;
+  display: block;
+  border: 0;
+  background: transparent;
+  padding: 6px 12px;
+  cursor: pointer;
+  font: 13px var(--md-font);
+  color: var(--fg-dim);
+}
+.welcome-trash:hover { color: var(--accent); text-decoration: underline; }

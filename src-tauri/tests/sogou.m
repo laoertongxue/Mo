@@ -43,8 +43,59 @@ static void waitForTimers(double seconds) {
     [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
 }
 
+// 在真实 NSUndoManager 上验证焦点边界，不创建 NSApplication 或窗口。
+static void testDocumentHistory(void) {
+    NSUndoManager *manager = NSUndoManager.new;
+    NSUndoManager *other = NSUndoManager.new;
+    manager.groupsByEvent = NO;
+    NSObject *owner = NSObject.new;
+    __block int calls = 0;
+    [manager beginUndoGrouping];
+    [manager registerUndoWithTarget:owner handler:^(NSObject *obj) { calls += 1; }];
+    [manager endUndoGrouping];
+    MoCandidateGate *gate = MoCandidateGate.new;
+    [gate useDocumentHistory:manager];
+    [gate useDocumentHistory:manager];
+    assert(!manager.isUndoRegistrationEnabled && other.isUndoRegistrationEnabled);
+    __weak NSObject *released;
+    @autoreleasepool {
+        NSObject *payload = NSObject.new;
+        released = payload;
+        for (int i=0; i<20000; ++i) {
+            [manager registerUndoWithTarget:owner handler:^(NSObject *obj) { calls += (int)payload.hash; }];
+        }
+    }
+    assert(!released);
+    [gate useDocumentHistory:other];
+    assert(manager.isUndoRegistrationEnabled && !other.isUndoRegistrationEnabled);
+    [gate useDocumentHistory:nil];
+    [gate useDocumentHistory:nil];
+    assert(other.isUndoRegistrationEnabled && manager.canUndo);
+    [manager undo];
+    assert(calls == 1);
+    [manager beginUndoGrouping];
+    [manager registerUndoWithTarget:owner handler:^(NSObject *obj){ calls += 2; }];
+    [manager endUndoGrouping];
+    [manager undo];
+    assert(calls == 3);
+    [manager disableUndoRegistration];
+    [gate useDocumentHistory:manager];
+    [gate useDocumentHistory:nil];
+    assert(!manager.isUndoRegistrationEnabled);
+    [manager enableUndoRegistration];
+    [gate useDocumentHistory:manager];
+    [manager disableUndoRegistration];
+    [gate useDocumentHistory:nil];
+    assert(!manager.isUndoRegistrationEnabled);
+    [manager enableUndoRegistration];
+    [gate useDocumentHistory:manager];
+    gate = nil;
+    assert(manager.isUndoRegistrationEnabled);
+}
+
 int main(void) {
     @autoreleasepool {
+        testDocumentHistory();
         TestGate *gate = TestGate.new;
         TestWindow *view = TestWindow.new;
         view.delivered = NSMutableArray.new;

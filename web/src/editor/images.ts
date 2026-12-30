@@ -3,7 +3,8 @@ import { mutateBlock } from './tables'
 import { srcRange } from '../caret'
 import { imageWidthChange } from './markdown-compatibility'
 import { trackWidthDrag } from './width-drag'
-import { tid } from '../documents/session'
+import { cur, tid } from '../documents/session'
+import { editorState, editTail } from './session'
 import { invoke } from '@tauri-apps/api/core'
 import type { SavedImage } from '../app/types'
 import { configState } from '../settings/preferences'
@@ -63,12 +64,12 @@ export function positionImageHandle(img: HTMLImageElement, handle = document.get
   handle.style.top = `${ir.bottom - cr.top + content.scrollTop - 6}px`
 }
 
-const references = new WeakMap<HTMLImageElement, Exclude<ImageOccurrence, number>>()
+const references = new WeakMap<HTMLElement, Exclude<ImageOccurrence, number>>()
 
-export function imageOccurrence(img: HTMLImageElement, url: string): ImageOccurrence {
+export function imageOccurrence(img: HTMLElement, url: string): ImageOccurrence {
   const ref = references.get(img)
   if (ref) return ref
-  const images = img.closest('.blk')?.querySelectorAll('img') ?? []
+  const images = img.closest('.blk')?.querySelectorAll<HTMLElement>('img,.img-fail[data-rel]') ?? []
   const key = imageKey(url)
   return [...images].filter(el => !references.has(el) && imageKey(el.dataset.rel || el.getAttribute('src') || '') === key).indexOf(img)
 }
@@ -85,17 +86,27 @@ export async function copyImagePath(url: string): Promise<void> {
 export function replaceImageFile(index: number, url: string, occurrence: ImageOccurrence = 0): void {
   if (readOnly || !url || (typeof occurrence === 'number' && occurrence < 0)) return
   const tab = tid()
+  const owner = cur()
+  if (!owner) return
+  const { rev, path } = owner
+  const visit = editorState.historyVisit
+  const current = () => {
+    if (readOnly || cur() !== owner || visit !== editorState.historyVisit) return false
+    if (rev === owner.rev && path === owner.path && !editTail.has(tab)) return true
+    renderStats('文稿已变化，请重新选择要替换的图片')
+    return false
+  }
   const input = document.createElement('input')
   input.type = 'file'
   input.accept = 'image/*'
   input.onchange = () => {
     const file = input.files?.[0]
     if (!file) return
-    if (readOnly || tab !== tid()) return
+    if (!current()) return
     void (async () => {
       try {
         const buf = new Uint8Array(await file.arrayBuffer())
-        if (readOnly || tab !== tid()) return
+        if (!current()) return
         const ext = (file.name.split('.').pop() || 'png').toLowerCase()
         const saved = await invoke<SavedImage>('save_image', {
           tab,
@@ -103,12 +114,12 @@ export function replaceImageFile(index: number, url: string, occurrence: ImageOc
           ext,
           folder: configState.settings.image_folder || '',
         })
-        if (readOnly || tab !== tid()) return
+        if (!current()) return
         await mutateBlock(index, (src) => editImage(src, url, occurrence, (token) => changeImagePath(token, saved.rel_path)), undefined, tab)
       } catch (e) {
         reportFailure(`图片替换失败：${String(e).replace(/^Error:\s*/, '')}`, {
           label: '重新选择',
-          run: () => { if (tab === tid()) replaceImageFile(index, url, occurrence) },
+          run: () => { if (current()) replaceImageFile(index, url, occurrence) },
         })
       }
     })()
@@ -116,10 +127,43 @@ export function replaceImageFile(index: number, url: string, occurrence: ImageOc
   input.click()
 }
 
-export function markImageFail(img: HTMLImageElement): void {
+export function markImageFail(img: HTMLImageElement, reason = '文件无法解码或加载失败'): void {
   const note = document.createElement('span')
   note.className = 'img-fail'
+  const src = img.dataset.rel || img.getAttribute('src') || ''
+  const local = !!src && !/^(?:[a-z][\w+.-]*:|[\\/]{2})/i.test(src)
+  let name = img.alt
+  if (local) {
+    try { name = decodeURIComponent(src) } catch { name = src }
+    note.dataset.rel = src
+    const ref = references.get(img)
+    if (ref) references.set(note, ref)
+  }
+  note.title = [name, reason].filter(Boolean).join('\n')
   note.textContent = '图片打不开'
+  if (name) note.textContent += ' · ' + name.slice(0, 90)
+  if (!img.closest('.md-export-stage') && img.closest('.blk')) {
+    const tab = tid()
+    function action(label: string, run: (index: number) => void) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.textContent = label
+      button.onpointerdown = button.onmousedown = e => e.stopPropagation()
+      button.onclick = e => {
+        e.stopPropagation()
+        e.preventDefault()
+        const index = Number(note.closest<HTMLElement>('.blk')?.dataset.index)
+        if (note.isConnected && tab === tid() && Number.isInteger(index)) run(index)
+      }
+      note.append(button)
+    }
+    if (local && !readOnly) action('重新选择图片', index => replaceImageFile(index, src, imageOccurrence(note, src)))
+    action('检查本篇', () => {
+      void import('../export/document').then(({ openExport }) => {
+        if (note.isConnected && tab === tid()) return openExport()
+      })
+    })
+  }
   img.replaceWith(note)
 }
 

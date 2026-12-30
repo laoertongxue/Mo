@@ -2348,11 +2348,12 @@ dependencies = [
 
 [[package]]
 name = "mo"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "cc",
  "chrono",
  "comrak",
+ "flate2",
  "hmac",
  "keyring",
  "memchr",

@@ -20,6 +20,11 @@ function resizeImage({ image, layout, signal, current, run }: Controls, down: Po
   down.stopPropagation()
   const factor = layout.align === 'right' ? -1 : layout.align === 'center' ? 2 : 1
   const original = image.style.width
+  const feedback = document.createElement('output')
+  feedback.className = 'image-size-feedback'
+  feedback.style.left = down.clientX + 'px'
+  feedback.style.top = down.clientY + 'px'
+  document.body.append(feedback)
   const start = image.getBoundingClientRect().width
   const block = image.closest<HTMLElement>('.blk')!
   const style = getComputedStyle(block)
@@ -30,13 +35,22 @@ function resizeImage({ image, layout, signal, current, run }: Controls, down: Po
   const restore = () => {
     controller.abort()
     image.style.width = original
+    feedback.remove()
     signal.removeEventListener('abort', restore)
   }
   signal.addEventListener('abort', restore, { once: true })
   window.addEventListener('blur', restore, options)
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); restore() }
+  }, { ...options, capture: true })
   window.addEventListener('pointercancel', e => { if (e.pointerId === down.pointerId) restore() }, options)
   window.addEventListener('pointermove', e => {
-    if (e.pointerId === down.pointerId && current()) image.style.width = size(e) + 'px'
+    if (e.pointerId !== down.pointerId || !current()) return
+    const width = size(e)
+    image.style.width = width + 'px'
+    feedback.value = width + ' px'
+    feedback.style.left = Math.max(8, Math.min(window.innerWidth - 92, e.clientX + 12)) + 'px'
+    feedback.style.top = Math.max(8, e.clientY - 38) + 'px'
   }, options)
   window.addEventListener('pointerup', e => {
     if (e.pointerId !== down.pointerId) return
@@ -132,6 +146,9 @@ function wireImageDrag(grip: HTMLElement, from: number, { down, image, signal, c
     signal.addEventListener('abort', cancel, { once: true })
     window.addEventListener('blur', cancel, { signal: session.signal })
     window.addEventListener('pointercancel', cancel, opts)
+    window.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && moved) { event.preventDefault(); event.stopPropagation(); cancel() }
+    }, opts)
     const track = (move: MouseEvent) => {
       if (!current()) return cancel()
       if (Math.hypot(move.clientX - e.clientX, move.clientY - e.clientY) < 5 && !moved) return

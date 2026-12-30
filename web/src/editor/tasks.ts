@@ -1,3 +1,5 @@
+import { proxy } from './instance'
+import { normalizeSource } from '../proxy'
 import { sourceOf, blockMeta } from './block-source'
 import { invoke } from '@tauri-apps/api/core'
 import { tid, docState } from '../documents/session'
@@ -40,11 +42,6 @@ export async function jumpToFootnote(sup: HTMLElement) {
  * 走的是**同一条 edit 路径**（全局 UTF-16 区间），所以撤销/重做、
  * 窗口重索引全都自动生效，不需要额外的历史机制。
  */
-export async function toggleTask(input: HTMLInputElement) {
-  return setTaskChecked(input, !input.checked)
-}
-
-/** 按目标勾选态改源码（鼠标 mousedown 在默认切换前调用 toggleTask；键盘 Space 走 change）。 */
 export async function setTaskChecked(input: HTMLInputElement, checked: boolean) {
   const li = input.closest('li') as HTMLElement | null
   const blk = li?.closest('.blk') as HTMLElement | null
@@ -61,15 +58,30 @@ export async function setTaskChecked(input: HTMLInputElement, checked: boolean) 
     if (!range) return
     const m = /\[([ xX])\]/.exec(src.slice(range.s, range.e))
     if (!m) return
+    if ((m[1] !== ' ') === checked) return
     const meta = blockMeta(tab, index)
     if (!meta) return
     const local = range.s + m.index
+    const marker = checked ? '[x]' : '[ ]'
     const out = await invoke<EditOut>('edit', {
       tab,
       start: meta.u16_start + local,
       end: meta.u16_start + local + 3,
-      text: checked ? '[ ]' : '[x]',
+      text: marker,
     })
+    // 活动列表的代理框同样保存源码。保留原选区，防止下一次打字将勾选状态冲回。
+    if (tab === docState.curId && index === editorState.activeBlock && !editorState.wholeDoc) {
+      const next = src.slice(0, local) + marker + src.slice(local + 3)
+      const before = editorState.activeNorm
+      editorState.activeRaw = next
+      editorState.activeNorm = normalizeSource(next)
+      const ta = proxy.ta
+      if (ta.value === before) {
+        const { selectionStart, selectionEnd, selectionDirection } = ta
+        proxy.setValue(editorState.activeNorm, selectionStart)
+        ta.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
+      }
+    }
     applyEdit(out, true, tab)
     await syncSourceView(tab)
   })

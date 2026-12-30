@@ -30,11 +30,16 @@ export function applyEdit(out: EditOut, keepCaret = false, origin = docState.cur
   const t = tabs.find((x) => x.id === origin)
   const wasDirty = t?.dirty
   if (t) {
+    if (!out.full && out.line_delta) {
+      for (let i = out.win_from + out.win_old_len; i < t.blocks.length; i++) {
+        t.blocks[i].start_line += out.line_delta
+      }
+    }
     t.dirty = true
     // 勾选任务不改变文本长度或段界，保留当前文末落点。
     if (!keepCaret || out.u16_delta !== 0) t.paragraphEnd = undefined
     t.rev++
-    if (!keepCaret) t.whole = false
+    if (!keepCaret) { t.whole = false; t.wholeExtent = undefined }
   }
   if (!keepCaret && origin === docState.curId) editorState.wholeDoc = false
   if (origin !== docState.curId) {
@@ -102,8 +107,8 @@ export function applyEdit(out: EditOut, keepCaret = false, origin = docState.cur
   }
   const changedState = !wasDirty || !docState.dirty
   docState.dirty = true
+  if (changedState || out.win_old_len !== out.win_new_len || out.full) updateTitle()
   if (changedState) {
-    updateTitle()
     renderTabBar()
   }
   statusState.docCharsCache = -1
@@ -189,10 +194,9 @@ export function applyEdit(out: EditOut, keepCaret = false, origin = docState.cur
     navigation === editorState.v.navigationVersion && selection.dragSeq === click &&
     editorState.viewMode !== 'source' && !proxy.ime.isComposing && !editorState.wholeDoc
   const paint = () => {
-    scheduleDrawCaret()
-    if (document.activeElement !== proxy.ta || typewriterMode || selection.dragging) return
-    // 和光标同一帧、在 drawCaret 之后测量。只在行靠近边缘时让出约三行空间。
-    requestAnimationFrame(() => {
+    if (document.activeElement !== proxy.ta || typewriterMode || selection.dragging) return scheduleDrawCaret()
+    // 先绘制插入点，再按最新位置滚动；同帧中的中间落点无需逐个排队。
+    scheduleDrawCaret(() => {
       if (!current() || document.activeElement !== proxy.ta || selection.spanSel ||
           selection.dragging || typewriterMode || !editorState.v.nodeAt(index)) return
       const caret = caretEl.getBoundingClientRect()

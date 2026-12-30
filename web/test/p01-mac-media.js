@@ -39,11 +39,15 @@ export async function run({ ck, wait, until, reset, activate, read, type }) {
     await img.decode()
     await settle()
     const url = img.src
+    // Rust 返回文件系统相对路径，Markdown 渲染器会把中文目录编码为 URL。
+    const rel = img.dataset.rel
+    const samePath = rel === saved.rel_path || (rel && decodeURI(rel) === saved.rel_path)
     const rect = img.getBoundingClientRect()
     const y = el => el.getBoundingClientRect().top - content.getBoundingClientRect().top
     const top = y(grid())
-    ck(img.naturalWidth === 180 && rect.height > 0 && img.dataset.rel === saved.rel_path &&
-      grid().rows[1].cells[2].classList.contains('md-cell'), '本地图解码后光标位于第六格')
+    ck(img.naturalWidth === 180 && rect.height > 0 && samePath, '本地图解码后尺寸和相对路径正确',
+      { expected: saved.rel_path, rel, width: img.naturalWidth, height: rect.height })
+    ck(grid().rows[1].cells[2].classList.contains('md-cell'), '本地图解码后光标位于第六格')
     let drift, tail, mutations = 0
     watcher = new MutationObserver(records => { mutations += records.length })
     watcher.observe(img, { attributes: true, attributeFilter: ['src', 'data-blob'] })
@@ -83,7 +87,7 @@ export async function run({ ck, wait, until, reset, activate, read, type }) {
       /^\|\s*7\s*\|\s*8\s*\|\s*9\s*\|$/.test(raw.slice((prefix + table + '\n').length, -suffix.length)),
       '末格 Tab 后 7、8、9 分别写入新增行，前后文不变', raw)
     ck(!drift && mutations === 0 && v.nodeAt(1)?.querySelector('img') === img &&
-      img.dataset.rel === saved.rel_path && img.src === url, '逐帧检查图片节点、地址、尺寸和表格下文位置', { drift, mutations })
+      img.dataset.rel === rel && img.src === url, '逐帧检查图片节点、地址、尺寸和表格下文位置', { drift, mutations })
     cancelAnimationFrame(frame)
     watcher.disconnect()
 

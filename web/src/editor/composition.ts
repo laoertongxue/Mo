@@ -1,7 +1,7 @@
 import { drawCaret } from './actions'
 import { proxy } from './instance'
 import { overlayState, scheduleDrawCaret } from './overlay'
-import { preeditEl, caretEl } from '../app/dom'
+import { preeditEl, preeditText, caretEl } from '../app/dom'
 import { normalizeSource, diff } from '../proxy'
 import { editorState } from './session'
 import { sourceToDom, fallbackCaretElement, deepestSrcEl } from '../caret'
@@ -12,7 +12,7 @@ export function clearImeOverlay(clearComposingClass = true): void {
   overlayState.imeComposingText = ''
   overlayState.imeComposingAt = 0
   preeditEl.hidden = true
-  preeditEl.textContent = ''
+  if (preeditText.length) preeditText.data = ''
   preeditEl.classList.remove('pending')
   proxy.ta.style.width = '1px'
   if (clearComposingClass) caretEl.classList.remove('composing')

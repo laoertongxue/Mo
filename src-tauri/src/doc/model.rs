@@ -71,9 +71,16 @@ impl LineShift {
     }
 }
 
+// 跨标签重开和撤销也不能使旧窗口的编辑再次生效。
+fn source_serial() -> u64 {
+    static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// 文档：持有 UTF-8 文本与两张行首表（字节 / UTF-16）。
 #[derive(Clone, Debug)]
 pub struct Document {
+    pub(crate) serial: u64,
     text: String,
     pages: Option<Box<Pages>>,
     /// 第 i 行（1-based）的起始字节偏移。`line_starts[0] == 0`。
@@ -101,6 +108,7 @@ impl Document {
         }
         let (line_starts, line_utf16_starts) = split_lines(&text, 0, 0);
         Self {
+            serial: source_serial(),
             text,
             pages: None,
             line_starts,
@@ -138,6 +146,14 @@ impl Document {
         self.pages.as_ref().map_or(&self.text, |pages| pages.full())
     }
 
+    /// 只复制相交的页，避免一个跨页窗口将整篇长稿展开并留在缓存。
+    pub(crate) fn copy_range(&self, range: std::ops::Range<usize>) -> String {
+        match &self.pages {
+            Some(pages) => pages.copy_range(range),
+            None => self.text[range].to_owned(),
+        }
+    }
+
     pub(super) fn slice(&self, start: usize, end: usize) -> &str {
         let start = start.min(self.len());
         let end = end.min(self.len()).max(start);
@@ -154,11 +170,74 @@ impl Document {
         }
     }
 
+    pub(crate) fn release_page_cache(&mut self) {
+        if let Some(pages) = &mut self.pages {
+            pages.release_cache();
+        }
+    }
+
     pub(super) fn paged(&self) -> bool {
         self.pages.is_some()
     }
 
+    pub(crate) fn snapshot_pages(&self) -> Option<Box<Pages>> {
+        self.pages.as_ref()?.snapshot()
+    }
+
+    pub(super) fn contains_zwsp(&self) -> bool {
+        self.pages
+            .as_ref()
+            .map_or_else(|| self.text.contains('\u{200b}'), |p| p.contains_zwsp())
+    }
+
+    pub(super) fn might_contain_zwsp(&self, start: usize, end: usize) -> bool {
+        self.pages
+            .as_ref()
+            .is_none_or(|p| p.might_contain_zwsp(start, end))
+    }
+
+    pub(crate) fn matches_snapshot(&self, saved: &Pages) -> bool {
+        self.pages
+            .as_ref()
+            .is_some_and(|p| p.matches_snapshot(saved))
+    }
+
+    /// 编辑器已确认这是独立正文段界的插入或反向删除。换行在一页内时只改该页，
+    /// 新增行首落在插入串内部，其余行首沿用延迟平移。跨页或拆开 CRLF 则走完整路径。
+    pub(super) fn replace_paragraph_break(&mut self, start: usize, old: &str, new: &str) {
+        self.serial = source_serial();
+        let end = start + old.len();
+        if !self
+            .pages
+            .as_ref()
+            .is_some_and(|p| p.can_edit_page(start, end))
+            || (start > 0 && self.slice(start - 1, start) == "\r")
+        {
+            self.replace(start..end, new);
+            return;
+        }
+        let first = self.line_of_byte(start);
+        let removed = old.bytes().filter(|&c| c == b'\n').count();
+        let (starts, units) = split_lines(new, start, self.byte_to_utf16(start));
+        let inserted = starts.len() - 1;
+        self.commit_shift();
+        self.pages
+            .as_mut()
+            .unwrap()
+            .replace_inline(start, old.len(), new);
+        self.line_starts
+            .splice(first..first + removed, starts.into_iter().skip(1));
+        self.line_utf16_starts
+            .splice(first..first + removed, units.into_iter().skip(1));
+        self.shift_lines(
+            first + inserted,
+            new.len() as isize - old.len() as isize,
+            utf16_len(new) as isize - utf16_len(old) as isize,
+        );
+    }
+
     pub(super) fn replace_inline(&mut self, at: usize, old: &str, s: &str) {
+        self.serial = source_serial();
         let line = self.line_of_byte(at);
         self.pages
             .as_mut()
@@ -297,6 +376,7 @@ impl Document {
 
     /// 替换 `range`（字节区间）的内容为 `with`，并增量更新两张行首表。
     pub fn replace(&mut self, range: Range<usize>, with: &str) {
+        self.serial = source_serial();
         #[cfg(test)]
         {
             self.table_rebuilt = false;

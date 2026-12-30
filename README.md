@@ -2,11 +2,19 @@
 
 **墨落纸上，文现眼前。**
 
-墨是一款为中文写作设计的开源 Markdown 编辑器，适用于 macOS、Windows 和 Linux。直接打开本地 `.md` 文件，写文章、排图表、整理笔记。关掉文稿再打开，墨会记住你读到的段落和上次落笔的位置。
+墨是为中文写作设计的开源 Markdown 编辑器，支持 macOS、Windows 和 Linux。打开本地 `.md` 文件就能开始写，无需注册。你可以直接在正文里排图表、调段落，也可以打开分栏，对照源码改稿。
 
-[下载 v0.6.1 正式版](https://github.com/laoertongxue/Mo/releases/tag/v0.6.1) · [这次更新了什么](docs/releases/v0.6.1.md) · [使用指南](docs/guide.md) · [体验文稿](docs/写作体验试用稿.md) · [反馈问题](https://github.com/laoertongxue/Mo/issues)
+[下载正式版 v0.6.1](https://github.com/laoertongxue/Mo/releases/tag/v0.6.1) · [查看 v0.7.0 源码更新](docs/releases/v0.7.0.md) · [使用指南](docs/guide.md) · [体验文稿](docs/写作体验试用稿.md) · [反馈问题](https://github.com/laoertongxue/Mo/issues)
 
 [![墨 0.6.1 写作窗口，正文、表格和待办清单](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@8fb9a24d7f918d29d39ca6a3a3fac98523fcfdef/docs/screenshot.png)](docs/screenshot.png)
+
+## 从改完最后一句，到发出一份带图的稿件
+
+以下功能已在 `main` 分支的 **v0.7.0 源码**中提供。当前可下载的正式版为 [v0.6.1](docs/releases/v0.6.1.md)。
+
+1. **确认刚改的字存在哪儿。** 点击底部保存状态，核对文件位置、当前修改和本机草稿。文件在别处改过时，先比较两份内容，再决定是否另存。
+2. **换个文件夹，配图一起带走。** 将已有文稿另存到新目录时，墨会复制相对路径引用的本地图片。遇到同名但内容不同的图片，可以新建副本文件夹，保留原图。
+3. **发出前再查一遍。** 打开「更多 → 导出」，按小节和行号找出缺图、失效的文内锚点和遗漏的 `{{客户名}}`。点击问题回到正文，改好后重新检查。网络链接单独列为未检查。
 
 ## 写到哪里，下次就从哪里继续
 
@@ -64,7 +72,7 @@
 | --- | --- |
 | [![选择要应用的排版差异](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@8fb9a24d7f918d29d39ca6a3a3fac98523fcfdef/docs/screenshots/typography.png)](docs/screenshots/typography.png) | [![将河岸来信按章节演示](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@8fb9a24d7f918d29d39ca6a3a3fac98523fcfdef/docs/screenshots/present.png)](docs/screenshots/present.png) |
 
-默认表格跟随正文可用宽度，列宽平分。若已手动调整部分列，其他列分配剩余宽度。需要分享时，打开「更多 → 导出」。
+需要分享时，打开「更多 → 导出」。如果希望对方也能改 Markdown 原稿，请把文稿和附件子目录一起发送。
 
 | 需要 | 导出格式 |
 | --- | --- |
@@ -75,7 +83,7 @@
 
 ## 下载与安装
 
-| 平台 | v0.6.1 安装包 |
+| 平台 | v0.6.1 正式版安装包 |
 | --- | --- |
 | macOS | [Apple Silicon](https://github.com/laoertongxue/Mo/releases/download/v0.6.1/Mo_0.6.1_macOS_aarch64.dmg) · [Intel](https://github.com/laoertongxue/Mo/releases/download/v0.6.1/Mo_0.6.1_macOS_x64.dmg) |
 | Windows x64 | [EXE 自定义安装](https://github.com/laoertongxue/Mo/releases/download/v0.6.1/Mo_0.6.1_x64-setup.exe) · [MSI](https://github.com/laoertongxue/Mo/releases/download/v0.6.1/Mo_0.6.1_x64.msi) |
@@ -85,11 +93,13 @@
 
 ## 本地数据与长文
 
-本地写作无需注册。启动时应用会向 GitHub 查询稳定版更新。远程图片可能发起网络请求，图床和 S3 同步需自行配置。同步功能建议先用独立目录与测试桶验证，尤其要核对双向删除清单。
+文稿保存在你选择的目录。启动时墨会向 GitHub 查询稳定版更新。v0.7.0 默认在加载外部图片前显示站点提示，可以在「设置 → 图像」调整。图床和 S3 同步需自行配置，启用前请用测试目录核对双向删除清单。
 
-打开时读取全文并建立索引，滚动时渲染视口附近的内容。Mermaid 按需加载。[性能测试方法与历史数据](docs/performance/README.md)
+打开长稿时，墨会读取全文并建立索引。滚动时只渲染视口附近的内容。v0.7.0 的长稿源码视图按需读取当前页，修改局部文字时只提交变化的范围。[性能测试方法与历史数据](docs/performance/README.md)
 
 ## 版本记录
+
+**[v0.7.0 源码更新](docs/releases/v0.7.0.md)**　新增保存详情、磁盘内容对比、带图另存与导出检查，长文源码和分栏改用分页编辑。
 
 **[v0.6.1 正式版](docs/releases/v0.6.1.md)**　重开文稿恢复阅读位置和光标，新增页宽切换、段落菜单、图片拖动与表格行列操作。修复查找后误写、连续输入撤销残留和粗体合段时标记外露。
 

@@ -1,9 +1,10 @@
+import { invoke } from '@tauri-apps/api/core'
 import { sourceOf } from './block-source'
 import { proxy } from './instance'
 import { clearSpan } from './selection'
 import { tid, cur } from '../documents/session'
 import { editTail, editorState } from './session'
-import { invoke } from '@tauri-apps/api/core'
+import { readSourceText, releaseSourceCopy } from './source'
 import { normalizeSource } from '../proxy'
 import { applyFocusMark } from './modes'
 import { drawCaret } from './caret'
@@ -21,24 +22,28 @@ export async function selectAll() {
   const tab = tid()
   await editTail.get(tab)
   if (tab !== tid() || proxy.ime.isComposing) return
-  const text = await invoke<string>('get_document_text', { tab })
-  if (tab !== tid() || editTail.has(tab)) return
+  const owner = cur()
+  const rev = owner?.rev
+  const lazy = owner && owner.byteLen >= 1024 * 1024 && editorState.viewMode === 'wysiwyg'
+  const extent = lazy ? await invoke<number>('document_extent', { tab }) : undefined
+  const text = extent === undefined ? await readSourceText(tab) : ''
+  if (!owner || owner !== cur() || rev !== owner.rev || editTail.has(tab) || proxy.ime.isComposing) return
   editorState.wholeDoc = true
   editorState.activeBlock = -1
   editorState.activeRaw = text
-  editorState.activeNorm = normalizeSource(text)
-  editorState.caretRaw = text.length
+  editorState.activeNorm = extent ? '\ufffc' : normalizeSource(text)
+  editorState.caretRaw = extent ?? text.length
   const t = cur()
   if (t) {
+    t.wholeExtent = extent
     t.fullRaw = text
     t.whole = true
     t.activeBlock = -1
     t.activeRaw = text
     t.activeNorm = editorState.activeNorm
-    t.caretRaw = text.length
+    t.caretRaw = editorState.caretRaw
   }
-  proxy.setValue(editorState.activeNorm, editorState.activeNorm.length)
-  proxy.ta.setSelectionRange(0, editorState.activeNorm.length)
+  proxy.selectDocument(editorState.activeNorm)
   // 启动首屏/菜单触发时 activeElement 可能还是 BODY：不聚焦代理框的话全选带出现了，
   // 但普通字符/Backspace 落在 BODY 上全无效（LIVE2-01）。
   proxy.ta.focus({ preventScroll: true })
@@ -53,7 +58,11 @@ export async function exitWholeSelection(edge: 'viewport' | 'start' | 'end' = 'v
   if (!editorState.wholeDoc) return
   editorState.wholeDoc = false
   const t = cur()
-  if (t) t.whole = false
+  if (t) {
+    t.whole = false
+    t.wholeExtent = undefined
+    releaseSourceCopy(t)
+  }
   clearSpan()
   applyFocusMark()
   drawCaret()

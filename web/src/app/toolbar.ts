@@ -28,7 +28,8 @@ import {
   renameCurrentDoc,
   toggleStatusbar,
 } from '../documents/files'
-import { docState } from '../documents/session'
+import { docState, cur } from '../documents/session'
+import { showSaveInfo } from '../documents/save-info'
 import { doSave, doSaveAs, saveAll } from '../documents/save'
 import { relayoutNow, syncSrcButtons } from './layout'
 import { decideRunCmd } from '../editor-context'
@@ -104,7 +105,11 @@ export function wireToolbar() {
   ui.statusChars?.addEventListener('click', () => showWordCount())
   ui.statusSaved?.addEventListener('click', () => {
     if (docState.dirty) void doSave()
+    else if (cur()?.path) void showSaveInfo()
   })
+  document.getElementById('status-details')?.addEventListener('click', () => void showSaveInfo())
+  document.addEventListener('mo-save-info', () => void showSaveInfo())
+  document.addEventListener('mo-compare-current', () => void showSaveInfo(true))
   ui.splitBtn?.addEventListener('click', () => void toggleSplitPreview())
   applyFocusMark()
   applyTypewriterChrome()

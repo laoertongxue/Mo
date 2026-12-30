@@ -8,7 +8,9 @@ import { editorState } from '../editor/session'
 export function syncTopbarHeight() {
   const bar = document.querySelector<HTMLElement>('#topbar')
   if (!bar) return
-  document.documentElement.style.setProperty('--topbar-h', `${bar.offsetHeight}px`)
+  const height = `${bar.offsetHeight}px`
+  const style = document.documentElement.style
+  if (style.getPropertyValue('--topbar-h') !== height) style.setProperty('--topbar-h',height)
 }
 
 export function syncSrcButtons(): void {

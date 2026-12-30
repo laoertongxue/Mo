@@ -1,9 +1,9 @@
 import { invoke } from '@tauri-apps/api/core'
-import { scroller, srcMode } from '../app/dom'
+import { scroller, srcMode, caretEl } from '../app/dom'
 import type { ParagraphEnd, Tab } from '../app/types'
 import { gapPoint } from '../editor/block-source'
 import { proxy } from '../editor/instance'
-import { editorState, editTail } from '../editor/session'
+import { editorState, editTail, selection } from '../editor/session'
 import { normToRaw } from '../proxy'
 import { configState } from '../settings/preferences'
 import { cur } from './session'
@@ -75,7 +75,8 @@ function capture(t: Tab): DocumentPosition | undefined {
   const source = viewMode === 'source' || (viewMode === 'split' && splitLastSource)
   if (source) {
     // textarea 将 CRLF 折叠成 LF，块表使用原文件的 UTF-16 偏移。
-    const pos = normToRaw(t.fullRaw, srcMode.selectionDirection === 'backward' ? srcMode.selectionStart : srcMode.selectionEnd)
+    const r = srcMode.pages?.active ? srcMode.pages.selection() : undefined
+    const pos = r ? (r.direction === 'backward' ? r.start : r.end) : normToRaw(t.fullRaw, srcMode.selectionDirection === 'backward' ? srcMode.selectionStart : srcMode.selectionEnd)
     let lo = 0, hi = t.blocks.length
     while (lo + 1 < hi) {
       const mid = (lo + hi) >>> 1
@@ -125,10 +126,79 @@ export async function resumeEnd(t: Tab, p: DocumentPosition) {
   if (end?.line === p.endLine) return end
 }
 
-export function wirePositions() {
+export function wirePositions(returnToCaret: () => Promise<void>, lineOfCaret: () => number) {
+  const back = document.createElement('button')
+  back.type = 'button'
+  back.id = 'return-to-caret'
+  back.hidden = true
+  scroller.parentElement!.appendChild(back)
+  // 恢复阅读位置不挪动插入点。离屏时给出明确入口，组字和首键之前同步拉回视口。
+  const frameAtCaret = () => {
+    const { v, activeBlock, atDocumentEnd } = editorState
+    if (!atDocumentEnd) return v.blockFrame(activeBlock)
+    const gap = cur()?.paragraphEnd?.gap
+    const frame = v.blockFrame(gap?.index ?? activeBlock - 1)
+    if (!frame || gap) return frame
+    return { top: frame.top + frame.height, height: 24 }
+  }
+  const outside = () => {
+    const { activeBlock, wholeDoc, viewMode } = editorState
+    if (viewMode === 'source' || wholeDoc || activeBlock < 0 || selection.spanSel ||
+        (viewMode === 'split' && editorState.splitLastSource)) return false
+    const frame = frameAtCaret()
+    if (!frame) return false
+    const top = frame.top - scroller.scrollTop
+    if (top + frame.height < 0 || top >= scroller.clientHeight) return true
+    if (frame.height + top < scroller.clientHeight && top >= 0) return false
+    if (!caretEl.getClientRects().length) return false
+    const caret = caretEl.getBoundingClientRect()
+    const viewport = scroller.getBoundingClientRect()
+    return caret.bottom < viewport.top || caret.top > viewport.bottom
+  }
+  const paint = () => {
+    back.hidden = !outside()
+    if (!back.hidden) {
+      const label = '插入点在第 ' + lineOfCaret() + ' 行 · 回到插入点'
+      if (back.textContent !== label) back.textContent = label
+    }
+  }
+  let frameId = 0
+  const refresh = () => {
+    if (!frameId) frameId = requestAnimationFrame(() => { frameId = 0; paint() })
+  }
+  back.onmousedown = e => e.preventDefault()
+  back.onclick = () => {
+    proxy.ta.focus({ preventScroll: true })
+    if (editorState.atDocumentEnd) reveal()
+    else void returnToCaret().then(refresh)
+  }
+  const reveal = () => {
+    if (!outside()) return
+    const { v, activeBlock } = editorState
+    const frame = frameAtCaret()
+    if (!frame) return
+    back.hidden = true
+    if (frame.height > scroller.clientHeight && v.nodeAt(activeBlock) && caretEl.getClientRects().length) {
+      const caret = caretEl.getBoundingClientRect()
+      scroller.scrollTop += caret.top - scroller.getBoundingClientRect().top - scroller.clientHeight * 0.4
+    } else {
+      scroller.scrollTop = Math.max(0, frame.top - scroller.clientHeight * 0.35)
+    }
+    v.update()
+    refresh()
+  }
+  // 有些输入路径只有 input。仍要在正文更新前挂载离屏的原段，不能把首字写在屏幕外。
+  for (const event of ['beforeinput', 'compositionstart', 'input']) proxy.ta.addEventListener(event, reveal, true)
+  window.addEventListener('resize', refresh)
+  proxy.ta.addEventListener('focus', refresh)
+  srcMode.addEventListener('focus', refresh)
+  window.addEventListener('mo-tab-changed', refresh)
+  scroller.addEventListener('scroll', refresh, { passive: true })
+  refresh()
   let timer = 0
   const schedule = () => {
     clearTimeout(timer)
+    refresh()
     const tab = cur()
     timer = window.setTimeout(() => rememberPosition(tab), 300)
   }

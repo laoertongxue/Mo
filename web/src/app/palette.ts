@@ -63,11 +63,16 @@ import { gotoTab } from '../documents/tabs'
 let paletteEpoch = 0
 
 /** 只滚动视口，保留原选区及其方向。跨块选择跟随活动端。 */
-async function scrollToSelection() {
+export async function scrollToSelection() {
   const t = cur()
   if (!t) return
   const { viewMode, v } = editorState
   if (viewMode === 'source' || (viewMode === 'split' && editorState.splitLastSource)) {
+    if (srcMode.pages?.active) {
+      const r = srcMode.pages.selection()
+      await srcMode.pages.select(r.start,r.end,r.direction)
+      return
+    }
     const { selectionStart: start, selectionEnd: end, selectionDirection: direction } = srcMode
     try {
       revealSourceOffset(direction === 'backward' ? start : end)
@@ -115,6 +120,10 @@ export async function openNavigator() {
       run: () => {
         if (t !== cur() || rev !== t?.rev) return
         if (editorState.viewMode === 'source') {
+          if (srcMode.pages?.active) {
+            void srcMode.pages.select(offset)
+            return
+          }
           const pos = rawToNorm(sourceState.srcRaw, offset)
           revealSourceOffset(pos)
         } else void jumpTo(block, offset)
@@ -503,7 +512,8 @@ export function openCommandPalette(filesOnly = false): void {
           hint: `H${item.level}`,
           run: () => {
             if (cur() !== t || t.rev !== rev) return
-            if (editorState.viewMode === 'source') revealSourceOffset(rawToNorm(sourceState.srcRaw, item.u16_start))
+            if (editorState.viewMode === 'source' && srcMode.pages?.active) void srcMode.pages.select(item.u16_start)
+            else if (editorState.viewMode === 'source') revealSourceOffset(rawToNorm(sourceState.srcRaw, item.u16_start))
             else void jumpTo(item.block, item.u16_start)
           },
         })),

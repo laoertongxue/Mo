@@ -1,3 +1,4 @@
+import { resetImageAccess } from '../image-policy'
 import { maybeOfferDraft } from './drafts'
 import { updateTitle, saveTab, renameCurrentDoc } from './actions'
 import { srcModeOn, selection, editorState, editTail, seedTabHistory } from '../editor/session'
@@ -28,12 +29,12 @@ import { focusInForeignField, modalLayerOpen } from '../editor/focus'
 import { forgetPosition, rememberPosition, resumeEnd } from './position'
 import { configState } from '../settings/preferences'
 import { refreshBacklinks } from '../library/backlinks'
-import { sourceState } from '../editor/source'
+import { readSourceText, releaseSourceCopy, sourceState } from '../editor/source'
 import { invoke } from '@tauri-apps/api/core'
 import { normalizeSource, rawToNorm } from '../proxy'
 import { activateBlock } from '../editor/activation'
 import { visualStartOffset } from '../caret-entry'
-import { closePrompt, askSave, tabTitle, clearProtection, retireDraft } from './lifecycle'
+import { closeDraft, closePrompt, askSave, tabTitle, clearProtection, retireDraft } from './lifecycle'
 import { canClose } from '../save-state'
 import { recordTabClose } from '../command-preferences'
 import { dropImgBytes } from '../editor/media'
@@ -42,6 +43,7 @@ import { welcomeState, updateWelcome } from '../app/welcome'
 import { type TabInfo, renderTabs } from '../ui'
 
 let gotoGen = 0
+let dockFrame = 0
 /** 切到某个标签页（重建视图 + 恢复光标状态）。 */
 export async function gotoTab(id: string): Promise<void> {
   clearImageSelection()
@@ -53,6 +55,11 @@ export async function gotoTab(id: string): Promise<void> {
   const switched = id !== docState.curId
   if (switched) {
     seedTabHistory(target.id)
+    const previous = cur()
+    resetImageAccess(target.id)
+    window.dispatchEvent(new Event('mo-tab-changed'))
+    const previousFailure = document.getElementById('fail-toast')
+    if (previousFailure) previousFailure.hidden = true
     snapshot()
     document.getElementById('draft-banner')?.remove()
     selection.dragSeq++
@@ -65,7 +72,27 @@ export async function gotoTab(id: string): Promise<void> {
     overlayState.lastCaretGeom = null
     proxy.setValue('', 0)
     typingState.inputRun = undefined
+    if (srcModeOn && !editorState.srcComposing) {
+      // snapshot 已记录旧光标。新稿读取期间不显示、不接收旧文稿的源码。
+      srcMode.pages?.close()
+      srcMode.inert = false
+      srcMode.readOnly = true
+      srcMode.value = ''
+      sourceState.srcRaw = sourceState.srcNorm = ''
+    }
     docState.curId = id
+    if (previous) {
+      // 在源码里全选后切走，隐藏标签只需记住选区末端。待提交的差分仍保留原始基线。
+      if (previous.whole && previous.fullRaw.length >= 1024 * 1024 && !editTail.has(previous.id)) {
+        previous.wholeExtent = previous.fullRaw.length
+        previous.fullRaw = previous.activeRaw = ''
+        previous.activeNorm = '\ufffc'
+      }
+      releaseSourceCopy(previous)
+      if (previous.byteLen >= 8 * 1024 * 1024) {
+        void invoke('trim_document_cache', { tab: previous.id }).catch(() => {})
+      }
+    }
     restore(target)
     searchState.searchHits = []
     searchState.searchBind = null
@@ -117,17 +144,35 @@ export async function gotoTab(id: string): Promise<void> {
     target.activeNorm = editorState.activeNorm
   }
   if (srcModeOn) {
-    const raw = await invoke<string>('get_document_text', { tab: id })
-    if (stale()) return
-    sourceState.srcRaw = raw
-    sourceState.srcNorm = normalizeSource(sourceState.srcRaw)
-    target.fullRaw = sourceState.srcRaw
-    target.whole = false
-    editorState.wholeDoc = false
-    srcMode.value = sourceState.srcNorm
-    const start = target.blocks[target.activeBlock]?.u16_start ?? target.paragraphEnd?.offset ?? 0
-    const pos = rawToNorm(raw, start + target.caretRaw)
-    srcMode.setSelectionRange(pos, pos)
+    const start = editorState.v.metaAt(target.activeBlock)?.u16_start ?? target.paragraphEnd?.offset ?? 0
+    const at = start + target.caretRaw
+    if (target.byteLen >= 1024 * 1024 && srcMode.pages) {
+      do {
+        await editTail.get(id)
+        if (stale() || !srcModeOn) return
+      } while (editTail.has(id))
+      await srcMode.pages.show(id, { start:at, end:at, direction:'none' })
+      if (stale() || !srcModeOn) return
+      target.fullRaw = sourceState.srcRaw = sourceState.srcNorm = ''
+    } else {
+      let raw: string
+      for (;;) {
+        await editTail.get(id)
+        if (stale() || !srcModeOn) return
+        const rev = target.rev
+        raw = await readSourceText(id)
+        if (stale() || !srcModeOn) return
+        if (rev === target.rev && !editTail.has(id)) break
+      }
+      sourceState.srcRaw = target.fullRaw = raw
+      sourceState.srcNorm = normalizeSource(raw)
+      srcMode.value = sourceState.srcNorm
+      const pos = rawToNorm(raw, at)
+      srcMode.setSelectionRange(pos, pos)
+    }
+    target.wholeExtent = undefined
+    target.whole = editorState.wholeDoc = false
+    srcMode.readOnly = readOnly
     if (position && untouched()) {
       if (position.sourceTop !== undefined) srcMode.scrollTop = position.sourceTop
       if (!readOnly && !modalLayerOpen() && !focusInForeignField()) {
@@ -142,10 +187,9 @@ export async function gotoTab(id: string): Promise<void> {
     editorState.wholeDoc = true
     editorState.activeBlock = -1
     editorState.activeRaw = target.fullRaw
-    editorState.activeNorm = normalizeSource(target.fullRaw)
-    editorState.caretRaw = editorState.activeRaw.length
-    proxy.setValue(editorState.activeNorm, 0)
-    proxy.ta.setSelectionRange(0, editorState.activeNorm.length)
+    editorState.activeNorm = target.wholeExtent ? '\ufffc' : normalizeSource(target.fullRaw)
+    editorState.caretRaw = target.wholeExtent ?? editorState.activeRaw.length
+    proxy.selectDocument(editorState.activeNorm)
   } else if (!position && target.activeBlock >= 0) {
     const src = await sourceOf(target.activeBlock, id)
     if (stale() || src === null) return
@@ -167,7 +211,10 @@ export async function gotoTab(id: string): Promise<void> {
   // 首屏和输入框先就位。让浏览器有机会绘制，再启动可能昂贵的目录扫描。
   // 冷启动时 applyPrefs 已负责首次大纲，避免重复渲染。
   const refreshDock = welcomeState.shellReady
-  requestAnimationFrame(() => {
+  // 被遮挡的窗口可能几分钟不绘制。只为仍然活动的最后一份稿件保留一次侧栏刷新。
+  if (dockFrame) cancelAnimationFrame(dockFrame)
+  dockFrame = requestAnimationFrame(() => {
+    dockFrame = 0
     if (stale()) return
     void refreshLibrary()
     if (refreshDock) void refreshOutline()
@@ -178,7 +225,7 @@ export async function gotoTab(id: string): Promise<void> {
   drawCaret()
 }
 
-/** 关掉标签页。脏的先问保存 / 不保存 / 取消。 */
+/** 关闭前分别确认已有文件的修改和未落盘的草稿。 */
 export async function closeTab(id: string, reason: 'user' | 'trash' = 'user'): Promise<boolean> {
   if (closePrompt || closeTab.busy) return false
   closeTab.busy = true
@@ -203,8 +250,9 @@ export async function closeTab(id: string, reason: 'user' | 'trash' = 'user'): P
       renderStats('文稿已变化，已暂停关闭标签')
       return false
     }
+    if (t.savingDone) await t.savingDone
     await editTail.get(t.id)
-    if (!tabs.includes(t) || editTail.has(t.id)) return pause()
+    if (!tabs.includes(t) || t.saving || editTail.has(t.id)) return pause()
     let discardedRev: number | undefined
     if (t.dirty) {
       if (t.id !== docState.curId) await gotoTab(t.id)
@@ -216,16 +264,35 @@ export async function closeTab(id: string, reason: 'user' | 'trash' = 'user'): P
           t.rev !== rev || editTail.has(id)) return pause()
       if (choice === 'save') {
         if (!(await saveTab(t))) return false
-      } else discardedRev = rev
+      } else {
+        if (choice === 'keep' || choice === 'trash') {
+          const valid = () => tabs.includes(t) && t.rev === rev && !t.path && !editTail.has(id) && !t.saving
+          if (!await closeDraft(t, choice === 'trash', valid) || !valid()) return pause()
+        }
+        discardedRev = rev
+      }
     }
-    if (!tabs.includes(t) || !canClose(t, editTail.has(id), discardedRev)) return pause()
+    if (!tabs.includes(t) || t.saving || !canClose(t, editTail.has(id), discardedRev)) return pause()
     if (reason !== 'trash') rememberPosition(t)
-    const closed = await invoke<boolean>('close_document', { tab: id })
-    if (discardedRev !== undefined) void retireDraft(t)
+    // 关闭命令发出后，渲染器可能还在等待最后一次视口读取。
+    t.closing = true
+    let closed: boolean
+    try {
+      closed = await invoke<boolean>('close_document', { tab: id })
+    } catch (error) {
+      t.closing = false
+      if (cur() === t) editorState.v.update()
+      throw error
+    }
+    if (discardedRev !== undefined && t.path) void retireDraft(t)
     dropImgBytes(id)
     const i = tabs.indexOf(t)
     if (i < 0) return true
     tabs.splice(i, 1)
+    // 已关闭标签可能仍被一次异步检查引用，及时解除大数组和全文的引用。
+    t.blocks = []
+    t.sourceChange = undefined
+    t.activeRaw = t.activeNorm = t.fullRaw = ''
     if (closed && t.path) {
       if (reason === 'trash') forgetPosition(t.path)
       const enabled = configState.prefs.recordRecent && !configState.settings.recent_hidden

@@ -72,10 +72,13 @@ export async function renameCurrentDoc(inline = false): Promise<void> {
   if (cur() !== t || t.path !== original) return renderStats('当前文稿已变化，已取消重命名')
   if (!original) {
     t.draftTitle = name || undefined
+    // 主动命名也是一次草稿编辑，即使正文为空也要保留标题。
+    t.dirty = docState.dirty = true
+    t.rev++
     updateTitle()
     updateCrumb()
     renderTabBar()
-    if (t.dirty) await writeDraft(t)
+    await writeDraft(t)
     return
   }
   if (!name) return

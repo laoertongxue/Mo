@@ -25,6 +25,7 @@ async function writingEdit(plan: (raw: string) => (TextChange & { placeholder?: 
   if (!t || readOnly || editorState.srcComposing || proxy.ime.isComposing) return
   const tab = t.id
   const wasSource = editingSource()
+  const original = wasSource && srcMode.pages?.active ? srcMode.pages.selection().start : undefined
   const at = wasSource ? srcMode.selectionStart : 0
   editorState.lastEdit = enqueueTabEdit(tab, async () => {
     const raw = await invoke<string>('get_document_text', { tab })
@@ -38,8 +39,11 @@ async function writingEdit(plan: (raw: string) => (TextChange & { placeholder?: 
     if (cur() !== t) return
     if (wasSource && srcModeOn) {
       srcMode.focus()
-      const pos = Math.min(at, srcMode.value.length)
-      srcMode.setSelectionRange(pos, pos)
+      if (original !== undefined && srcMode.pages?.active) await srcMode.pages.select(original)
+      else {
+        const pos = Math.min(at, srcMode.value.length)
+        srcMode.setSelectionRange(pos, pos)
+      }
     } else proxy.ta.focus({ preventScroll: true })
     renderStats(label + ' · 可撤销')
   })
@@ -61,9 +65,16 @@ function tidyPosition(raw: string, source: boolean) {
     if (!a || !f) return null
     return { anchor: a.u16_start + span.aRaw, focus: f.u16_start + span.fRaw }
   }
+  if (source && srcMode.pages?.active) {
+    const r = srcMode.pages.selection()
+    return r.direction === 'backward' ? {anchor:r.end,focus:r.start} : {anchor:r.start,focus:r.end}
+  }
   const whole = source || editorState.wholeDoc || (editorState.activeBlock < 0 && editorState.activeRaw === raw)
   const base = whole ? 0 : editorState.atDocumentEnd ? (cur()?.paragraphEnd?.offset ?? raw.length) : editorState.v.metaAt(editorState.activeBlock)?.u16_start
   if (base === undefined) return ta.selectionStart === ta.selectionEnd ? { anchor: 0, focus: 0 } : null
+  if (!source && editorState.wholeDoc && ta.selectionStart !== ta.selectionEnd) {
+    return ta.selectionDirection === 'backward' ? { anchor: raw.length, focus: 0 } : { anchor: 0, focus: raw.length }
+  }
   const text = whole ? raw : editorState.activeRaw
   if (source ? sourceState.srcRaw !== raw : !raw.startsWith(text, base)) return null
   const left = base + normToRaw(text, ta.selectionStart)
@@ -149,6 +160,11 @@ export async function tidyDocument() {
     if (t.rev !== rev + 1) return
     renderStats('中文排版已整理 · 可一次撤销')
     if (source) {
+      if (srcMode.pages?.active) {
+        await srcMode.pages.select(caret)
+        srcMode.focus({ preventScroll:true })
+        return
+      }
       const pos = rawToNorm(sourceState.srcRaw, caret)
       srcMode.focus({ preventScroll: true })
       srcMode.setSelectionRange(pos, pos)
@@ -170,13 +186,14 @@ export async function tidyDocument() {
 export function insertDiagram(text: string) {
   // 追加到当前块后，避免把列表、表格或代码块从中间拆开。
   const index = editingSource() ? -1 : editorState.activeBlock
+  const sourcePoint = srcMode.pages?.active ? srcMode.pages.selection().start : undefined
   const sourceAt = srcMode.selectionStart
   const tab = tid()
   let inserted = -1
   return writingEdit((raw) => {
     let at = index
     if (index < 0) {
-      const pos = normToRaw(raw, sourceAt)
+      const pos = sourcePoint ?? normToRaw(raw, sourceAt)
       while (at + 1 < editorState.v.metaCount() && editorState.v.metaAt(at + 1)!.u16_start <= pos) at++
     }
     if (at >= 0 && editorState.v.metaAt(at)?.kind === KIND.CODE && !editorState.v.metaAt(at + 1)) {
@@ -197,7 +214,9 @@ export function insertDiagram(text: string) {
     return { start, end: start, text: (prefix + text + suffix).replace(/\n/g, eolOf(raw)), placeholder }
   }, '已插入图表').then(async ok => {
     if (!ok || inserted < 0 || tab !== docState.curId || editTail.has(tab)) return
-    if (srcModeOn) {
+    if (srcModeOn && srcMode.pages?.active) {
+      await selectDiagramLine(inserted, 1)
+    } else if (srcModeOn) {
       const at = rawToNorm(sourceState.srcRaw, inserted)
       const line = sourceState.srcNorm.indexOf('\n', at)
       revealSourceOffset(line < 0 ? at : line + 1)
@@ -224,6 +243,11 @@ export async function editDiagram(index: number) {
   if (start === undefined) return
   if (editorState.viewMode !== 'split') await setViewMode('split')
   if (tab !== docState.curId || editorState.viewMode !== 'split') return
+  if (srcMode.pages?.active) {
+    await selectDiagramLine(start, errorLine)
+    renderStats('左侧修改图表源码，右侧实时预览')
+    return
+  }
   const at = rawToNorm(sourceState.srcRaw, start)
   const line = sourceState.srcNorm.indexOf('\n', at)
   let pos = line >= 0 ? line + 1 : at
@@ -238,7 +262,17 @@ export async function editDiagram(index: number) {
 
 export function revealSourceOffset(pos: number) {
   srcMode.focus({ preventScroll: true })
-  // textarea 的 setSelectionRange 不保证为了新插入点滚动。测量同宽、同换行规则的前缀。
+  // 不折行时只数换行，避免为末尾的插入点再排版一整篇隐藏的前缀。
+  const style = getComputedStyle(srcMode)
+  if (style.whiteSpace === 'pre' && parseFloat(style.lineHeight) > 0) {
+    const text = srcMode.value
+    let row = 0
+    for (let n = text.indexOf('\n'); n >= 0 && n < pos; n = text.indexOf('\n', n + 1)) row++
+    srcMode.setSelectionRange(pos, pos)
+    srcMode.scrollTop = Math.max(0, row * parseFloat(style.lineHeight) + parseFloat(style.paddingTop) - srcMode.clientHeight * .36)
+    return
+  }
+  // 折行时需要实际测量。
   const probe = document.createElement('div')
   const css = getComputedStyle(srcMode)
   probe.style.cssText =
@@ -267,4 +301,21 @@ export function changeTextSize(delta: number) {
   rememberReading(t.path, t.reading)
   updateDocInfo()
   renderStats('正文字号 · ' + size + ' px')
+}
+
+async function selectDiagramLine(start: number, lines: number) {
+  const pages = srcMode.pages
+  if (!pages?.page) return
+  const tab = pages.tab
+  let pos = start
+  for (let n = 0; n < lines; n++) {
+    await pages.select(pos, pos, 'none', false)
+    const current = pages.page
+    if (!current || tab !== pages.tab) return
+    const newline = current.raw.indexOf('\n', pos-current.origin)
+    if (newline < 0) break
+    pos = current.origin + newline + 1
+  }
+  await pages.select(pos)
+  srcMode.focus({preventScroll:true})
 }

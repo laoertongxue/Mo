@@ -8,7 +8,8 @@ use zstd::bulk::{Compressor, Decompressor};
 struct Page {
     start: usize,
     size: usize,
-    bytes: Box<[u8]>,
+    has_zwsp: bool,
+    bytes: Arc<[u8]>,
     dictionary: Option<Arc<[u8]>>,
     text: OnceLock<String>,
 }
@@ -39,6 +40,8 @@ pub(crate) struct Pages {
     pages: Vec<Page>,
     len: usize,
     flat: OnceLock<String>,
+    // flat 在首次展开后可能已经被编辑，不能一概作为可丢弃缓存。
+    flat_edited: bool,
 }
 
 /// 每份文档仅共享一份不可变字典，编码器只在读入期间存活。最初几页独立
@@ -77,15 +80,17 @@ impl PageEncoder {
 impl Pages {
     pub(crate) fn push(&mut self, text: String, encoder: &mut PageEncoder) {
         let size = text.len();
+        let has_zwsp = text.contains('\u{200b}');
         let (bytes, dictionary) = encoder.compress(&text);
         let (bytes, text, dictionary) = if !bytes.is_empty() && bytes.len() < size * 3 / 4 {
-            (bytes.into_boxed_slice(), OnceLock::new(), dictionary)
+            (bytes.into(), OnceLock::new(), dictionary)
         } else {
-            (Box::default(), OnceLock::from(text), None)
+            (Arc::default(), OnceLock::from(text), None)
         };
         self.pages.push(Page {
             start: self.len,
             size,
+            has_zwsp,
             bytes,
             dictionary,
             text,
@@ -93,7 +98,7 @@ impl Pages {
         self.len += size;
     }
 
-    pub(super) fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.len
     }
 
@@ -114,7 +119,56 @@ impl Pages {
         self.flat.get().cloned().unwrap_or_else(|| self.join())
     }
 
-    pub(super) fn full(&self) -> &str {
+    /// 后台快照逐页输出，解压缓冲在进入下一页前释放，不生成或缓存整篇字符串。
+    pub(crate) fn write_chunks(
+        &self,
+        mut write: impl FnMut(&[u8]) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        if let Some(text) = self.flat.get() {
+            return write(text.as_bytes());
+        }
+        let mut decoder = None;
+        for page in &self.pages {
+            if let Some(text) = page.text.get() {
+                write(text.as_bytes())?;
+            } else {
+                write(page.decode(&mut decoder).as_bytes())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 保存快照共享不可变压缩页。只复制编辑过或未压缩的页，不复制已解压的缓存。
+    pub(super) fn snapshot(&self) -> Option<Box<Self>> {
+        if self.flat.get().is_some() {
+            // 展开后编辑直接修改 flat，此时压缩页已不再是最新正文。
+            return None;
+        }
+        let pages = self
+            .pages
+            .iter()
+            .map(|page| Page {
+                start: page.start,
+                size: page.size,
+                has_zwsp: page.has_zwsp,
+                bytes: page.bytes.clone(),
+                dictionary: page.dictionary.clone(),
+                text: if page.bytes.is_empty() {
+                    page.text.clone()
+                } else {
+                    OnceLock::new()
+                },
+            })
+            .collect();
+        Some(Box::new(Self {
+            pages,
+            len: self.len,
+            flat: OnceLock::new(),
+            flat_edited: false,
+        }))
+    }
+
+    pub(crate) fn full(&self) -> &str {
         self.flat.get_or_init(|| self.join())
     }
     pub(super) fn into_full(mut self) -> String {
@@ -125,6 +179,23 @@ impl Pages {
         self.pages
             .partition_point(|p| p.start <= byte)
             .saturating_sub(1)
+    }
+
+    pub(super) fn copy_range(&self, r: Range<usize>) -> String {
+        if r.is_empty() { return String::new(); }
+        if let Some(flat) = self.flat.get() { return flat[r].to_owned(); }
+        let mut text = String::with_capacity(r.len());
+        let mut decoder = None;
+        for p in self.pages[self.index(r.start)..].iter().take_while(|p| p.start < r.end) {
+            let begin = r.start.saturating_sub(p.start);
+            let end = (r.end - p.start).min(p.size);
+            if let Some(s) = p.text.get() {
+                text.push_str(&s[begin..end]);
+            } else {
+                text.push_str(&p.decode(&mut decoder)[begin..end]);
+            }
+        }
+        text
     }
 
     pub(super) fn range(&self, r: Range<usize>) -> (&str, usize) {
@@ -153,19 +224,73 @@ impl Pages {
         }
     }
 
+    pub(super) fn contains_zwsp(&self) -> bool {
+        self.flat.get().map_or_else(
+            || self.pages.iter().any(|p| p.has_zwsp),
+            |s| s.contains('\u{200b}'),
+        )
+    }
+
+    pub(super) fn might_contain_zwsp(&self, start: usize, end: usize) -> bool {
+        self.flat.get().is_some()
+            || self.pages[self.index(start)..=self.index(end.saturating_sub(1).max(start))]
+                .iter()
+                .any(|p| p.has_zwsp)
+    }
+
+    /// 未改动的压缩页共享同一份不可变字节；其余页必须逐字比对。
+    pub(super) fn matches_snapshot(&self, saved: &Pages) -> bool {
+        !self.flat_edited
+            && !saved.flat_edited
+            && self.len == saved.len
+            && self.pages.len() == saved.pages.len()
+            && self.pages.iter().zip(&saved.pages).all(|(a, b)| {
+                a.start == b.start
+                    && a.size == b.size
+                    && if a.bytes.is_empty() {
+                        b.bytes.is_empty() && a.text.get() == b.text.get()
+                    } else {
+                        Arc::ptr_eq(&a.bytes, &b.bytes)
+                    }
+            })
+    }
+
+    pub(super) fn can_edit_page(&self, start: usize, end: usize) -> bool {
+        if self.flat.get().is_some() || self.pages.is_empty() {
+            return false;
+        }
+        let page = &self.pages[self.index(start)];
+        end <= page.start + page.size && end - start < page.size
+    }
+
+    pub(super) fn release_cache(&mut self) {
+        if !self.flat_edited {
+            self.flat.take();
+        }
+        for page in &mut self.pages {
+            if !page.bytes.is_empty() {
+                page.text.take();
+            }
+        }
+    }
+
     pub(super) fn replace_inline(&mut self, byte: usize, old: usize, s: &str) {
         let delta = s.len() as isize - old as isize;
         if let Some(full) = self.flat.get_mut() {
             full.replace_range(byte..byte + old, s);
+            self.flat_edited = true;
         } else {
             let i = self.index(byte);
             let page = &mut self.pages[i];
             page.text();
-            page.text
-                .get_mut()
-                .unwrap()
-                .replace_range(byte - page.start..byte - page.start + old, s);
-            page.bytes = Box::default();
+            let text = page.text.get_mut().unwrap();
+            text.replace_range(byte - page.start..byte - page.start + old, s);
+            if s.contains('\u{200b}') {
+                page.has_zwsp = true;
+            } else if page.has_zwsp && old != 0 {
+                page.has_zwsp = text.contains('\u{200b}');
+            }
+            page.bytes = Arc::default();
             page.dictionary = None;
             page.size = page.size.wrapping_add_signed(delta);
             for p in &mut self.pages[i + 1..] {
@@ -179,6 +304,53 @@ impl Pages {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 只回收可重建页面_已编辑的展开稿不能丢失() {
+        let mut pages = Pages::default();
+        let mut encoder = PageEncoder::default();
+        let raw = "测试段落😀".repeat(3072);
+        pages.push(raw.clone(), &mut encoder);
+        let _ = pages.range(0..3);
+        assert_eq!(pages.full(), raw);
+        pages.release_cache();
+        assert!(pages.flat.get().is_none());
+        assert!(pages.pages[0].text.get().is_none());
+        assert_eq!(pages.full(), raw);
+        pages.replace_inline(0, 3, "改");
+        pages.release_cache();
+        assert_eq!(pages.copy_text(), raw.replacen('测', "改", 1));
+    }
+
+    #[test]
+    fn 快照共享冷页并把后续编辑留给原稿() {
+        let mut pages = Pages::default();
+        let mut encoder = PageEncoder::default();
+        let first = "测试页面".repeat(2000);
+        pages.push(first.clone(), &mut encoder);
+        pages.push("第二页".repeat(1000), &mut encoder);
+        pages.replace_inline(0, 3, "新");
+        let saved = pages.copy_text();
+        let snapshot = pages.snapshot().unwrap();
+        let mut bytes = Vec::new();
+        snapshot
+            .write_chunks(|chunk| {
+                bytes.extend_from_slice(chunk);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(bytes, saved.as_bytes());
+        assert!(snapshot.flat.get().is_none());
+        assert!(Arc::ptr_eq(&snapshot.pages[1].bytes, &pages.pages[1].bytes));
+        assert!(snapshot.pages[1].text.get().is_none());
+        pages.replace_inline(first.len(), 3, "末");
+        pages.replace_inline(0, 3, "又");
+        assert_eq!(snapshot.full(), saved);
+        assert_ne!(pages.full(), snapshot.full());
+        pages.replace_inline(0, 3, "后");
+        assert!(pages.snapshot().is_none());
+        assert!(pages.full().starts_with('后'));
+    }
 
     #[test]
     fn 共享字典不受早期页面编辑和页面回收影响() {

@@ -1,4 +1,5 @@
-import { selection, editorState } from './session'
+import { tid } from '../documents/session'
+import { selection, editorState, splitInputBurst } from './session'
 import { sourceOf } from './block-source'
 import { proxy } from './instance'
 import { wireSourceInput } from './source-input'
@@ -7,7 +8,7 @@ import { wireShortcuts } from '../app/shortcuts'
 import { content, scroller, spacer } from '../app/dom'
 import { readOnly } from './modes'
 import { renderStats } from '../app/status'
-import { setTaskChecked, toggleTask, jumpToFootnote } from './tasks'
+import { setTaskChecked, jumpToFootnote } from './tasks'
 import { detailsProgrammatic, rememberDetailsOpen, writeDetailsOpen } from './details'
 import { wireBlockControls } from './block-controls'
 import { continueAtEnd, placeInGap } from './document-end'
@@ -30,6 +31,14 @@ import { wireTableInput, selectedCells } from './table-input'
 import { showEditorContextMenu } from './context-menu'
 
 export function wireInput() {
+  // 移走再移回原位也意味着重新起笔，不能只依赖两次编辑的偏移是否相邻。
+  const splitHistory = () => {
+    if (!proxy.ime.isComposing && !editorState.srcComposing) splitInputBurst(tid())
+  }
+  document.addEventListener('keydown', e => {
+    if (!e.isComposing && /^(Arrow(Left|Right|Up|Down)|Home|End|PageUp|PageDown)$/.test(e.key)) splitHistory()
+  }, true)
+  document.addEventListener('pointerdown', splitHistory, true)
   wireInlineInput()
   wireTableInput()
   wireSourceInput()
@@ -105,7 +114,7 @@ export function wireInput() {
         renderStats('只读模式不能修改任务')
         return
       }
-      void toggleTask(t)
+      // 鼠标和键盘只从 change 提交一次，以浏览器切换后的状态为准。
       return
     }
     // 脚注引用（M3.1）：点 <sup> 跳到定义块——定义可能在文档另一头。

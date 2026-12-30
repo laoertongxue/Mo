@@ -5,12 +5,14 @@ import { newDoc, openDoc } from '/src/documents/open.ts'
 import { saveTab } from '/src/documents/save.ts'
 import { editorState } from '/src/editor/session.ts'
 import { proxy } from '/src/editor/instance.ts'
-import { scroller, srcMode } from '/src/app/dom.ts'
+import { caretEl, scroller, srcMode } from '/src/app/dom.ts'
 import { setViewMode } from '/src/editor/source.ts'
 import { continueAtEnd } from '/src/editor/document-end.ts'
 import { readPosition, forgetPosition, rememberPosition } from '/src/documents/position.ts'
 import { configState } from '/src/settings/preferences.ts'
 import { reopenClosedTab } from '/src/app/desktop.ts'
+import { doUndo } from '/src/editor/history.ts'
+import { preparePrintStage, groupPrintHeadings } from '/src/export/document.ts'
 
 export async function run({ ck, wait, reset, activate, type }) {
   const path = cur().path
@@ -18,6 +20,34 @@ export async function run({ ck, wait, reset, activate, type }) {
   const ta = proxy.ta
   const text = () => invoke('get_document_text', {tab: cur().id})
   const settle = async () => { await editorState.lastEdit; await v.whenSettled(); await wait(90) }
+  // 仅测试实际打印布局的进出，不打开系统对话框。
+  const checkPrinting = async input => {
+    const start = input.selectionStart, end = input.selectionEnd
+    const prep = await preparePrintStage()
+    try {
+      document.documentElement.dataset.nativePrint = '1'
+      groupPrintHeadings(prep.stage)
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    } finally {
+      delete document.documentElement.dataset.nativePrint
+      prep.cleanup()
+    }
+    await settle()
+    ck(document.activeElement === input && input.selectionStart === start && input.selectionEnd === end,
+      '退出打印排版恢复焦点与选区 · ' + editorState.viewMode)
+  }
+  await reset('打印前的正文')
+  await activate(0,3)
+  await checkPrinting(ta)
+  for (const mode of ['source','split']) {
+    await setViewMode(mode)
+    await settle()
+    srcMode.focus()
+    srcMode.setSelectionRange(1,4)
+    await checkPrinting(srcMode)
+  }
+  await setViewMode('wysiwyg')
+  await settle()
   const openAgain = async () => {
     if (!await closeTab(cur().id)) throw Error('关页失败')
     await openDoc(path,true)
@@ -60,6 +90,19 @@ export async function run({ ck, wait, reset, activate, type }) {
   ck(v.viewportBlock()===reading && editorState.activeBlock===i && ta.selectionStart===offset+1,
     '从空白标签切回长稿，短页高度不截断阅读位置')
   await closeTab(blank)
+  // 不派发 beforeinput，覆盖恢复离屏落点后直接收到 input 的入口。
+  type('返')
+  await settle()
+  const caret = caretEl.getBoundingClientRect()
+  const viewport = scroller.getBoundingClientRect()
+  const expected = lines.slice()
+  expected[i] = expected[i].slice(0,offset+1)+'返'+expected[i].slice(offset+1)
+  ck(await text()===expected.join('\r\n\r\n') && caret.height>0 && caret.top>=viewport.top &&
+    caret.bottom<=viewport.bottom && editorState.activeBlock===i,'离屏仅收到 input，首字和光标回到可见位置')
+  await doUndo()
+  await settle()
+  ck(await text()===edited,'离屏续写一次撤销后全文无损')
+  await saveTab(cur(),false)
   await v.scrollToBlock(lines.length-1)
   await continueAtEnd()
   await settle()

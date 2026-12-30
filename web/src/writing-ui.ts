@@ -164,7 +164,25 @@ export function showWritingPreview(title: string, view: HTMLElement, save?: () =
   close.type = 'button'
   close.textContent = '关闭'
   close.onclick = () => dialog.close()
-  header.append(name, close)
+  header.append(name)
+  if (view instanceof HTMLIFrameElement) {
+    name.textContent = '手机预览'
+    const width = document.createElement('select')
+    width.setAttribute('aria-label', '手机预览宽度')
+    for (const size of [320, 375, 390, 430]) {
+      const option = document.createElement('option')
+      option.value = String(size)
+      option.textContent = size + ' px'
+      width.append(option)
+    }
+    width.value = '375'
+    width.onchange = () => {
+      view.style.width = width.value + 'px'
+      dialog.setAttribute('aria-label', '手机预览 · ' + width.value + ' px')
+    }
+    header.append(width)
+  }
+  header.append(close)
   if (save) {
     const action = document.createElement('button')
     action.type = 'button'
@@ -304,7 +322,7 @@ function publicationText(plain: HTMLElement) {
   return plain.textContent ?? ''
 }
 
-export function addPublicationActions(frame: HTMLIFrameElement, html: string, markdown: string) {
+export function addPublicationActions(frame: HTMLIFrameElement, html: string, markdown: string, current = () => true) {
   const panel = document.createElement('div')
   panel.className = 'writing-publish'
   const status = document.createElement('span')
@@ -321,6 +339,10 @@ export function addPublicationActions(frame: HTMLIFrameElement, html: string, ma
           ? '复制富文本，外链转为文末注释'
           : '复制保留链接的富文本'
     button.onclick = async () => {
+      if (!current()) {
+        status.textContent = '正文已变，请重新预览'
+        return
+      }
       try {
         if (label === '掘金') await navigator.clipboard.writeText(markdown)
         else {

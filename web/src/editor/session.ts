@@ -3,10 +3,12 @@ import type { Virtualizer } from '../virtual'
 
 export type ViewMode = 'wysiwyg' | 'source' | 'split'
 
-type HistoryVisit = { id: string; pending: boolean }
+type HistoryVisit = { id: string; pending: boolean; lastInput?: number }
 
 class EditorState {
+  // 控件持有的标签访问身份只随标签切换变化。输入合并边界另存，不能令正在拖动的控件失效。
   historyVisit?: HistoryVisit
+  inputBurst?: HistoryVisit
   dispatchVisit?: HistoryVisit | null
   viewMode: ViewMode = 'wysiwyg'
   srcComposing = false
@@ -42,7 +44,7 @@ export function enqueueTabEdit(tab: string, job: () => Promise<void>): Promise<v
   const prev = editTail.get(tab) ?? Promise.resolve()
   editInflight++
   // 入队时固定本次访问。即使甲→乙→甲，旧队列也不能消费新访问的首笔。
-  const visit = editorState.historyVisit
+  const visit = editorState.inputBurst ?? editorState.historyVisit
   const dispatch = () => {
     const previous = editorState.dispatchVisit
     editorState.dispatchVisit = visit?.id === tab ? visit : null
@@ -74,8 +76,12 @@ export function enqueueTabEdit(tab: string, job: () => Promise<void>): Promise<v
  */
 export const mergeOpenTabs = new Set<string>()
 export function takeMergeSeed(): boolean {
-  const visit = editorState.dispatchVisit === undefined ? editorState.historyVisit : editorState.dispatchVisit
-  if (!visit?.pending) return false
+  const visit = editorState.dispatchVisit === undefined ? editorState.inputBurst ?? editorState.historyVisit : editorState.dispatchVisit
+  if (!visit) return false
+  const now = performance.now()
+  const paused = visit.lastInput !== undefined && now - visit.lastInput > 1500
+  visit.lastInput = now
+  if (!visit.pending && !paused) return false
   visit.pending = false
   // 到本笔执行时，切走前的输入才保证已经落地。
   const { id } = visit
@@ -85,6 +91,11 @@ export function takeMergeSeed(): boolean {
 
 export function seedTabHistory(id: string) {
   editorState.historyVisit = { id, pending: true }
+  editorState.inputBurst = editorState.historyVisit
+}
+
+export function splitInputBurst(id: string) {
+  if (editorState.historyVisit?.id === id) editorState.inputBurst = { id, pending: true }
 }
 
 export const selection = {

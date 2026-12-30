@@ -1235,6 +1235,35 @@ export function tableColWidths(src: string, table = 0): number[] {
   return tail ? tail.values : []
 }
 
+/** 按可见内容分配比例或彻底移除独立表的列宽注释，不碰表头分隔行。 */
+export function sizeTableColumns(src: string, table: number, available: number, equal = false): string {
+  const reg = regionOfMd(src, table)
+  if (!reg || !Number.isFinite(available) || available < 1) return src
+  const data = mdDataRows(reg)
+  const n = data[0]?.cells.length
+  if (!n || data.some(row => row.cells.length !== n)) return src
+  if (equal) {
+    const tail = tailCols(reg.lines, reg.lastIndex)
+    if (!tail) return src
+    const first = reg.lines[tail.startLine], last = reg.lines[tail.endLine]
+    const at = tail.startLine === reg.lastIndex + 1 ? reg.lines[reg.lastIndex].end : first.start
+    const after = at === first.start ? reg.lines[tail.endLine + 1]?.start ?? last.end : last.end
+    return src.slice(0, at) + src.slice(after)
+  }
+  const weights = Array<number>(n).fill(4)
+  for (const row of data) row.cells.forEach((cell, i) => {
+    let score = 0
+    for (const c of src.slice(cell.start, cell.end).trim()) {
+      score += c.charCodeAt(0) <= 127 ? 0.55 : 1
+      if (score >= 28) break
+    }
+    weights[i] = Math.max(weights[i], score)
+  })
+  const total = weights.reduce((a, b) => a + b, 0)
+  return finishMdColumns(src, reg, [], weights.map(w =>
+    Math.max(48, Math.min(1200, Math.round(48 + Math.max(0, available - n * 48) * w / total)))))
+}
+
 export function tableSetColWidth(src: string, col: number, px: number, table = 0): string {
   if (!Number.isInteger(col) || col < 0 || !Number.isFinite(px)) return src
   const w = Math.max(48, Math.min(1200, Math.round(px)))

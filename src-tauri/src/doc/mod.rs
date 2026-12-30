@@ -5,6 +5,7 @@ pub mod highlight;
 pub mod model;
 pub(crate) mod pages;
 pub mod render;
+pub(crate) mod source;
 
 /// 增量定义表 vs 整篇重扫的差分 fuzz（只在测试里编译）。
 #[cfg(test)]

@@ -15,10 +15,11 @@ use crate::doc::{
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use super::atomic::atomic_write_checked;
 use crate::doc::blocks::{BlockKind, BlockMeta};
@@ -57,7 +58,7 @@ pub enum OpenBlock {
     Repeat([u32; 3]),
 }
 
-fn push_layout(blocks: &mut Vec<OpenBlock>, meta: BlockMeta) {
+pub(crate) fn push_layout(blocks: &mut Vec<OpenBlock>, meta: BlockMeta) {
     match OpenBlock::from(meta) {
         OpenBlock::Paragraph {
             lines,
@@ -120,9 +121,111 @@ pub struct SaveOut {
 }
 
 /// 上次和磁盘对齐时的版本。保存前用它判断文件有没有被别人改过。
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct DiskStamp {
     len: u64,
-    fp: u64,
+    fp: [u8; 32],
+}
+
+/// 本次保存的不可变正文。只有需要刮掉占位符时才保留额外的原稿用于回写核对。
+pub(crate) struct PendingSave {
+    pub path: String,
+    expected: Option<DiskStamp>,
+    body: SaveBody,
+    before_scrub: Option<SaveBody>,
+}
+
+pub(crate) enum SaveBody {
+    Plain(String),
+    Paged(Box<Pages>),
+}
+
+impl SaveBody {
+    fn chunks(&self, mut write: impl FnMut(&[u8]) -> std::io::Result<()>) -> std::io::Result<()> {
+        match self {
+            Self::Plain(text) => write(text.as_bytes()),
+            Self::Paged(pages) => pages.write_chunks(write),
+        }
+    }
+
+    /// 长稿源码跨进程传输直接吃不可变页。不拼接全文，也不生成带转义的 JSON 字符串。
+    pub(crate) fn source_gzip(&self) -> std::io::Result<Vec<u8>> {
+        // 压缩率随文稿而变。分配一次未初始化的容量，不用逐级扩容并复制整段输出。
+        // 预留有上限，极大文稿按需增长；预留失败也不阻止按页压缩。
+        let raw_len = match self {
+            Self::Plain(text) => text.len(),
+            Self::Paged(pages) => pages.len(),
+        };
+        let mut output = Vec::new();
+        let _ = output.try_reserve_exact(raw_len.min(16 * 1024 * 1024));
+        let mut encoder = flate2::write::GzEncoder::new(output, flate2::Compression::fast());
+        self.chunks(|bytes| encoder.write_all(bytes))?;
+        encoder.finish()
+    }
+
+    pub(crate) fn write_draft(&self, file: &mut std::fs::File) -> std::io::Result<()> {
+        self.chunks(|chunk| file.write_all(chunk))
+    }
+
+    fn write_document(&self, file: &mut std::fs::File) -> std::io::Result<DiskStamp> {
+        let mut len = 0;
+        let mut hash = Sha256::new();
+        self.chunks(|bytes| {
+            file.write_all(bytes)?;
+            hash.update(bytes);
+            len += bytes.len() as u64;
+            Ok(())
+        })?;
+        Ok(DiskStamp {
+            len,
+            fp: hash.finalize().into(),
+        })
+    }
+}
+
+impl PendingSave {
+    pub(crate) fn verify(&self) -> Result<(), String> {
+        DocSession::check_target(Path::new(&self.path), self.expected.as_ref())
+    }
+
+    /// 历史版本必须与打开时或上次保存的字节一致。在复制旧稿时核对，
+    /// 避免保存前为了指纹、历史 ID 和写入连续读三遍同一份旧稿。
+    pub(crate) fn protect(&self) -> Result<(), String> {
+        let path = Path::new(&self.path);
+        DocSession::check_access(path, self.expected.as_ref())?;
+        if let Some(previous) = self.expected {
+            super::history::protect_previous(&self.path, previous.len, previous.fp)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn write(
+        &self,
+        sessions: &std::sync::Mutex<HashMap<String, DocSession>>,
+        tab: &str,
+    ) -> Result<bool, String> {
+        super::atomic::atomic_write_with_commit(
+            Path::new(&self.path),
+            |file| self.body.write_document(file),
+            |next, replace| {
+                self.verify()?;
+                let mut docs = crate::lock(sessions);
+                let doc = docs.get_mut(tab).ok_or("文稿已关闭，已停止保存")?;
+                if doc.path != self.path || doc.stamp != self.expected {
+                    return Err("文稿路径或已保存版本已变化，已停止保存".into());
+                }
+                replace()?;
+                // 保存期间文稿可以继续编辑。只更新磁盘基准，不覆盖后来的编辑或撤销栈。
+                doc.stamp = Some(next);
+                let still_original = match &self.before_scrub {
+                    None => false,
+                    Some(SaveBody::Plain(old)) => old == doc.editor.doc.text(),
+                    Some(SaveBody::Paged(old)) => doc.editor.doc.matches_snapshot(old),
+                };
+                Ok(still_original && doc.editor.scrub_zwsp_placeholders())
+            },
+        )
+    }
 }
 
 /// 已打开的文档：源码 + 块索引 + 撤销栈。
@@ -136,6 +239,11 @@ pub struct DocSession {
 }
 
 impl DocSession {
+    pub(crate) fn release_view_cache(&mut self) {
+        self.editor.doc.release_page_cache();
+        self.rendered.get_mut().clear();
+    }
+
     /// 先验证页内全部行都是普通正文或 ATX 标题，才允许跨页使用独立索引。
     /// 任一页具有复杂语法或没有安全切分点，回退到整篇解析。
     pub fn open_indexed(path: &str) -> Result<(Self, DocMeta), String> {
@@ -158,9 +266,9 @@ impl DocSession {
             let (tx, rx) = std::sync::mpsc::sync_channel::<String>(1);
             let (ready, pending) = std::sync::mpsc::sync_channel(1);
             let fingerprint = scope.spawn(move || {
-                let mut hash = FNV_START;
+                let mut hash = Sha256::new();
                 for part in rx {
-                    hash = extend_hash(hash, part.as_bytes());
+                    hash.update(part.as_bytes());
                     ready.send(part).map_err(|_| "正文压缩中断")?;
                 }
                 Ok::<_, &str>(hash)
@@ -254,7 +362,7 @@ impl DocSession {
             doc.attach(pages);
             let stamp = DiskStamp {
                 len: bytes as u64,
-                fp: hash ^ bytes as u64,
+                fp: hash.finalize().into(),
             };
             let block_count = index.len() as u32;
             let session = Self {
@@ -319,8 +427,27 @@ impl DocSession {
         self.layout(false)
     }
 
+    /// 保存清理占位段后保留完整块表的语义，按行段发送布局，逐批释放解压页。
+    pub(crate) fn compact_meta(&mut self) -> DocMeta {
+        let editor = &mut self.editor;
+        let mut blocks = Vec::new();
+        for (i, block) in editor.index.blocks.iter().enumerate() {
+            if i % 256 == 0 {
+                editor.doc.trim_pages(block.start_byte..block.end_byte);
+            }
+            push_layout(&mut blocks, meta_of(&editor.doc, block));
+        }
+        editor.doc.release_page_cache();
+        DocMeta {
+            path: self.path.clone(),
+            byte_len: editor.doc.len() as u64,
+            block_count: editor.index.len() as u32,
+            blocks,
+        }
+    }
+
     fn layout(&self, compact: bool) -> DocMeta {
-        // doc_meta 仍返回独立对象，只有打开文件的两个入口接受压缩格式。
+        // 未显式协商压缩的调用方仍接收完整对象。
         // 只保存本轮最多 256 个索引，引用现有条目，不长期持有正文或复制整份缓存。
         let mut blocks: Vec<OpenBlock> = Vec::with_capacity(self.editor.index.len());
         let mut layouts = HashMap::<&str, (BlockKind, usize)>::new();
@@ -411,6 +538,38 @@ impl DocSession {
         Self::check_target(Path::new(&self.path), self.stamp.as_ref())
     }
 
+    pub(crate) fn draft_snapshot(&self) -> SaveBody {
+        // 草稿必须保留占位和原始换行，不能套用正式保存的清理规则。
+        self.editor
+            .doc
+            .snapshot_pages()
+            .map(SaveBody::Paged)
+            .unwrap_or_else(|| SaveBody::Plain(self.editor.doc.copy_text()))
+    }
+
+    pub(crate) fn prepare_save(&self) -> Result<PendingSave, String> {
+        if self.path.is_empty() {
+            return Err("还没有保存路径".into());
+        }
+        let (body, before_scrub) = if let Some((pages, original)) = self.editor.save_pages() {
+            (SaveBody::Paged(pages), original.map(SaveBody::Paged))
+        } else {
+            let text = self.editor.text_for_save();
+            let original =
+                matches!(text, std::borrow::Cow::Owned(_)).then(|| self.editor.doc.copy_text());
+            (
+                SaveBody::Plain(text.into_owned()),
+                original.map(SaveBody::Plain),
+            )
+        };
+        Ok(PendingSave {
+            path: self.path.clone(),
+            expected: self.stamp,
+            body,
+            before_scrub,
+        })
+    }
+
     fn write_document(&mut self, path: String) -> Result<bool, String> {
         let target = Path::new(&path);
         let same = path == self.path;
@@ -443,7 +602,7 @@ impl DocSession {
     /// 不能因为 mtime/长度相同就放行：rsync -t、云盘回写、粗粒度时间戳
     /// （FAT/exFAT 2 秒窗口）都可能让同长度改写保留原 mtime。同长度时一律读盘比指纹，
     /// 只有长度变化才提前拒绝。
-    fn check_target(path: &Path, expected: Option<&DiskStamp>) -> Result<(), String> {
+    fn check_access(path: &Path, expected: Option<&DiskStamp>) -> Result<(), String> {
         let meta = match std::fs::symlink_metadata(path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && expected.is_none() => {
                 return Ok(())
@@ -471,8 +630,31 @@ impl DocSession {
         if stamp.len != meta.len() {
             return Err("磁盘上的文件已被其他程序修改，没有覆盖。请另存为。".to_string());
         }
-        let disk = std::fs::read(path).map_err(|e| format!("读取 {} 失败：{e}", path.display()))?;
-        if disk.len() as u64 == stamp.len && fingerprint(&disk) == stamp.fp {
+        Ok(())
+    }
+
+    fn check_target(path: &Path, expected: Option<&DiskStamp>) -> Result<(), String> {
+        Self::check_access(path, expected)?;
+        let Some(stamp) = expected else { return Ok(()) };
+        let mut reader = BufReader::with_capacity(
+            128 * 1024,
+            std::fs::File::open(path).map_err(|e| format!("读取 {} 失败：{e}", path.display()))?,
+        );
+        let mut len = 0;
+        let mut hash = Sha256::new();
+        loop {
+            let bytes = reader
+                .fill_buf()
+                .map_err(|e| format!("读取 {} 失败：{e}", path.display()))?;
+            let size = bytes.len();
+            if size == 0 {
+                break;
+            }
+            hash.update(bytes);
+            len += size as u64;
+            reader.consume(size);
+        }
+        if len == stamp.len && hash.finalize()[..] == stamp.fp {
             return Ok(());
         }
         Err("磁盘上的文件已被其他程序修改，没有覆盖。请另存为。".to_string())
@@ -518,37 +700,8 @@ pub(crate) fn strip_verbatim(path: &Path) -> String {
     s.into_owned()
 }
 
-const FNV_START: u64 = 0xcbf29ce484222325u64;
-
-fn fingerprint(bytes: &[u8]) -> u64 {
-    extend_hash(FNV_START, bytes) ^ (bytes.len() as u64)
-}
-
-fn extend_hash(mut hash: u64, bytes: &[u8]) -> u64 {
-    // 保持逐字节 FNV 顺序，减少加载大文件时的迭代与分支开销。
-    const PRIME: u64 = 0x100000001b3;
-    let (words, remainder) = bytes.as_chunks::<8>();
-    for &word in words {
-        let mut n = u64::from_le_bytes(word);
-        macro_rules! step {
-            () => {{
-                hash = (hash ^ (n & 255)).wrapping_mul(PRIME);
-                n >>= 8;
-            }};
-        }
-        step!();
-        step!();
-        step!();
-        step!();
-        step!();
-        step!();
-        step!();
-        hash = (hash ^ n).wrapping_mul(PRIME);
-    }
-    for &b in remainder {
-        hash = (hash ^ b as u64).wrapping_mul(PRIME);
-    }
-    hash
+fn fingerprint(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
 }
 
 /// 从命令行参数里挑出真实存在的文件路径。
@@ -565,18 +718,128 @@ pub fn paths_in_args(args: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    #[test]
+    fn 后台保存只提交快照并保留随后输入及撤销栈() {
+        let p = std::env::temp_dir().join(format!("mo-pending-{}.md", std::process::id()));
+        std::fs::write(&p, "甲\r\n\r\n乙").unwrap();
+        let mut doc = DocSession::open(p.to_str().unwrap()).unwrap();
+        doc.editor.edit(1, 1, "1");
+        let first = doc.prepare_save().unwrap();
+        first.verify().unwrap();
+        let docs = Mutex::new(HashMap::from([("t".to_string(), doc)]));
+        let edit = |docs: &Mutex<HashMap<String, DocSession>>| {
+            let mut guard = docs.lock().unwrap();
+            guard.get_mut("t").unwrap().editor.edit(2, 2, "2");
+        };
+        edit(&docs);
+        assert!(!first.write(&docs, "t").unwrap());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "甲1\r\n\r\n乙");
+        let second = {
+            let mut guard = docs.lock().unwrap();
+            let doc = guard.get_mut("t").unwrap();
+            assert_eq!(doc.editor.doc.text(), "甲12\r\n\r\n乙");
+            doc.editor.undo().unwrap();
+            assert_eq!(doc.editor.doc.text(), "甲1\r\n\r\n乙");
+            doc.editor.redo().unwrap();
+            doc.prepare_save().unwrap()
+        };
+        second.verify().unwrap();
+        second.write(&docs, "t").unwrap();
+        assert!(first.write(&docs, "t").is_err());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "甲12\r\n\r\n乙");
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
+    fn 后台保存拒绝换路径关稿和等长外改且不删除新占位内容() {
+        let dir = std::env::temp_dir().join(format!("mo-pending-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let p = dir.join("原稿.md");
+        std::fs::write(&p, "aa").unwrap();
+        let mut doc = DocSession::open(p.to_str().unwrap()).unwrap();
+        doc.editor.edit_placeholder(2, 2, "\n\n\u{200b}");
+        let pending = doc.prepare_save().unwrap();
+        pending.verify().unwrap();
+        let docs = Mutex::new(HashMap::new());
+        assert!(pending.write(&docs, "t").is_err());
+        let original = doc.path.clone();
+        doc.path = dir.join("新稿.md").to_string_lossy().into_owned();
+        docs.lock().unwrap().insert("t".into(), doc);
+        assert!(pending.write(&docs, "t").is_err());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "aa");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let modified = {
+            let mut guard = docs.lock().unwrap();
+            let doc = guard.get_mut("t").unwrap();
+            doc.path = original;
+            doc.editor.edit(0, 0, "新");
+            doc.editor.doc.copy_text()
+        };
+        assert!(!pending.write(&docs, "t").unwrap());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "aa\n\n");
+        let next = {
+            let guard = docs.lock().unwrap();
+            assert_eq!(guard["t"].editor.doc.text(), modified);
+            guard["t"].prepare_save().unwrap()
+        };
+        next.verify().unwrap();
+        std::fs::write(&p, "bb\n\n").unwrap();
+        assert!(next.write(&docs, "t").is_err());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "bb\n\n");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn 保存保护以磁盘基线校验历史并拒绝覆盖晚到的外部修改() {
+        use super::super::{history, settings};
+        // macOS 的 TMPDIR 可能通过 /var 指向 /private/var，历史记录与打开会话使用同一路径键。
+        let dir = settings::use_test_data_dir("save-protection").canonicalize().unwrap();
+        let path = dir.join("校验.md");
+        let file = path.to_str().unwrap();
+        let original = ("甲😀乙".repeat(40) + "\r\n\r\n").repeat(25000);
+        let changed = original.replacen('甲', "丙", 1);
+        std::fs::write(&path, &original).unwrap();
+        let mut doc = DocSession::open_indexed(file).unwrap().0;
+        doc.editor.edit(1, 1, "修订");
+        let save = doc.prepare_save().unwrap();
+        std::fs::write(&path, &changed).unwrap();
+        assert!(save.protect().is_err());
+        assert!(history::list(file).unwrap().is_empty());
+        std::fs::write(&path, &original).unwrap();
+        save.protect().unwrap();
+        save.protect().unwrap();
+        let index = history::list(file).unwrap();
+        assert_eq!(index.len(), 1);
+        assert!(history::read(file, &index[0].id).unwrap() == original);
+        let docs = Mutex::new(HashMap::from([("t".into(), doc)]));
+        std::fs::write(&path, &changed).unwrap();
+        assert!(save.write(&docs, "t").is_err());
+        assert!(std::fs::read_to_string(&path).unwrap() == changed);
+        std::fs::write(&path, &original).unwrap();
+        save.write(&docs, "t").unwrap();
+        let mut sessions = docs.lock().unwrap();
+        let doc = sessions.get_mut("t").unwrap();
+        doc.verify_disk().unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap() == original.replacen('甲', "甲修订", 1));
+        let compact = doc.compact_meta();
+        assert_eq!(compact.block_count as usize, doc.editor.index.len());
+        assert!(compact.blocks.len() < 8);
+        assert!(doc.editor.doc.snapshot_pages().is_some());
+        settings::clear_test_data_dir();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn 分页指纹与逐字节计算一致() {
         let data: Vec<u8> = (0..=255).collect();
-        let expected = data.iter().fold(FNV_START, |h, &b| {
-            (h ^ b as u64).wrapping_mul(0x100000001b3)
-        });
+        let expected = DiskStamp::from_bytes(&data);
         for i in 0..=data.len() {
-            assert_eq!(
-                extend_hash(extend_hash(FNV_START, &data[..i]), &data[i..]),
-                expected
-            );
+            let mut h = Sha256::new();
+            h.update(&data[..i]);
+            h.update(&data[i..]);
+            assert_eq!(h.finalize()[..], expected.fp);
         }
     }
 
@@ -627,7 +890,12 @@ mod tests {
                 assert_eq!(s.blocks_html(index, 2), reference.blocks_html(index, 2));
                 let at = reference.editor.meta_all()[index].u16_start + 1;
                 let a = s.editor.edit(at, at, "雨后");
-                let b = reference.editor.edit(at, at, "雨后");
+                let mut b = reference.editor.edit(at, at, "雨后");
+                // 版本令牌按文稿实例隔离。先验证各自令牌，再逐字段比较排版和编辑结果。
+                assert_eq!(a.source_version, s.editor.doc.serial);
+                assert_eq!(b.source_version, reference.editor.doc.serial);
+                assert_ne!(a.source_version, b.source_version);
+                b.source_version = a.source_version;
                 assert_eq!(
                     serde_json::to_value(a).unwrap(),
                     serde_json::to_value(b).unwrap()
@@ -666,6 +934,185 @@ mod tests {
                 .is_none()
         );
         assert!(DocSession::read_pages("test", &b"bad\xff"[..]).is_err());
+    }
+
+    #[test]
+    fn 源码跨进程传输保留原始换行和占位符() {
+        use std::io::Read;
+        let text = "甲😀\r\n\r\n\u{200b}乙\n\n".repeat(23000);
+        let (mut doc, _) = DocSession::read_pages("source", text.as_bytes()).unwrap().unwrap();
+        let snapshot = doc.draft_snapshot();
+        assert!(matches!(snapshot, SaveBody::Paged(_)));
+        doc.editor.edit(1, 1, "新");
+        // 带 BOM 的原文会走普通文档路径，分页路径拒绝以 BOM 开头的页。
+        let plain = format!("\u{feff}{text}");
+        for (body, expected) in [(snapshot, &text), (SaveBody::Plain(plain.clone()), &plain)] {
+            let bytes = body.source_gzip().unwrap();
+            assert!(bytes.len() < text.len() / 8);
+            let mut actual = String::new();
+            flate2::read::GzDecoder::new(&bytes[..]).read_to_string(&mut actual).unwrap();
+            assert_eq!(actual.len(), expected.len());
+            assert!(&actual == expected);
+        }
+        assert!(doc.editor.doc.snapshot_pages().is_some());
+    }
+
+    #[test]
+    fn 跨压缩页源码窗口不展开全文且看到编辑后内容() {
+        let raw = ("文中😀".repeat(36) + "\r\n\r\n").repeat(3500);
+        let (mut doc, _) = DocSession::read_pages("view", raw.as_bytes()).unwrap().unwrap();
+        for line in (0..7000).step_by(121) {
+            let part = doc.editor.source_page(Some(line), None, 72);
+            let start = doc.editor.doc.utf16_to_byte(part.origin);
+            assert!(raw[start..].starts_with(&part.raw));
+            assert!(doc.editor.doc.snapshot_pages().is_some());
+        }
+        doc.editor.edit(1,1,"试");
+        let part = doc.editor.source_page(None,Some(1),48);
+        assert!(part.raw.starts_with("文试中😀"));
+        assert!(doc.editor.doc.snapshot_pages().is_some());
+    }
+
+    #[test]
+    fn 分页草稿与正式保存逐页写入且不展开全文() {
+        let dir = super::super::settings::use_test_data_dir("draft-stream");
+        let path = dir.join("长稿.md");
+        let name = path.to_str().unwrap();
+        let text = "春江潮水😀。\r\n\r\n".repeat(23000);
+        std::fs::write(&path, &text).unwrap();
+        let (mut doc, _) = DocSession::read_pages(name, text.as_bytes())
+            .unwrap()
+            .unwrap();
+        doc.editor.edit(1, 1, "甲");
+        let first = doc.draft_snapshot();
+        assert!(matches!(first, SaveBody::Paged(_)));
+        let pending = doc.prepare_save().unwrap();
+        assert!(matches!(pending.body, SaveBody::Paged(_)));
+        doc.editor.edit(2, 2, "乙");
+        let docs = Mutex::new(HashMap::from([("tab".into(), doc)]));
+        super::super::drafts::write_snapshot("p123", name, "长稿", &first).unwrap();
+        let expected = text.replacen('春', "春甲", 1);
+        let (draft, _) = super::super::drafts::read_draft("p123").unwrap().unwrap();
+        assert_eq!(draft, expected);
+        pending.verify().unwrap();
+        pending.write(&docs, "tab").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), expected.as_bytes());
+        let next = docs.lock().unwrap()["tab"].prepare_save().unwrap();
+        assert!(matches!(next.body, SaveBody::Paged(_)));
+        next.verify().unwrap();
+        next.write(&docs, "tab").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            text.replacen('春', "春甲乙", 1)
+        );
+        super::super::settings::clear_test_data_dir();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn 段界编辑和后台清理保留分页与行首表() {
+        for gap in ["\n\n", "\r\n\r\n"] {
+            let source = (0..2500)
+                .map(|i| format!("第{i}段😀中文正文{}{}", "行文".repeat(15), gap))
+                .collect::<String>();
+            let (mut session, _) = DocSession::read_pages("test", source.as_bytes())
+                .unwrap()
+                .unwrap();
+            for i in [0, 1, 538, 1124, 2499] {
+                for tail in [true, false] {
+                    let block = session.editor.index.blocks[i];
+                    let byte = if tail {
+                        block.end_byte
+                    } else {
+                        block.start_byte
+                    };
+                    let at = session.editor.doc.byte_to_utf16(byte) as u32;
+                    let token = if tail {
+                        format!("{gap}\u{200b}")
+                    } else {
+                        gap.to_string()
+                    };
+                    let out = session.editor.edit_placeholder(at, at, &token);
+                    assert_eq!(out.line_delta, 2);
+                    let mut expected = source.clone();
+                    expected.insert_str(byte, &token);
+                    session.release_view_cache();
+                    let actual = &session.editor.doc;
+                    assert!(actual.snapshot_pages().is_some());
+                    assert_eq!(actual.copy_text(), expected);
+                    let reference = Document::new(&expected);
+                    assert_eq!(actual.line_count(), reference.line_count());
+                    for line in 1..=actual.line_count() {
+                        assert_eq!(
+                            actual.line_start_byte(line),
+                            reference.line_start_byte(line)
+                        );
+                        assert_eq!(
+                            actual.line_start_utf16(line),
+                            reference.line_start_utf16(line)
+                        );
+                    }
+                    assert_eq!(session.editor.undo().unwrap().line_delta, -2);
+                    assert!(session.editor.save_pages().is_some());
+                    assert_eq!(session.editor.doc.copy_text(), source);
+                    session.editor.redo().unwrap();
+                    session.release_view_cache();
+                    assert_eq!(session.editor.doc.copy_text(), expected);
+                    session.editor.undo().unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn 分页保存遇到空段时不展开全文且保留之后的输入() {
+        let dir = super::super::settings::use_test_data_dir("pending-break");
+        let name = dir.join("项目.md");
+        let path = name.to_str().unwrap();
+        let raw = "标题和正文😀。\r\n\r\n".repeat(9200);
+        for concurrent in [true, false] {
+            std::fs::write(&name, &raw).unwrap();
+            let (mut session, _) = DocSession::read_pages(path, raw.as_bytes())
+                .unwrap()
+                .unwrap();
+            let b = session.editor.index.blocks[4098];
+            let at = session.editor.doc.byte_to_utf16(b.end_byte) as u32;
+            session.editor.edit_placeholder(at, at, "\r\n\r\n\u{200b}");
+            let saved = session.prepare_save().unwrap();
+            assert!(matches!(saved.body, SaveBody::Paged(_)));
+            assert!(matches!(saved.before_scrub, Some(SaveBody::Paged(_))));
+            let mut expected = raw.clone();
+            expected.insert_str(b.end_byte, "\r\n\r\n");
+            if concurrent {
+                session.editor.edit(at + 4, at + 5, "下一笔");
+            }
+            let docs = Mutex::new(HashMap::from([("t".to_owned(), session)]));
+            saved.verify().unwrap();
+            assert_eq!(saved.write(&docs, "t").unwrap(), !concurrent);
+            assert_eq!(std::fs::read_to_string(&name).unwrap(), expected);
+            if concurrent {
+                expected.insert_str(b.end_byte + 4, "下一笔");
+            }
+            let mut guard = docs.lock().unwrap();
+            let doc = guard.get_mut("t").unwrap();
+            assert_eq!(doc.editor.doc.copy_text(), expected);
+            assert!(doc.editor.doc.snapshot_pages().is_some());
+            let reference = Editor::new(&expected);
+            assert_eq!(doc.editor.index.len(), reference.index.len());
+            for (a, b) in doc.editor.index.blocks.iter().zip(&reference.index.blocks) {
+                assert_eq!(
+                    (a.start_line, a.end_line, a.start_byte, a.end_byte),
+                    (b.start_line, b.end_line, b.start_byte, b.end_byte)
+                );
+            }
+            doc.editor.undo().unwrap();
+            if concurrent {
+                doc.editor.undo().unwrap();
+            }
+            assert_eq!(doc.editor.doc.copy_text(), raw);
+        }
+        super::super::settings::clear_test_data_dir();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

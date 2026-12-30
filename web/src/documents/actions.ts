@@ -2,6 +2,7 @@
 export let offerAutosaveOnce: typeof import('../app/updates').offerAutosaveOnce
 export let renameCurrentDoc: typeof import('./files').renameCurrentDoc
 export let gotoTab: typeof import('./tabs').gotoTab
+export let writeDraft: typeof import('./drafts').writeDraft
 export let saveTab: typeof import('./save').saveTab
 export let closeTab: typeof import('./tabs').closeTab
 export let openDoc: typeof import('./open').openDoc
@@ -20,6 +21,7 @@ export function connectDocuments(actions: {
   offerAutosaveOnce: typeof offerAutosaveOnce
   renameCurrentDoc: typeof renameCurrentDoc
   gotoTab: typeof gotoTab
+  writeDraft: typeof writeDraft
   saveTab: typeof saveTab
   closeTab: typeof closeTab
   openDoc: typeof openDoc
@@ -37,6 +39,7 @@ export function connectDocuments(actions: {
     offerAutosaveOnce,
     renameCurrentDoc,
     gotoTab,
+    writeDraft,
     saveTab,
     closeTab,
     openDoc,

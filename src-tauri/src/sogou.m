@@ -35,6 +35,8 @@ static MoKey classify(NSEvent *event) {
 @interface MoCandidateGate : NSObject <WKScriptMessageHandler>
 @property(nonatomic, weak) WKWebView *view;
 @property(nonatomic, strong) id monitor;
+// 只平衡本视图自己暂停的注册。不能移除设置、查找和标题输入框的已有历史。
+@property(nonatomic, weak) NSUndoManager *documentUndoManager;
 @property(nonatomic, strong) NSMutableArray<NSEvent *> *pending;
 @property(nonatomic) NSUInteger outstanding;
 @property(nonatomic) BOOL afterLetter;
@@ -42,6 +44,19 @@ static MoKey classify(NSEvent *event) {
 @end
 
 @implementation MoCandidateGate
+// 正文代理和源码框的撤销由 Rust 按标签管理。WebKit 再注册一份会让
+// EditCommandComposition 一直持有切走的文字节点，甚至跨过文稿关闭。
+- (void)useDocumentHistory:(NSUndoManager *)manager {
+    NSUndoManager *previous = _documentUndoManager;
+    if (previous == manager) return;
+    _documentUndoManager = nil;
+    if (previous && !previous.isUndoRegistrationEnabled) [previous enableUndoRegistration];
+    if (manager.isUndoRegistrationEnabled && !manager.isUndoing && !manager.isRedoing) {
+        [manager disableUndoRegistration];
+        _documentUndoManager = manager;
+    }
+}
+
 - (BOOL)inEditor {
     NSWindow *window = _view.window;
     return window.isKeyWindow && window.firstResponder == _view &&
@@ -163,6 +178,7 @@ static MoKey classify(NSEvent *event) {
         ![message.body isKindOfClass:NSString.class]) return;
     NSString *signal = message.body;
     if ([signal isEqualToString:@"focus"]) {
+        [self useDocumentHistory:_view.undoManager];
         if (_monitor) return;
         __weak MoCandidateGate *gate = self;
         NSEventMask mask = NSEventMaskKeyDown | NSEventMaskKeyUp | NSEventMaskLeftMouseDown |
@@ -172,6 +188,7 @@ static MoKey classify(NSEvent *event) {
             return target ? [target handle:e] : e;
         }];
     } else if ([signal isEqualToString:@"blur"]) {
+        [self useDocumentHistory:nil];
         if (_monitor) [NSEvent removeMonitor:_monitor];
         _monitor = nil;
         [self reset];
@@ -181,6 +198,8 @@ static MoKey classify(NSEvent *event) {
 }
 
 - (void)dealloc {
+    NSUndoManager *manager = _documentUndoManager;
+    if (manager && !manager.isUndoRegistrationEnabled) [manager enableUndoRegistration];
     if (_monitor) [NSEvent removeMonitor:_monitor];
 }
 @end

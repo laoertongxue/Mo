@@ -69,7 +69,7 @@ export async function showAbout(): Promise<void> {
   a.textContent = '查看版本说明与下载'
   a.onclick = () => void openUrl('https://github.com/laoertongxue/Mo/releases')
   const intro = document.createElement('p')
-  intro.textContent = '在正文中整理段落、图片和表格，重新打开时接着写。可导出 PDF、Word、HTML 和 PNG。'
+  intro.textContent = '在本地写长文、排图表，重开文稿时接着写。随时查看保存详情，导出前检查缺图和链接。支持 PDF、Word、HTML 和 PNG。'
   body.append(name, motto, p, intro)
   if (ver.includes('-')) {
     const note = document.createElement('p')
@@ -258,7 +258,10 @@ export async function lookUpSelection(): Promise<void> {
   if (document.activeElement === srcMode) {
     const a = srcMode.selectionStart ?? 0
     const b = srcMode.selectionEnd ?? a
-    text = srcMode.value.slice(Math.min(a, b), Math.max(a, b))
+    if (srcMode.pages?.active) {
+      const r = srcMode.pages.selection()
+      text = await srcMode.pages.read(r.start,r.end)
+    } else text = srcMode.value.slice(Math.min(a, b), Math.max(a, b))
   } else {
     const a = proxy.ta.selectionStart ?? 0
     const b = proxy.ta.selectionEnd ?? a

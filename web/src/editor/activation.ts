@@ -1,6 +1,6 @@
 import { caretBoundary } from '../caret-boundary'
 import { clearSpan } from './actions'
-import { selection, editorState, editTail, enqueueTabEdit } from './session'
+import { selection, editorState, editTail, enqueueTabEdit, srcModeOn } from './session'
 import { sourceOf, mountedSource } from './block-source'
 import { proxy } from './instance'
 import { docState, cur } from '../documents/session'
@@ -42,7 +42,16 @@ export async function activateBlock(index: number, src: string, caret: number, f
   editorState.caretRaw = caretBoundary(src, clampCaretOffset(src, editorState.v.metaAt(index)?.kind ?? 0, caret))
   editorState.wholeDoc = false
   const t = cur()
-  if (t) t.whole = false
+  if (t) {
+    t.whole = false
+    t.wholeExtent = undefined
+    if (!srcModeOn && !editTail.has(t.id)) t.fullRaw = ''
+    // 刚退出全选时，标签快照也可能仍指向整篇原文。
+    t.activeBlock = index
+    t.activeRaw = src
+    t.activeNorm = editorState.activeNorm
+    t.caretRaw = editorState.caretRaw
+  }
   clearImeOverlay(false)
   overlayState.deferredPatch = null
   proxy.setValue(editorState.activeNorm, rawToNorm(editorState.activeRaw, editorState.caretRaw))

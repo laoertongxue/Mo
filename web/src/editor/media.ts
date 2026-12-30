@@ -1,3 +1,4 @@
+import { saveTab } from '../documents/actions'
 import { blobToDataUrl } from '../export-html'
 import { selection, editorState, enqueueTabEdit } from './session'
 import { blockMeta, eolOf } from './block-source'
@@ -50,7 +51,24 @@ function assetImage(src: string): boolean {
  * 缓存的是**字节**不是 blob URL：块卸载时 `virtual.ts` 会 revoke 掉那个 URL，
  * 缓存 URL 的话重新挂载就会拿到一个已失效的地址（图片变裂图）。
  */
-const imgBytes = new Map<string, Uint8Array<ArrayBuffer>>()
+// 已挂载图片由各自的 blob URL 持有。辅助缓存按字节和条目同时限量，关闭标签后立即归还。
+class ImageCache extends Map<string, Uint8Array<ArrayBuffer>> {
+  private used = 0
+  override set(key: string, value: Uint8Array<ArrayBuffer>) {
+    this.delete(key)
+    if (value.byteLength > 32 * 1024 * 1024) return this
+    while (this.size && (this.used + value.byteLength > 32 * 1024 * 1024 || this.size >= 128)) {
+      this.delete(this.keys().next().value!)
+    }
+    this.used += value.byteLength
+    return super.set(key, value)
+  }
+  override delete(key: string) {
+    this.used -= super.get(key)?.byteLength ?? 0
+    return super.delete(key)
+  }
+}
+const imgBytes = new ImageCache()
 
 export async function openWikilink(title: string): Promise<void> {
   const q = title.trim()
@@ -96,7 +114,8 @@ export async function openWikilink(title: string): Promise<void> {
   }
 }
 
-export async function resolveLocalImages(el: HTMLElement, index?: number): Promise<void> {
+export type ImagePair = [Blob, Blob]
+export async function resolveLocalImages(el: HTMLElement, index?: number, compare?: (pair: ImagePair) => void): Promise<void> {
   const imgs = el.querySelectorAll<HTMLImageElement>('img[src]')
   if (imgs.length === 0) return
   const tab = tid()
@@ -117,9 +136,9 @@ export async function resolveLocalImages(el: HTMLElement, index?: number): Promi
       editorState.v.remeasure(live)
       if (editorState.atDocumentEnd || editorState.activeBlock >= live) scheduleDrawCaret()
     }
-    const fail = () => {
+    const fail = (reason?: unknown) => {
       if (!el.contains(img)) return
-      markImageFail(img)
+      markImageFail(img, typeof reason === 'string' ? reason : undefined)
       measure()
     }
     if (assetImage(src)) {
@@ -142,7 +161,9 @@ export async function resolveLocalImages(el: HTMLElement, index?: number): Promi
     if (!current()) continue
     try {
       const key = `${tab}\u0000${docPath}\u0000${src}`
-      let bytes = imgBytes.get(key)
+      const exporting = el.classList.contains('md-export-stage')
+      const cached = imgBytes.get(key)
+      let bytes = exporting ? undefined : cached
       if (!bytes) {
         const raw = await invoke<ArrayBuffer | number[]>('read_doc_image', { tab, src })
         // Rust 回的是原始字节 → ArrayBuffer；数字数组是旧路径的兜底（慢但能用）。
@@ -152,20 +173,31 @@ export async function resolveLocalImages(el: HTMLElement, index?: number): Promi
         }
         bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw)
         if (!current()) continue
-        imgBytes.set(key, bytes)
+        if (cached && (cached.length !== bytes.length || bytes.some((value, i) => cached[i] !== value))) {
+          const format = /\.(png|jpe?g|webp|gif|avif)$/i.exec(src)?.[1]?.toLowerCase()
+          if (compare && format && cached.byteLength + bytes.byteLength <= 32 * 1024 * 1024) {
+            const type = 'image/' + (format === 'jpg' ? 'jpeg' : format)
+            compare([new Blob([cached], { type }), new Blob([bytes], { type })])
+          }
+          throw new Error('图片与编辑器中的预览不同，请重新打开文稿核对')
+        }
+        if (!exporting) imgBytes.set(key, bytes)
       }
       if (!current() || img.hasAttribute('src')) continue
       // 发布包的 CSP 不允许 fetch(blob:)，导出时直接嵌入已读到的本地图片。
-      if (el.classList.contains('md-export-stage')) {
-        const ext = src.split('.').pop()?.toLowerCase() ?? ''
-        const mime: Record<string, string> = {
-          jpg: 'jpeg', jpeg: 'jpeg', png: 'png', gif: 'gif', webp: 'webp', avif: 'avif',
-          bmp: 'bmp', svg: 'svg+xml', tif: 'tiff', tiff: 'tiff', ico: 'x-icon',
-        }
-        img.src = await blobToDataUrl(new Blob([bytes], { type: 'image/' + (mime[ext] || 'png') }))
+      const ext = src.split('.').pop()?.toLowerCase() ?? ''
+      const mime: Record<string, string> = {
+        jpg: 'jpeg', jpeg: 'jpeg', png: 'png', gif: 'gif', webp: 'webp', avif: 'avif',
+        bmp: 'bmp', svg: 'svg+xml', tif: 'tiff', tiff: 'tiff', ico: 'x-icon',
+      }
+      // WebKit 不会可靠地为无 MIME 的 blob 推断 SVG。
+      const blob = new Blob([bytes], { type: 'image/' + (mime[ext] || 'png') })
+      if (exporting) {
+        img.dataset.fileBytes = String(bytes.byteLength)
+        img.src = await blobToDataUrl(blob)
         continue
       }
-      const url = URL.createObjectURL(new Blob([bytes]))
+      const url = URL.createObjectURL(blob)
       img.dataset.blob = url
       const live = () => current() && img.dataset.blob === url && img.getAttribute('src') === url
       const loaded = () => {
@@ -183,7 +215,12 @@ export async function resolveLocalImages(el: HTMLElement, index?: number): Promi
       void img.decode?.().then(loaded, () => {})
     } catch (e) {
       if (!current()) continue
-      fail()
+      if (el.classList.contains('md-export-stage')) {
+        let label = src
+        try { label = decodeURIComponent(src) } catch { /* 保留原始路径 */ }
+        throw new Error('请先检查图片“' + label + '”。' + String(e).replace(/^Error: /, ''))
+      }
+      fail(String(e).replace(/^Error: /, ''))
       console.warn('读取本地图片失败', src, e)
     }
   }
@@ -263,6 +300,16 @@ document.addEventListener('drop', (e) => {
 
 /** 存图片 + 在光标处插入 `![name](rel)`。 */
 export async function insertImage(file: File, replaceCommand?: (markup: string) => Promise<void>) {
+  if (readOnly || modalLayerOpen() || proxy.ime.isComposing || editorState.srcComposing) return
+  const origin = cur()
+  if (!origin) return
+  const { rev, path } = origin
+  if (!path && !(configState.settings.s3.endpoint && configState.prefs.autoUpload)) {
+    reportFailure('本地图片需要保存位置，请先保存文稿再插入图片。', {
+      label: '保存文稿', run: () => { if (cur() === origin) void saveTab(origin) },
+    })
+    return
+  }
   // 首个 await 前捕获目标：读文件/上传/存图期间切标签不能把图片和 Markdown 写到新标签。
   const target = {
     tab: tid(),
@@ -275,6 +322,11 @@ export async function insertImage(file: File, replaceCommand?: (markup: string) 
     const ext = (file.name.split('.').pop() || 'png').toLowerCase()
     const alt = file.name.replace(/\.[^.]+$/, '').replace(/[\r\n]/g, ' ').replace(/[\\[\]]/g, '\\$&')
     const place = (url: string) => {
+      if (origin !== cur() || origin?.rev !== rev || origin?.path !== path) {
+        throw new Error('插入期间文稿已变化，未修改正文。请重新定位后插入')
+      }
+      // 文件夹或文件名包含空格时，保留为一个完整的 Markdown 目标。
+      if (/\s/.test(url)) url = '<' + url.replace(/</g, '%3C').replace(/>/g, '%3E') + '>'
       const markup = `![${alt}](${url})`
       return replaceCommand ? replaceCommand(markup) : insertAtCaret(markup, target)
     }
@@ -317,9 +369,9 @@ async function insertAtCaret(
     const t = tabs.find((x) => x.id === tab)
     if (block < 0 || whole) {
       const base = t?.fullRaw ?? ''
-      const at = Math.max(0, Math.min(caret, base.length))
+      const at = Math.max(0, Math.min(caret, t?.wholeExtent ?? base.length))
       const out = await invoke<EditOut>('edit', { tab, start: at, end: at, text })
-      if (t) t.fullRaw = base.slice(0, at) + text + base.slice(at)
+      if (t && t.wholeExtent === undefined) t.fullRaw = base.slice(0, at) + text + base.slice(at)
       applyEdit(out, false, tab)
       await syncSourceView(tab)
       return

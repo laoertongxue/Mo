@@ -18,6 +18,45 @@ use super::defs::{
 use super::model::Document;
 use super::render::render_block;
 
+/// 结构编辑仍然运行完整解析器。两侧字节位于替换范围之外，且新旧解析结果
+/// 的行、字节边界和类型一一相等时，视图只需接收中间的变化。两端各多留
+/// 一个块，覆盖间隔空行、缩进、段尾硬换行及块位置改变的影响。
+fn changed_layout(
+    old: &[Block],
+    new: &[Block],
+    start: usize,
+    old_end: usize,
+    new_end: usize,
+    lines: i32,
+) -> Option<(usize, usize, usize)> {
+    if old.len().min(new.len()) < 512 {
+        return None;
+    }
+    let bytes = new_end as isize - old_end as isize;
+    let same = |a: &Block, b: &Block, db: isize, dl: isize| {
+        a.kind == b.kind
+            && a.start_byte.checked_add_signed(db) == Some(b.start_byte)
+            && a.end_byte.checked_add_signed(db) == Some(b.end_byte)
+            && a.start_line.checked_add_signed(dl) == Some(b.start_line)
+            && a.end_line.checked_add_signed(dl) == Some(b.end_line)
+    };
+    let prefix = old.iter().zip(new)
+        .take_while(|(a, b)| a.end_byte < start && same(a, b, 0, 0))
+        .count().saturating_sub(1);
+    let suffix = old[prefix..].iter().rev().zip(new[prefix..].iter().rev())
+        .take_while(|(a, b)| a.start_byte > old_end && b.start_byte > new_end
+            && same(a, b, bytes, lines as isize))
+        .count().saturating_sub(1);
+    let removed = old.len() - prefix - suffix;
+    let added = new.len() - prefix - suffix;
+    // 极大范围仍使用 full 通知，不能把整篇 HTML 送回视图。
+    if added == 0 || removed.max(added) > 256 ||
+        new[prefix + added - 1].end_byte.saturating_sub(new[prefix].start_byte) > 256 * 1024 {
+        return None;
+    }
+    Some((prefix, removed, added))
+}
+
 /// 一次可撤销的变更（**字节**区间）。
 #[derive(Debug, Clone)]
 pub struct Change {
@@ -72,6 +111,8 @@ pub struct RestoredSelection {
 /// 编辑结果：前端据此更新 DOM、光标与虚拟滚动器的块表。
 #[derive(Debug, Clone, Serialize)]
 pub struct EditOut {
+    pub source_version: u64,
+    pub source_lines: usize,
     /// 文档现在的块数。
     pub block_count: u32,
     /// 光标所在块（**新**索引）。
@@ -87,6 +128,8 @@ pub struct EditOut {
     /// 本次编辑让文档的 **UTF-16 长度**变化了多少（插入 - 删除）。
     /// 窗口之后的块，其全局 UTF-16 起点都要跟着平移这么多。
     pub u16_delta: i32,
+    /// 独立段落换行时，窗口以后的块只需调整行号，不必跨进程发送整张块表。
+    pub line_delta: i32,
     /// 重索引窗口：旧块区间 `[win_from, win_from + win_old_len)`
     /// 被 `[win_from, win_from + win_new_len)` 取代。
     pub win_from: u32,
@@ -101,7 +144,7 @@ pub struct EditOut {
     pub full: bool,
     /// 窗口内新块的元数据（顺序对应 win_from..）。
     pub meta: Vec<BlockMeta>,
-    /// 窗口内新块的 HTML（顺序对应 win_from..）。
+    /// 窗口内新块的 HTML（顺序对应 win_from..）。大范围增删时由虚拟视口按需读取。
     pub html: Vec<String>,
     /// 文档级定义（脚注 / 引用式链接定义）这次变了没有。
     ///
@@ -515,7 +558,7 @@ pub struct Editor {
     /// 文档的行尾风格：含 "\r\n" 就是 CRLF。
     /// 前端的 textarea 会把 `\r\n` 规范成 `\n`（HTML 规范），
     /// 所以插入的换行必须转回文档自己的风格，否则行尾会变花。
-    crlf: bool,
+    pub(crate) crlf: bool,
     undo: Vec<Change>,
     redo: Vec<Change>,
     /// 合并输入时上一帧的类型；undo/redo、空行/粘贴、非 merge 编辑后清零。
@@ -923,11 +966,15 @@ impl Editor {
     /// 历史改写只动“当前仍在的占位 span”对应的 inserted/removed 与坐标；
     /// 正文里的 ZWSP（例如删掉的 `a\u{200b}b`）在历史里原样保留（CORE-11）。
     fn placeholder_spans(&self) -> Vec<(usize, usize)> {
-        if !self.doc.text().contains('\u{200b}') {
+        // 所有占位都必须可追溯到有效的插入记录。普通连写无需为此扫描整篇。
+        if !self.undo.iter().any(|change| change.placeholder) || !self.doc.contains_zwsp() {
             return Vec::new();
         }
         let mut spans: Vec<(usize, usize)> = Vec::new();
         for b in &self.index.blocks {
+            if !self.doc.might_contain_zwsp(b.start_byte, b.end_byte) {
+                continue;
+            }
             let src = b.source(&self.doc);
             let pure = src.contains('\u{200b}')
                 && src.chars().all(|c| c == '\u{200b}' || c.is_whitespace());
@@ -969,6 +1016,25 @@ impl Editor {
         spans
     }
 
+    /// 保存撞上刚插入的空段时只从快照中删占位。正文里的零宽字符照常保留。
+    pub(crate) fn save_pages(
+        &self,
+    ) -> Option<(Box<super::pages::Pages>, Option<Box<super::pages::Pages>>)> {
+        let mut output = self.doc.snapshot_pages()?;
+        let spans = self.placeholder_spans();
+        if spans.is_empty() {
+            return Some((output, None));
+        }
+        let original = self.doc.snapshot_pages()?;
+        for (start, end) in spans.into_iter().rev() {
+            if !output.can_edit_page(start, end) {
+                return None;
+            }
+            output.replace_inline(start, end - start, "");
+        }
+        Some((output, Some(original)))
+    }
+
     // 在原子替换成功之前，不动正文、索引和撤销栈。
     pub fn text_for_save(&self) -> std::borrow::Cow<'_, str> {
         let spans = self.placeholder_spans();
@@ -1004,6 +1070,36 @@ impl Editor {
         if !self.rewrite_history_for_scrub(&spans) {
             self.undo.clear();
             self.redo.clear();
+        }
+        // 分页正文中独立的空段不会改变邻段的解析。保留所有换行，只移除占位块。
+        if self.doc.paged()
+            && spans.iter().all(|&(start, end)| {
+                self.index
+                    .blocks
+                    .get(self.block_of(start))
+                    .is_some_and(|b| {
+                        b.kind == BlockKind::Paragraph
+                            && b.start_byte == start
+                            && b.end_byte == end
+                            && b.start_line == b.end_line
+                    })
+            })
+        {
+            for &(start, _) in spans.iter().rev() {
+                self.doc.replace_inline(start, "\u{200b}", "");
+            }
+            let mut removed = 0;
+            self.index.blocks.retain_mut(|block| {
+                if spans.get(removed).is_some_and(|s| s.0 == block.start_byte) {
+                    removed += 1;
+                    return false;
+                }
+                let bytes = removed * '\u{200b}'.len_utf8();
+                block.start_byte -= bytes;
+                block.end_byte -= bytes;
+                true
+            });
+            return true;
         }
         for (start, end) in spans.iter().copied().rev() {
             self.doc.replace(start..end, "");
@@ -1132,6 +1228,11 @@ impl Editor {
         let caret = start + move_offset.unwrap_or(inserted.len());
         // 受影响的旧块要在改之前算出来（改完偏移就变了）。
         let (bs, bend) = self.blocks_around(start, end);
+        if self.index.len() >= 500 && (inserted.contains('\n') || removed.contains('\n')) {
+            if let Some(out) = self.paragraph_break(bs, start, removed, inserted, caret) {
+                return out;
+            }
+        }
         // 分页仅用于无全局定义的普通正文。单行内修改只要保留块首字母，
         // 就不可能产生新的块边界；删除、选区替换和撤销也不需要拼接全文。
         if self.doc.paged()
@@ -1178,6 +1279,8 @@ impl Editor {
                     && super::blocks::container_open(b.source(&self.doc)).is_some()
             });
         let old_marker = has_container && html_container_marker(old_line);
+        let previous_lines = self.doc.line_count();
+        let had_defs = !self.defs.refs.is_empty() || !self.defs.footnotes.is_empty();
         self.doc.replace(start..end, inserted);
         let container_html_merge = has_container && {
             let region = edited_region(self.doc.text(), start, inserted.len());
@@ -1232,7 +1335,22 @@ impl Editor {
             });
         let (win_from, win_old_len, win_new_len) = if rebuild_all {
             let old_len = self.index.len();
-            self.index = BlockIndex::build(&self.doc);
+            let rebuilt = BlockIndex::build(&self.doc);
+            let lines = self.doc.line_count() as i32 - previous_lines as i32;
+            // 换行会保守地触发定义重扫，即使前后都没有引用定义。
+            // 有跨区定义时继续全量同步，防止漏掉区间外的编号变化。
+            let local = if had_defs || !self.defs.refs.is_empty() || !self.defs.footnotes.is_empty() {
+                None
+            } else {
+                changed_layout(&self.index.blocks, &rebuilt.blocks, start, end, new_end, lines)
+            };
+            self.index = rebuilt;
+            if let Some((from, removed_blocks, added_blocks)) = local {
+                let delta = utf16_len(inserted) as i32 - utf16_len(removed) as i32;
+                let mut out = self.out(from, removed_blocks, added_blocks, caret, delta, defs_changed);
+                out.line_delta = lines;
+                return out;
+            }
             (0, old_len, self.index.len())
         } else if within_prose {
             self.shift_paragraph(bs, inserted.len() as isize);
@@ -1250,6 +1368,114 @@ impl Editor {
             u16_delta,
             defs_changed,
         )
+    }
+
+    /// 仅处理由完整空行隔开的单行正文，在行首插空行或在行尾创建占位段及其逆操作。
+    /// 列表、引用、脚注、容器及不能证明边界的修改继续使用原来的完整解析。
+    fn paragraph_break(
+        &mut self,
+        bs: usize,
+        start: usize,
+        removed: &str,
+        inserted: &str,
+        caret: usize,
+    ) -> Option<EditOut> {
+        if !self.defs.footnotes.is_empty() || !self.defs.refs.is_empty() {
+            return None;
+        }
+        let (add, token) = match (removed, inserted) {
+            ("", token) => (true, token),
+            (token, "") => (false, token),
+            _ => return None,
+        };
+        let placeholder = match token {
+            "\n\n" | "\r\n\r\n" => false,
+            "\n\n\u{200b}" | "\r\n\r\n\u{200b}" => true,
+            _ => return None,
+        };
+        let end = start + removed.len();
+        let i = if !add && !placeholder && self.index.blocks[bs].start_byte != end {
+            bs + 1
+        } else {
+            bs
+        };
+        let blocks = &self.index.blocks;
+        let block = *blocks.get(i)?;
+        let plain = |b: &Block| {
+            b.kind == BlockKind::Paragraph
+                && b.start_line == b.end_line
+                && b.start_byte == self.doc.line_start_byte(b.start_line)
+                && b.source(&self.doc).starts_with(char::is_alphabetic)
+        };
+        if !plain(&block)
+            || (placeholder && block.end_byte != start)
+            || (!placeholder && block.start_byte != end)
+        {
+            return None;
+        }
+        let old = if placeholder && !add {
+            let blank = blocks.get(i + 1)?;
+            if blank.kind != BlockKind::Paragraph
+                || blank.end_byte != end
+                || blank.start_line != block.end_line + 2
+                || blank.source(&self.doc) != "\u{200b}"
+            {
+                return None;
+            }
+            2
+        } else {
+            1
+        };
+        if i > 0 {
+            let prev = &blocks[i - 1];
+            if !plain(prev) || prev.end_line + 2 > self.doc.line_of_byte(start) {
+                return None;
+            }
+        }
+        if let Some(next) = blocks.get(i + old) {
+            if !plain(next) || next.start_line < blocks[i + old - 1].end_line + 2 {
+                return None;
+            }
+        }
+        let bytes = inserted.len() as isize - removed.len() as isize;
+        let lines: isize = if add { 2 } else { -2 };
+        self.doc.replace_paragraph_break(start, removed, inserted);
+        let blocks = &mut self.index.blocks;
+        if old == 2 {
+            blocks.remove(i + 1);
+        }
+        for b in &mut blocks[i + usize::from(placeholder)..] {
+            b.start_byte = b.start_byte.wrapping_add_signed(bytes);
+            b.end_byte = b.end_byte.wrapping_add_signed(bytes);
+            b.start_line = b.start_line.wrapping_add_signed(lines);
+            b.end_line = b.end_line.wrapping_add_signed(lines);
+        }
+        let new = if add && placeholder {
+            let tail = start + token.len();
+            blocks.insert(
+                i + 1,
+                Block {
+                    kind: BlockKind::Paragraph,
+                    start_byte: tail - '\u{200b}'.len_utf8(),
+                    end_byte: tail,
+                    start_line: block.end_line + 2,
+                    end_line: block.end_line + 2,
+                },
+            );
+            2
+        } else {
+            1
+        };
+        let mut out = self.out(
+            i,
+            old,
+            new,
+            caret,
+            utf16_len(inserted) as i32 - utf16_len(removed) as i32,
+            false,
+        );
+        out.line_delta = lines as i32;
+        Some(out)
     }
 
     fn shift_paragraph(&mut self, bs: usize, bytes: isize) {
@@ -1654,7 +1880,10 @@ impl Editor {
         // 窗口替换不变量：new_len = old_len - win_old_len + win_new_len。
         let old_blocks = n.saturating_sub(win_new_len) + win_old_len;
         let full = win_from == 0 && win_old_len == old_blocks && win_new_len == n;
-        let html: Vec<String> = if full {
+        // 块数变化时，spliceBlocks 会卸下旧节点并按视口取新内容。
+        // 同块数时仍需更新保留的 DOM，不能省略其 HTML。
+        let viewport_only = n >= 512 && win_new_len != win_old_len && win_new_len > 48;
+        let html: Vec<String> = if full || viewport_only {
             Vec::new()
         } else {
             (win_from..win_from + win_new_len)
@@ -1662,6 +1891,8 @@ impl Editor {
                 .collect()
         };
         EditOut {
+            source_version: self.doc.serial,
+            source_lines: self.doc.line_count(),
             block_count: n as u32,
             caret_block: caret_block as u32,
             caret_u16: caret_u16 as u32,
@@ -1669,6 +1900,7 @@ impl Editor {
             caret_source,
             restored_selection: None,
             u16_delta,
+            line_delta: 0,
             win_from: win_from as u32,
             win_old_len: win_old_len as u32,
             win_new_len: win_new_len as u32,
@@ -1982,6 +2214,109 @@ impl Editor {
 mod tests {
     use super::super::blocks::BlockKind;
     use super::*;
+
+    #[test]
+    fn wide_undo_returns_geometry_without_rendering_offscreen_html() {
+        let base = "段落 **内容** 😀\n\n".repeat(750);
+        let mut e = Editor::new(&base);
+        let range = e.meta_all();
+        let start = range[230].u16_start;
+        let end = range[404].u16_start;
+        e.edit(start, end, "选区替换");
+        let restore = e.undo().unwrap();
+        assert_eq!(e.doc.text(), base);
+        assert!(!restore.full);
+        assert!(restore.meta.len() >= 174 && restore.meta.len() <= 180);
+        assert!(restore.html.is_empty());
+        assert!(serde_json::to_vec(&restore).unwrap().len() < 100 * 1024);
+        let same = e.edit(start, end, &"其他内容\n\n".repeat(174));
+        assert!(!same.full);
+        assert_eq!(same.win_old_len, same.win_new_len);
+        assert_eq!(same.html.len(), same.meta.len());
+    }
+
+    #[test]
+    fn local_rebuild_replays_metadata_and_undo_without_a_full_response() {
+        fn replay(editor: &Editor, prior: &mut Vec<BlockMeta>, out: EditOut) {
+            assert!(!out.full && out.meta.len() <= 12);
+            assert_eq!(out.meta.len(), out.html.len());
+            let first = out.win_from as usize;
+            let past = first + out.win_old_len as usize;
+            for b in &mut prior[past..] {
+                b.start_line = b.start_line.checked_add_signed(out.line_delta).unwrap();
+                b.u16_start = b.u16_start.checked_add_signed(out.u16_delta).unwrap();
+            }
+            prior.splice(first..past, out.meta);
+            assert_eq!(serde_json::to_vec(prior).unwrap(), serde_json::to_vec(&editor.meta_all()).unwrap());
+        }
+        for eol in ["\n", "\r\n"] {
+            let gap=eol.repeat(2);
+            let raw=(0..720).map(|i|format!("第{i}段 **中文**😀")).collect::<Vec<_>>().join(&gap);
+            for i in [0, 1, 256, 712] {
+                let mut e=Editor::new(&raw);
+                let mut blocks=e.meta_all();
+                let start=blocks[i].u16_start;
+                let end=blocks[i+4].u16_start;
+                let change=format!("换段😀{gap}标题{gap}{eol}{eol}");
+                let out=e.edit(start,end,&change);
+                replay(&e, &mut blocks, out);
+                let undo=e.undo().unwrap();
+                replay(&e, &mut blocks, undo);
+                assert_eq!(e.doc.text(),raw);
+                let redo=e.redo().unwrap();
+                replay(&e, &mut blocks, redo);
+            }
+        }
+    }
+
+    #[test]
+    fn isolated_breaks_match_full_rebuild_in_long_documents() {
+        for gap in ["\n\n", "\r\n\r\n"] {
+            let raw = (0..540)
+                .map(|i| format!("第{i}段 **确认**😀"))
+                .collect::<Vec<_>>()
+                .join(gap);
+            for i in [0, 1, 245, 539] {
+                for tail in [false, true] {
+                    let mut editor = Editor::new(&raw);
+                    let block = editor.index.blocks[i];
+                    let at = if tail {
+                        block.end_byte
+                    } else {
+                        block.start_byte
+                    };
+                    let offset = editor.doc.byte_to_utf16(at) as u32;
+                    let mut expected = raw.clone();
+                    let token = if tail {
+                        format!("{gap}\u{200b}")
+                    } else {
+                        gap.to_owned()
+                    };
+                    expected.insert_str(at, &token);
+                    let out = editor.edit_placeholder(offset, offset, &token);
+                    assert_eq!(out.line_delta, 2);
+                    assert!(!out.full);
+                    let check = |e: &Editor, text: &str| {
+                        assert_eq!(e.doc.text(), text);
+                        let full = Editor::new(text);
+                        assert_eq!(e.index.len(), full.index.len());
+                        for (a, b) in e.index.blocks.iter().zip(&full.index.blocks) {
+                            assert_eq!(
+                                (a.kind, a.start_byte, a.end_byte, a.start_line, a.end_line),
+                                (b.kind, b.start_byte, b.end_byte, b.start_line, b.end_line)
+                            );
+                            assert_eq!(a.blank_offsets(&e.doc), b.blank_offsets(&full.doc));
+                        }
+                    };
+                    check(&editor, &expected);
+                    assert_eq!(editor.undo().unwrap().line_delta, -2);
+                    check(&editor, &raw);
+                    assert_eq!(editor.redo().unwrap().line_delta, 2);
+                    check(&editor, &expected);
+                }
+            }
+        }
+    }
 
     #[test]
     fn 草稿保留换行并随撤销重做切换() {

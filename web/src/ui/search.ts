@@ -166,6 +166,10 @@ export function createSearchPanel(h: SearchPanelHandlers) {
     // 截断提示也占一行，但不计入命中数。
     count.textContent = current ? `${idx + 1}/${hitCount}` : hitCount ? String(hitCount) : emptyMessage
     prevBtn.disabled = nextBtn.disabled = repBtn.disabled = repAllBtn.disabled = !hitCount
+    if (rows.length > hitCount) {
+      repAllBtn.disabled = true
+      repAllBtn.title = '结果未列全，请缩小查找范围'
+    } else repAllBtn.title = ''
   }
 
   return {

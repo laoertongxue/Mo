@@ -8,6 +8,7 @@
  * - PNG：html2canvas 把**渲染视图**画到 canvas 上 → toBlob → 落盘。
  */
 
+import { mountMarkup } from './image-policy'
 import { defaultMeasure } from './settings/typography'
 import { sanitizeHtmlDocument } from './export-html'
 import { PNG_PAGE_PX, blockTooTall, groupHeights } from './png-pages'
@@ -75,7 +76,7 @@ export function makeExportStage(htmls: string[]): HTMLElement {
     d.className = 'blk'
     // 与编辑器块同步 data-index：首块 H1 等规则在导出舞台同样命中。
     d.dataset.index = String(i)
-    d.innerHTML = h
+    mountMarkup(d, h, true)
     stage.appendChild(d)
   })
   return stage

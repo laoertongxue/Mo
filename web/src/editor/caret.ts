@@ -7,7 +7,7 @@ import { editorState } from './session'
 import { imeHasOverlay, imeOverlayText, overlayState, imeOverlayAt, holdCaretSteady } from './overlay'
 import { projectVisible } from '../caret-project'
 import { readOnly, keepTypewriter } from './modes'
-import { content, overlay, preeditEl, caretEl } from '../app/dom'
+import { content, overlay, preeditEl, preeditText, caretEl } from '../app/dom'
 import { normToRaw, normalizeSource } from '../proxy'
 import { syncProxyFont } from './composition'
 import { tableEmptyCellRect } from '../table-dom'
@@ -159,7 +159,7 @@ export function drawCaret(fromRetry = false) {
     }
     const text = imeOverlayText()
     preeditEl.hidden = !text
-    preeditEl.textContent = text
+    if (preeditText.data !== text) preeditText.data = text
     Object.assign(preeditEl.style, { left: '16px', top: top + 'px', height: height + 'px', lineHeight: height + 'px' })
     const left = 16 + (text ? preeditEl.offsetWidth : 0)
     Object.assign(caretEl.style, { display: 'block', left: left + 'px', top: top + 'px', height: height + 'px' })
@@ -237,7 +237,7 @@ export function drawCaret(fromRetry = false) {
     const text = imeOverlayText()
     preeditEl.hidden = false
     preeditEl.classList.toggle('pending', !!overlayState.imePendingText && !overlayState.imeComposingText)
-    preeditEl.textContent = text
+    if (preeditText.data !== text) preeditText.data = text
     preeditEl.style.left = `${left}px`
     preeditEl.style.top = `${top}px`
     preeditEl.style.height = `${height}px`
@@ -256,7 +256,7 @@ export function drawCaret(fromRetry = false) {
     proxy.place(new DOMRect(anchor.left, anchor.top, anchor.width, anchor.height), host)
   } else {
     preeditEl.hidden = true
-    preeditEl.textContent = ''
+    if (preeditText.length) preeditText.data = ''
     preeditEl.classList.remove('pending')
     caretEl.style.display = 'block'
     caretEl.style.left = `${left}px`

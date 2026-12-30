@@ -1,3 +1,5 @@
+import { copyMarkup } from './color-glyphs'
+import { readBlockWindow } from './block-window'
 import { copyCellRange, clearCopiedCells } from './table-input'
 import { standaloneImage } from './image-layout'
 import { insertImage } from './actions'
@@ -11,11 +13,11 @@ import { sourceToDom } from '../caret'
 import { srcMode } from '../app/dom'
 import { spanOrdered } from '../editor-context'
 import { invoke } from '@tauri-apps/api/core'
-import { tid } from '../documents/session'
-import { normToRaw } from '../proxy'
+import { cur, tid } from '../documents/session'
+import { normToRaw, normalizeSource } from '../proxy'
 import { hasEditorSelection, editingSource } from './focus'
 import { replaceSpan } from './replace-selection'
-import { sourceState, syncSourceView } from './source'
+import { sourceState, syncSourceView, readSourceText, replaceSourceRange } from './source'
 import type { EditOut } from '../app/types'
 import { applyEdit } from './patch'
 import { readOnly } from './modes'
@@ -61,6 +63,7 @@ async function writeClipboardRich(plain: string, html: string, done: string): Pr
 
 /** 老办法复制：临时 textarea + execCommand（剪贴板 API 不可用时的退路）。 */
 function legacyCopy(text: string): boolean {
+  const previous = document.activeElement
   const ta = document.createElement('textarea')
   ta.value = text
   ta.style.position = 'fixed'
@@ -74,6 +77,7 @@ function legacyCopy(text: string): boolean {
     ok = false
   }
   ta.remove()
+  if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true })
   return ok
 }
 
@@ -124,14 +128,19 @@ function fragmentOf(el: HTMLElement, src: string, s: number, e: number): { plain
   }
   const box = document.createElement('div')
   box.appendChild(range.cloneContents())
-  return { plain: box.innerText, html: box.innerHTML }
+  return { plain: box.innerText, html: copyMarkup(box) }
 }
 
 export async function gatherCopy(): Promise<Copied> {
   if (document.activeElement === srcMode) {
     const a = srcMode.selectionStart ?? 0
     const b = srcMode.selectionEnd ?? a
-    const slice = stripPlaceholderZwsp(a === b ? srcMode.value : srcMode.value.slice(Math.min(a, b), Math.max(a, b)))
+    const pages = srcMode.pages
+    const range = pages?.active ? pages.selection() : undefined
+    const slice = stripPlaceholderZwsp(range && pages?.page
+      ? normalizeSource(await pages.read(range.start === range.end ? 0 : range.start,
+          range.start === range.end ? pages.page.extent : range.end))
+      : a === b ? srcMode.value : srcMode.value.slice(Math.min(a, b), Math.max(a, b)))
     return { plain: slice, html: `<pre>${escapeHtml(slice)}</pre>`, markdown: slice }
   }
   const cells = copyCellRange()
@@ -140,7 +149,7 @@ export async function gatherCopy(): Promise<Copied> {
   if (ord && !(ord.b0 === ord.b1 && ord.r0 === ord.r1)) return gatherSpan(ord)
   if (editorState.wholeDoc) {
     const html = await invoke<string>('doc_html', { tab: tid() })
-    const md = stripPlaceholderZwsp(await invoke<string>('get_document_text', { tab: tid() }))
+    const md = stripPlaceholderZwsp(await readSourceText(tid()))
     return { plain: stripPlaceholderZwsp(htmlToText(html)), html, markdown: md }
   }
   const a = proxy.ta.selectionStart ?? 0
@@ -157,24 +166,22 @@ export async function gatherCopy(): Promise<Copied> {
   const md = stripPlaceholderZwsp(editorState.activeRaw)
   const el = editorState.v?.nodeAt(editorState.activeBlock)
   const plain = stripPlaceholderZwsp(el?.innerText || roughPlain(md))
-  return { plain, html: el?.innerHTML || `<p>${escapeHtml(plain)}</p>`, markdown: md }
+  return { plain, html: (el && copyMarkup(el)) || `<p>${escapeHtml(plain)}</p>`, markdown: md }
 }
 
 async function gatherSpan(ord: { b0: number; r0: number; b1: number; r1: number }): Promise<Copied> {
-  const text = await invoke<string>('get_document_text', { tab: tid() })
-  const m0 = editorState.v.metaAt(ord.b0)
-  const m1 = editorState.v.metaAt(ord.b1)
-  const markdown = stripPlaceholderZwsp(m0 && m1 ? text.slice(m0.u16_start + ord.r0, m1.u16_start + ord.r1) : '')
+  const tab = tid()
+  const owner = cur(), rev = owner?.rev
+  const {text, starts} = await readBlockWindow(tab, i => blockMeta(tab,i), ord.b0, ord.b1)
+  if (cur() !== owner || owner?.rev !== rev) throw new Error('文稿已变化，已取消复制')
+  const markdown = stripPlaceholderZwsp(text.slice(starts[0] + ord.r0, starts[ord.b1-ord.b0] + ord.r1))
   const plains: string[] = []
   const htmls: string[] = []
-  const n = editorState.v.metaCount()
   for (let i = ord.b0; i <= ord.b1; i++) {
-    const meta = editorState.v.metaAt(i)
-    if (!meta) continue
-    const bEnd = i + 1 < n ? (editorState.v.metaAt(i + 1)?.u16_start ?? text.length) : text.length
+    const block = i - ord.b0
+    const full = text.slice(starts[block], starts[block+1])
     const localS = i === ord.b0 ? ord.r0 : 0
-    const localE = i === ord.b1 ? ord.r1 : bEnd - meta.u16_start
-    const full = text.slice(meta.u16_start, bEnd)
+    const localE = i === ord.b1 ? ord.r1 : full.length
     const slice = full.slice(localS, localE)
     const el = editorState.v.nodeAt(i)
     const frag = el ? fragmentOf(el, full, localS, localE) : null
@@ -209,13 +216,29 @@ export async function copyHtml(): Promise<void> {
 }
 
 export async function cutSelection(): Promise<void> {
+  if (readOnly || proxy.ime.isComposing || editorState.srcComposing) return
   const cells = copyCellRange()
   if (cells) {
     if (await writeClipboardRich(cells.plain, cells.html, '已复制所选单元格')) clearCopiedCells(cells.range)
     return
   }
   if (!hasEditorSelection()) return
-  await copyRendered()
+  const owner = cur()
+  if (!owner) return
+  const rev = owner.rev
+  const input = document.activeElement === srcMode ? srcMode : proxy.ta
+  const { selectionStart, selectionEnd, selectionDirection, value } = input
+  const span = selection.spanSel
+  const block = editorState.activeBlock
+  const focus = document.activeElement
+  const same = () => document.activeElement === focus && cur() === owner && owner.rev === rev && !readOnly &&
+    editorState.activeBlock === block && span === selection.spanSel && !proxy.ime.isComposing &&
+    !editorState.srcComposing && input.value === value && input.selectionStart === selectionStart &&
+    input.selectionEnd === selectionEnd && input.selectionDirection === selectionDirection
+  const data = await gatherCopy()
+  if (!same() || (!data.plain && !data.html)) return
+  if (!await writeClipboardRich(data.plain, data.html, '已复制选区')) return
+  if (!same()) return renderStats('选区已变化，已复制并保留原文')
   await replaceEditorText('')
 }
 
@@ -228,6 +251,7 @@ export async function replaceEditorText(text: string): Promise<void> {
   }
   if (editingSource() || document.activeElement === srcMode) {
     const tab = tid()
+    if (srcMode.pages?.active) return replaceSourceRange(srcMode.pages.selection(), text)
     const a = srcMode.selectionStart ?? 0
     const b = srcMode.selectionEnd ?? a
     const start = normToRaw(sourceState.srcRaw, Math.min(a, b))
@@ -260,12 +284,12 @@ export async function replaceEditorText(text: string): Promise<void> {
   const b = normToRaw(raw, proxy.ta.selectionEnd ?? a)
   editorState.lastEdit = enqueueTabEdit(tab, async () => {
     if (editorState.wholeDoc || index < 0) {
-      const base = (await invoke<string>('get_document_text', { tab })) || ''
+      const head = await invoke<{extent:number;crlf:boolean}>('source_page', {tab,at:0,rows:16})
       const out = await invoke<EditOut>('edit', {
         tab,
         start: 0,
-        end: base.length,
-        text: text.replace(/\n/g, eolOf(base)),
+        end: head.extent,
+        text: text.replace(/\n/g, head.crlf ? '\r\n' : '\n'),
       })
       applyEdit(out, false, tab)
       await syncSourceView(tab)

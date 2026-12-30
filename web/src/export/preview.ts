@@ -44,7 +44,7 @@ export async function phonePreview() {
     renderStats('正在生成手机预览…')
     const markdown = stripPlaceholderZwsp(await invoke<string>('get_document_text', { tab: t.id }))
     if (cur() !== t || t.rev !== rev) return
-    const { stage, cleanup } = await preparePrintStage()
+    const { stage, cleanup } = await preparePrintStage(false)
     try {
       const html = await stageDocumentHtml(stage, tabTitle(t), 'A4', '16mm')
       if (t !== cur() || rev !== t?.rev) return renderStats('文档有变化，请重新预览')
@@ -53,7 +53,7 @@ export async function phonePreview() {
       frame.title = '手机排版预览'
       frame.srcdoc = html
       showWritingPreview('手机预览 · 375 px', frame)
-      addPublicationActions(frame, html, markdown)
+      addPublicationActions(frame, html, markdown, () => cur() === t && t.rev === rev && !editTail.has(t.id))
       renderStats('已生成当前版本预览')
     } finally {
       cleanup()

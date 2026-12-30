@@ -21,8 +21,8 @@ const code = stripTypeScriptTypes([
 
 function setup() {
   const noop = () => {}
-  const a = { id: 'a', rev: 1, path: 'a.md', dirty: true }
-  const b = { id: 'b', rev: 2, path: 'b.md', dirty: true }
+  const a = { blocks: [], id: 'a', rev: 1, path: 'a.md', dirty: true }
+  const b = { blocks: [], id: 'b', rev: 2, path: 'b.md', dirty: true }
   const calls: string[] = []
   const nodes = new Map()
   function element() {
@@ -36,8 +36,8 @@ function setup() {
     }
   }
   const ctx: any = {
-    rememberPosition: noop, forgetPosition: noop,
-    nodes, document: {createElement: element, body: element(), getElementById: id => nodes.get(id)},
+    splitInputBurst: noop, rememberPosition: noop, forgetPosition: noop,
+    nodes, document: {querySelector: noop, createElement: element, body: element(), getElementById: id => nodes.get(id)},
     insertBanner: bar => nodes.set(bar.id, bar), scheduleIdle: noop, offerAutosaveOnce: noop,
     draftTails: new Map(), draftProtectedAt: new WeakMap(), updateDirtyUI: noop,
     ...guards, tabs: [a,b], curId: 'a', dirty: true, lastSavedAt: 12, closePrompt: false,
@@ -238,3 +238,88 @@ console.log('save-lifecycle ok')
   assert.ok(!a.dirty && b.dirty && !ctx.nodes.has('document-save-a'))
 }
 console.log('draft recovery and retries ok')
+
+// 手动保存和关闭窗口相邻时只等待本次写盘。不能重新问一次，也不能提前销毁。
+{
+  const {a,b,ctx,calls} = setup()
+  b.dirty = false
+  const writing = Promise.withResolvers<void>()
+  ctx.during = () => writing.promise
+  let questions = 0
+  ctx.askSave = async () => { questions++; return 'cancel' }
+  const saved = ctx.saveTab(a,false)
+  const close = ctx.onCloseRequested()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(questions,0)
+  assert.ok(!calls.includes('close_main_window'))
+  writing.resolve()
+  assert.equal(await saved,true)
+  await close
+  assert.equal(calls.filter(c=>c === 'save_document').length,1)
+  assert.equal(calls.at(-1),'close_main_window')
+}
+{
+  const {a,ctx,calls} = setup()
+  a.path = ''
+  ctx.draftKeyFor = tab => tab.path || 'untitled-isolated'
+  ctx.during = () => { a.rev++ }
+  assert.equal(await ctx.doSaveAs(a),false)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(a.path,'new.md')
+  assert.ok(a.dirty)
+  assert.ok(calls.indexOf('preserve_draft') < calls.indexOf('write_draft') &&
+    calls.indexOf('write_draft') < calls.indexOf('delete_draft'))
+  assert.equal(a.protectedRevision,a.rev)
+  assert.ok(ctx.draftProtectedAt.has(a))
+}
+
+// 人工保存撞上自动保存。不能拒绝这次按键，也不能按点击次数重复写。
+for (const scenario of ['new','same','move','error','typing-again']) {
+  const {a,ctx}=setup()
+  const entered=Promise.withResolvers<void>()
+  const release=Promise.withResolvers<void>()
+  const recorded: number[]=[]
+  ctx.invoke=async (cmd:string)=>{
+    if(cmd!=='save_document')return
+    recorded.push(a.rev)
+    if(recorded.length===1){
+      entered.resolve()
+      await release.promise
+      if(scenario==='error')throw Error('目标文件冲突')
+    }else if(scenario==='typing-again')a.rev++
+    return {path:'a.md',scrubbed:false}
+  }
+  const automatic=ctx.saveTab(a,true,undefined,true)
+  await entered.promise
+  if(scenario!=='same')a.rev++
+  const explicit=[ctx.saveTab(a),ctx.saveTab(a),ctx.saveTab(a)]
+  if(scenario==='move')a.path='other.md'
+  release.resolve()
+  const results=await Promise.all([automatic,...explicit])
+  const clean=scenario==='same'||scenario==='new'
+  assert.deepEqual(recorded,scenario==='new'||scenario==='typing-again'?[1,2]:[1],scenario)
+  assert.deepEqual(results,[clean,clean,clean,clean],scenario)
+  assert.equal(a.dirty,!clean,scenario)
+  assert.equal(a.saving,false)
+  assert.equal(a.fileSave,undefined)
+}
+
+// 快照触发时已有一笔编辑，队列结束前又有下一笔。不能跳过整个自动保存周期。
+{
+  const {a,ctx,calls}=setup()
+  const first=Promise.withResolvers<void>()
+  const next=Promise.withResolvers<void>()
+  ctx.editTail.set(a.id,first.promise)
+  const saving=ctx.saveTab(a,true,undefined,true)
+  a.rev++
+  ctx.editTail.set(a.id,next.promise)
+  first.resolve()
+  assert.equal(await saving,false)
+  assert.equal(calls.filter(c=>c==='save_document').length,1)
+  assert.equal(a.dirty,true)
+  assert.ok(!calls.includes('delete_draft'))
+  ctx.editTail.delete(a.id)
+  next.resolve()
+  assert.equal(await ctx.saveTab(a,true,undefined,true),true)
+  assert.equal(a.dirty,false)
+}

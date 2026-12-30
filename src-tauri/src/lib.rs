@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod doc;
+mod document_channel;
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
@@ -62,6 +63,8 @@ pub struct AppState {
     docs: Mutex<HashMap<String, DocSession>>,
     /// 本会话里用户真正选过的路径：对话框、命令行、拖入、最近打开。
     granted: Mutex<HashSet<String>>,
+    // 仅承认当前文稿刚在系统保存面板选定的位置，前端不能给确认操作另传路径。
+    pending_copies: Mutex<HashMap<String, (String, std::path::PathBuf)>>,
     /// 前端是否已经注册好"关闭前确认"监听。
     ///
     /// 关窗口要拦下来问"要不要保存"，但这件事只有前端能做。前端还没起来
@@ -251,10 +254,66 @@ fn new_document(tab: String, state: tauri::State<AppState>) -> Result<DocMeta, S
     Ok(meta)
 }
 
+/// 批量切稿时只安排一次归还。等当前 IPC 返回，让跨线程的快照和临时缓冲先析构。
+/// 只作用于本应用分配器，不对系统或其他 WebKit 进程制造内存压力。
+#[cfg(target_os = "macos")]
+fn schedule_allocator_trim() {
+    use std::time::{Duration, Instant};
+    static DUE: Mutex<Option<Instant>> = Mutex::new(None);
+    let was_pending = lock(&DUE).replace(Instant::now() + Duration::from_secs(2));
+    if was_pending.is_some() {
+        return;
+    }
+    tauri::async_runtime::spawn_blocking(|| loop {
+        let wait = {
+            let mut due = lock(&DUE);
+            let Some(when) = *due else { return };
+            let wait = when.saturating_duration_since(Instant::now());
+            if wait.is_zero() {
+                *due = None;
+            }
+            wait
+        };
+        if !wait.is_zero() {
+            std::thread::sleep(wait);
+            continue;
+        }
+        unsafe extern "C" {
+            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+        }
+        // SAFETY: macOS malloc.h 允许对本进程所有 zone 释放空闲页，0 表示尽量归还。
+        unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+        return;
+    });
+}
+
+/// 切换到另一份文稿时只清理可重建的显示缓存，后台标签保留修改及撤销记录。
+#[tauri::command]
+fn trim_document_cache(tab: String, state: tauri::State<AppState>) {
+    {
+        let mut sessions = lock(&state.docs);
+        let Some(session) = sessions.get_mut(&tab) else { return };
+        session.release_view_cache();
+    }
+    #[cfg(target_os = "macos")]
+    schedule_allocator_trim();
+}
+
 /// 关掉一个标签页（把文档从内存里放掉）。返回是否真的关掉了。
 #[tauri::command]
 fn close_document(tab: String, state: tauri::State<AppState>) -> bool {
-    lock(&state.docs).remove(&tab).is_some()
+    lock(&state.pending_copies).remove(&tab);
+    let removed = lock(&state.docs).remove(&tab);
+    let Some(doc) = removed else { return false };
+    #[cfg(target_os = "macos")]
+    let large = doc.editor.doc.len() >= 8 * 1024 * 1024;
+    // 在锁外析构正文、撤销历史与渲染缓存。只对本进程已释放的内存提出归还请求。
+    drop(doc);
+    #[cfg(target_os = "macos")]
+    if large {
+        schedule_allocator_trim();
+    }
+    true
 }
 
 /// 列出某个文件的本地历史版本（磁盘上的快照）。
@@ -484,6 +543,49 @@ fn get_blocks_html(
     with_doc(&state, &tab, |s| s.blocks_html(from, count))
 }
 
+/// 只做文件元数据检查，不读链接内容，不在文档锁内等待磁盘。
+#[tauri::command]
+async fn check_export_links(
+    tab: String,
+    links: Vec<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<Option<bool>>, String> {
+    if links.len() > 128 || links.iter().any(|s| s.len() > 4096) {
+        return Err("待检查链接超出单批限制".into());
+    }
+    let path = with_doc(&state, &tab, |s| s.path.clone())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        links.iter().map(|url| app::media::local_link_exists(&path, url)).collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// 预检原稿中可能包含对象的块。保留原块编号，允许定位到屏外错误，不传回整篇长稿。
+#[tauri::command]
+async fn export_object_blocks(
+    tab: String,
+    review: bool,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<(usize, String)>, String> {
+    use doc::blocks::BlockKind;
+    with_doc(&state, &tab, |s| {
+        let mut result = Vec::new();
+        for (index, block) in s.editor.index.blocks.iter().enumerate() {
+            let raw = block.editing_source(&s.editor.doc);
+            let check_text = review && (matches!(block.kind, BlockKind::Heading(_) | BlockKind::Table)
+                || raw.contains('[') || raw.contains("{{") || raw.contains("【") || raw.contains("http"));
+            if check_text || raw.contains("![") || raw.contains('<') || raw.contains('$') || raw.contains("mermaid")
+                || raw.contains("math") || raw.contains("katex") || raw.contains("[^") || raw.contains("[!") {
+                if let Some(html) = s.blocks_html(index, 1).pop() {
+                    result.push((index, html));
+                }
+            }
+        }
+        result
+    })
+}
+
 /// 视口内相邻块一次返回，避免为每张表格、每段双链再走一次 IPC。
 #[tauri::command]
 fn get_viewport(
@@ -606,14 +708,79 @@ fn paragraph_end(
 
 /// 当前文档的块表（**不重读文件**）。源码模式改完文档后用它刷新前端。
 #[tauri::command]
-fn doc_meta(tab: String, state: tauri::State<AppState>) -> Result<DocMeta, String> {
-    with_doc(&state, &tab, |s| s.meta())
+fn doc_meta(tab: String, compact: Option<bool>, state: tauri::State<AppState>) -> Result<DocMeta, String> {
+    with_doc(&state, &tab, |s| if compact == Some(true) { s.compact_meta() } else { s.meta() })
+}
+
+/// 源码导航只跨进程取目标行附近的原文。读取不改变历史。
+#[tauri::command]
+fn source_page(
+    tab: String, line: Option<usize>, at: Option<usize>, rows: usize, state: tauri::State<AppState>,
+) -> Result<doc::source::SourcePage, String> {
+    with_doc(&state, &tab, |s| s.editor.source_page(line, at, rows))
+}
+
+/// 剪贴板等需要显式选中文字的操作。每次最多一个窗口。
+#[tauri::command]
+fn source_slice(
+    tab: String, version: u64, start: usize, end: usize, state: tauri::State<AppState>,
+) -> Result<String, String> {
+    with_doc(&state, &tab, |s| s.editor.source_slice(version, start, end))?
+}
+
+#[tauri::command]
+fn source_edit(
+    tab: String, change: doc::source::SourceEdit, state: tauri::State<AppState>,
+) -> Result<doc::source::SourceResult, String> {
+    ensure_writable(&state)?;
+    with_doc(&state, &tab, |s| s.editor.source_edit(change))?
+}
+
+/// 正文全选只需要末尾 UTF-16 坐标，含文末空行。无需解压整稿或跨进程复制全文。
+#[tauri::command]
+fn document_extent(tab: String, state: tauri::State<AppState>) -> Result<usize, String> {
+    with_doc(&state, &tab, |s| {
+        let doc = &s.editor.doc;
+        doc.byte_to_utf16(doc.len())
+    })
 }
 
 /// 当前文档的全部源码（源码编辑模式用）。
 #[tauri::command]
-fn get_document_text(tab: String, state: tauri::State<AppState>) -> Result<String, String> {
-    with_doc(&state, &tab, |s| s.editor.doc.copy_text())
+async fn get_document_text(
+    tab: String,
+    gzip: Option<bool>,
+    state: tauri::State<'_, AppState>,
+) -> Result<tauri::ipc::Response, String> {
+    if gzip == Some(true) {
+        // 在锁内只取编辑器快照。压缩放在后台执行，和文档保存走不同的输出路径。
+        let body = with_doc(&state, &tab, |s| s.draft_snapshot())?;
+        let bytes = tauri::async_runtime::spawn_blocking(move || body.source_gzip())
+            .await
+            .map_err(|e| format!("源码传输中断：{e}"))?
+            .map_err(|e| format!("源码压缩失败：{e}"))?;
+        return Ok(tauri::ipc::Response::new(bytes));
+    }
+    let text = with_doc(&state, &tab, |s| s.editor.doc.copy_text())?;
+    let json = serde_json::to_string(&text).map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(json))
+}
+
+/// 对比只读当前标签绑定的磁盘文件，不允许前端提供任意路径。
+#[tauri::command]
+async fn compare_saved_copy(tab: String, state: tauri::State<'_, AppState>) -> Result<(String, String), String> {
+    let (path, text) = with_doc(&state, &tab, |s| (s.path.clone(), s.editor.doc.copy_text()))?;
+    if path.is_empty() || require_grant(&state, &path)? != path {
+        return Err("请重新打开原文稿后比较".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let info = std::fs::symlink_metadata(&path).map_err(|e| format!("原文件已移动或不可读：{e}"))?;
+        if !info.is_file() || info.len() > 16 * 1024 * 1024 || text.len() > 16 * 1024 * 1024 {
+            return Err("仅支持对比 16 MB 以内的本地文本，请先另存副本".into());
+        }
+        let disk = std::fs::read_to_string(path).map_err(|e| format!("读取原文件失败：{e}"))?;
+        Ok((disk, text))
+    }).await.map_err(|e| format!("对比中断：{e}"))?
 }
 
 /// 脚注定义所在的**块索引**（前端点脚注引用 `<sup>` 时要跳过去）。
@@ -632,30 +799,34 @@ fn footnote_block(
 
 /// **保存**：原样写回磁盘（Model B）；落盘前刮掉 Enter 占位 ZWSP。
 #[tauri::command]
-fn save_document(
+async fn save_document(
     tab: String,
     downloaded: Option<String>,
-    state: tauri::State<AppState>,
+    app: tauri::AppHandle,
 ) -> Result<SaveOut, String> {
-    let path = with_doc(&state, &tab, |s| Ok::<String, String>(s.path.clone()))??;
-    if !path.is_empty() {
-        with_doc(&state, &tab, |s| s.verify_disk())??;
-        history::snapshot_before_save(&path, "save")
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let pending = with_doc(&state, &tab, |s| s.prepare_save())??;
+        pending.protect()
             .map_err(|e| format!("保存前未能保护原版本，已停止写入，请另存为：{e}"))?;
-    }
-    with_doc(&state, &tab, |s| {
-        if s.path != path {
-            return Err("文稿路径已变化，已停止保存".to_string());
-        }
-        let scrubbed = s.save()?;
+        let scrubbed = pending.write(&state.docs, &tab)?;
         if let Some(remote) = downloaded {
-            app::s3_sync::confirm_download(&s.path, &remote)?;
+            app::s3_sync::confirm_download(&pending.path, &remote)?;
         }
         Ok(SaveOut {
-            path: s.path.clone(),
+            path: pending.path,
             scrubbed,
         })
-    })?
+    })
+    .await
+    .map_err(|e| format!("后台保存失败：{e}"))?
+}
+
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum SaveAsResult {
+    Saved(SaveOut),
+    Conflict { conflict: String },
 }
 
 /// **另存为**：写到新路径，并把当前文档的归属路径换过去。
@@ -665,7 +836,8 @@ async fn save_document_as(
     tab: String,
     suggested_name: Option<String>,
     state: tauri::State<'_, AppState>,
-) -> Result<Option<SaveOut>, String> {
+) -> Result<Option<SaveAsResult>, String> {
+    lock(&state.pending_copies).remove(&tab);
     let (default_name, current) = with_doc(&state, &tab, |s| {
         let name = if s.path.is_empty() {
             // 标题只作新稿的默认文件名，目录与最终路径仍由原生对话框决定。
@@ -712,20 +884,88 @@ async fn save_document_as(
         history::snapshot_before_save(&key, "save-as")
             .map_err(|e| format!("目标版本未能保护，请另选新文件：{e}"))?;
     }
-    let out = with_doc(&state, &tab, |s| {
-        if s.path != current {
-            return Err("另存期间文稿路径已变化，已停止保存".to_string());
+    use app::attachments::CopyError;
+    match save_with_images(&state, &tab, &current, &key) {
+        Ok(out) => Ok(Some(SaveAsResult::Saved(out))),
+        Err(CopyError::Failed(e)) => Err(e),
+        Err(CopyError::Conflict(image)) => {
+            let file = Path::new(&key);
+            let name = file.file_name().ok_or("文件名无效")?;
+            let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+            let folder = (1..=999)
+                .map(|n| {
+                    if n == 1 {
+                        format!("{stem}-副本")
+                    } else {
+                        format!("{stem}-副本-{n}")
+                    }
+                })
+                .find(|dir| !file.with_file_name(dir).exists())
+                .ok_or("副本目录已存在，请另选位置")?;
+            let target = file.with_file_name(&folder).join(name);
+            lock(&state.pending_copies).insert(tab, (current, target));
+            Ok(Some(SaveAsResult::Conflict {
+                conflict: format!("目标目录中的“{}”与原图不同。要新建“{folder}”文件夹，将文稿和原图一起存入吗？已有文件会保留。", image.display()),
+            }))
         }
-        let scrubbed = s.save_as(&key)?;
-        Ok::<SaveOut, String>(SaveOut {
+    }
+}
+
+fn save_with_images(
+    state: &AppState,
+    tab: &str,
+    current: &str,
+    target: &str,
+) -> Result<SaveOut, app::attachments::CopyError> {
+    use app::attachments::{self, CopyError};
+    let out = with_doc(state, tab, |s| {
+        if s.path != current {
+            return Err(CopyError::Failed(
+                "另存期间文稿路径已变化，已停止保存".into(),
+            ));
+        }
+        let scrubbed = attachments::save(s, target)?;
+        Ok(SaveOut {
             path: s.path.clone(),
             scrubbed,
         })
     })??;
-    // 另存为：新路径复制旧文件的标签/星标（未保存的新稿没有标签，会清掉目标路径的残留）；
-    // 旧历史与旧同步状态仍归旧文件，不迁移。
-    let _ = app::notes::copy_path_key(&current, &out.path);
-    Ok(Some(out))
+    let _ = app::notes::copy_path_key(current, &out.path);
+    Ok(out)
+}
+
+#[tauri::command]
+fn confirm_image_copy(
+    tab: String,
+    accept: bool,
+    state: tauri::State<AppState>,
+) -> Result<Option<SaveOut>, String> {
+    use app::attachments::CopyError;
+    let (current, target) = lock(&state.pending_copies)
+        .remove(&tab)
+        .ok_or("另存请求已失效")?;
+    if !accept {
+        return Ok(None);
+    }
+    let dir = target.parent().ok_or("副本目录无效")?;
+    std::fs::create_dir(dir).map_err(|e| format!("无法新建副本目录，请另选位置。{e}"))?;
+    let save = || {
+        if target.exists() || dir.canonicalize().ok().as_deref() != Some(dir) {
+            return Err("副本位置已变化，请重新选择".into());
+        }
+        let key = grant(&state, &target.to_string_lossy())?;
+        save_with_images(&state, &tab, &current, &key)
+            .map(Some)
+            .map_err(|e| match e {
+                CopyError::Failed(msg) => msg,
+                CopyError::Conflict(img) => format!("副本目录存在同名异图：{}", img.display()),
+            })
+    };
+    let result = save();
+    if result.is_err() {
+        let _ = std::fs::remove_dir(dir);
+    }
+    result
 }
 
 /// 补 Markdown 扩展名：只有整段文件名没有 md/markdown/mdown 后缀时才补 `.md`。
@@ -1359,14 +1599,18 @@ async fn export_docx_file(
     default_name: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<Option<String>, String> {
-    let (text, dir) = with_doc(&state, &tab, |s| {
+    let (text, dir, sources) = with_doc(&state, &tab, |s| {
         let dir = Path::new(&s.path)
             .parent()
             .unwrap_or_else(|| Path::new(""))
             .to_path_buf();
-        (s.editor.doc.copy_text(), dir)
+        (
+            s.editor.text_for_save().into_owned(),
+            dir,
+            app::attachments::sources(s),
+        )
     })?;
-    let bytes = app::docx::export_docx(&text, &dir);
+    let bytes = app::docx::export_checked(&text, &dir, Some(&sources?))?;
     let Some(file) = export_dialog(&app, &default_name)
         .add_filter("Word", &["docx"])
         .blocking_save_file()
@@ -1406,11 +1650,22 @@ fn pages_conflicts(plan: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 fn write_png_pages(path: &Path, pages: &[Vec<u8>]) -> Result<(), String> {
-    write_png_pages_with(path, pages, app::atomic::atomic_write)
+    write_png_pages_with(path, pages, |target, bytes| {
+        if target == path {
+            return app::atomic::atomic_write(target, bytes);
+        }
+        // 第 2 页起仅允许独占新建，避免覆盖预检后才出现的同名文件。
+        let mut file = std::fs::File::create_new(target).map_err(|e| e.to_string())?;
+        if let Err(e) = file.write_all(bytes).and_then(|_| file.sync_all()) {
+            drop(file);
+            let _ = std::fs::remove_file(target);
+            return Err(e.to_string());
+        }
+        Ok(())
+    })
 }
 
-/// 写分页 PNG：写任何文件前先检查后续页是否已有同名文件，有冲突就整体放弃；
-/// 中途失败只清理本次新写出的后续页，用户确认过的第 1 页保留。
+/// 先写不允许覆盖的后续页，全部成功后才原子替换用户确认的首页。
 fn write_png_pages_with<F>(path: &Path, pages: &[Vec<u8>], mut write: F) -> Result<(), String>
 where
     F: FnMut(&Path, &[u8]) -> Result<(), String>,
@@ -1430,31 +1685,30 @@ where
             "导出取消：以下后续页文件已存在，请换一个文件名或先移走它们：{names}"
         ));
     }
-    write(&plan[0], &pages[0])?;
-    let mut written: Vec<&PathBuf> = Vec::new();
-    for (i, bytes) in pages.iter().enumerate().skip(1) {
-        match write(&plan[i], bytes) {
-            Ok(()) => written.push(&plan[i]),
-            Err(e) => {
-                let mut leftover = Vec::new();
-                for p in &written {
-                    if std::fs::remove_file(p).is_err() {
-                        leftover.push(p.display().to_string());
-                    }
+    let mut written = Vec::<usize>::new();
+    for i in (1..pages.len()).chain(std::iter::once(0)) {
+        if let Err(error) = write(&plan[i], &pages[i]) {
+            let mut kept = Vec::new();
+            for j in written {
+                let p = &plan[j];
+                if !p.symlink_metadata().is_ok_and(|m| m.is_file())
+                    || !std::fs::read(p).is_ok_and(|bytes| bytes == pages[j])
+                    || std::fs::remove_file(p).is_err()
+                {
+                    kept.push(p.display().to_string());
                 }
-                let cleanup = if leftover.is_empty() {
-                    "已清理本次新写出的后续页".to_string()
-                } else {
-                    format!("以下后续页未能清理：{}", leftover.join("、"))
-                };
-                return Err(format!(
-                    "写入第 {} 页（{}）失败：{e}；{cleanup}；第 1 页已写入 {}",
-                    i + 1,
-                    plan[i].display(),
-                    plan[0].display()
-                ));
             }
+            let cleanup = if kept.is_empty() {
+                "已清理本次写出的后续页".into()
+            } else {
+                format!("这些文件已变化或无法清理，已保留：{}", kept.join("、"))
+            };
+            return Err(format!(
+                "写入第 {} 页（{}）失败：{error}。{cleanup}。未替换第 1 页。",
+                i + 1, plan[i].display()
+            ));
         }
+        written.push(i);
     }
     Ok(())
 }
@@ -1502,13 +1756,13 @@ fn snapshot_draft(
     path: &str,
     title: &str,
 ) -> Result<(), String> {
-    let text = with_doc(state, tab, |s| {
+    let snapshot = with_doc(state, tab, |s| {
         if s.path != path {
             return Err("草稿对应的文档已变更".to_string());
         }
-        Ok(s.editor.doc.copy_text())
+        Ok(s.draft_snapshot())
     })??;
-    app::drafts::write_draft(key, path, title, &text)
+    app::drafts::write_snapshot(key, path, title, &snapshot)
 }
 
 /// 未选择恢复就开始写新稿时，旧稿先独立保留。无论重试多少次，都不覆盖已恢复的副本。
@@ -2131,6 +2385,10 @@ fn build_menu<R: tauri::Runtime>(
         let settings = MenuItemBuilder::with_id("app-settings", "设置…")
             .accelerator("CmdOrCtrl+,")
             .build(app)?;
+        // 系统预设 Quit 会直接终止进程，绕开未落盘文稿的关闭确认。
+        let quit = MenuItemBuilder::with_id("app-quit", format!("退出{}", app_display_name()))
+            .accelerator("CmdOrCtrl+Q")
+            .build(app)?;
         let app_menu = SubmenuBuilder::new(app, app_display_name())
             .item(&about)
             .separator()
@@ -2142,7 +2400,7 @@ fn build_menu<R: tauri::Runtime>(
             .hide_others()
             .show_all()
             .separator()
-            .quit()
+            .item(&quit)
             .build()?;
         bar = bar.item(&app_menu);
     }
@@ -2241,6 +2499,7 @@ pub fn run() {
         .manage(AppState {
             pending: Mutex::new(pending),
             docs: Mutex::new(HashMap::new()),
+            pending_copies: Mutex::new(HashMap::new()),
             granted: Mutex::new(granted),
             close_ready: AtomicBool::new(false),
             read_only: AtomicBool::new(false),
@@ -2248,6 +2507,15 @@ pub fn run() {
         .menu(|app| build_menu(app, false))
         // 菜单条目不做任何事：把 id 发给前端，由前端的命令分发统一处理。
         .on_menu_event(|app, event| {
+            #[cfg(target_os = "macos")]
+            if event.id().as_ref() == "app-quit" {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.close();
+                } else {
+                    app.exit(0);
+                }
+                return;
+            }
             let _ = app.emit("menu-cmd", event.id().as_ref());
         })
         .invoke_handler(tauri::generate_handler![
@@ -2260,7 +2528,10 @@ pub fn run() {
             open_document_background,
             new_document,
             close_document,
+            trim_document_cache,
             get_blocks_html,
+            export_object_blocks,
+            check_export_links,
             get_viewport,
             edit,
             undo,
@@ -2268,10 +2539,17 @@ pub fn run() {
             get_block_source,
             paragraph_end,
             doc_meta,
+            document_channel::connect_document_channel,
+            source_page,
+            source_slice,
+            source_edit,
+            document_extent,
             get_document_text,
+            compare_saved_copy,
             footnote_block,
             save_document,
             save_document_as,
+            confirm_image_copy,
             rename_document,
             history_list,
             history_read,
@@ -2420,6 +2698,7 @@ mod tests {
         let st = AppState {
             pending: Mutex::new(Vec::new()),
             docs: Mutex::new(HashMap::new()),
+            pending_copies: Mutex::new(HashMap::new()),
             granted: Mutex::new(HashSet::new()),
             close_ready: AtomicBool::new(false),
             read_only: AtomicBool::new(false),
@@ -2445,6 +2724,7 @@ mod tests {
         let st = AppState {
             pending: Mutex::new(vec!["a.md".to_string()]),
             docs: Mutex::new(HashMap::from([("t".to_string(), DocSession::empty())])),
+            pending_copies: Mutex::new(HashMap::new()),
             granted: Mutex::new(HashSet::from(["k".to_string()])),
             close_ready: AtomicBool::new(false),
             read_only: AtomicBool::new(false),
@@ -2559,17 +2839,14 @@ mod tests {
     }
 
     #[test]
-    fn 分页png中途失败只清理新写出的后续页() {
+    fn 分页png中途失败保留旧首页并清理新写出的后续页() {
         let d = png_tmp_dir("fail_mid");
         let first = d.join("report.png");
         // 用户在保存框确认覆盖的旧文件：后续页失败也不能删它。
         std::fs::write(&first, b"OLD-FIRST").unwrap();
         let pages = vec![b"NEW-1".to_vec(), b"NEW-2".to_vec(), b"NEW-3".to_vec()];
-        let calls = std::cell::Cell::new(0u32);
         let err = write_png_pages_with(&first, &pages, |p, b| {
-            let n = calls.get() + 1;
-            calls.set(n);
-            if n == 3 {
+            if p.ends_with("report-3.png") {
                 return Err("模拟磁盘写满".into());
             }
             std::fs::write(p, b).map_err(|e| e.to_string())
@@ -2579,8 +2856,8 @@ mod tests {
         assert!(err.contains("已清理"), "错误信息应说明已清理后续页：{err}");
         assert_eq!(
             std::fs::read(&first).unwrap(),
-            b"NEW-1",
-            "第 1 页是确认过的目标，不能删"
+            b"OLD-FIRST",
+            "后续页失败时必须保留旧成品"
         );
         assert!(
             !d.join("report-2.png").exists(),
@@ -2588,6 +2865,26 @@ mod tests {
         );
         assert!(!d.join("report-3.png").exists());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn 分页png首页失败不删除外部改过的后续页() {
+        let d = png_tmp_dir("changed");
+        let first = d.join("doc.png");
+        let second = d.join("doc-2.png");
+        std::fs::write(&first, b"old").unwrap();
+        let err = write_png_pages_with(&first, &[vec![1], vec![2], vec![3]], |p, b| {
+            if p == first {
+                std::fs::write(&second, b"foreign").unwrap();
+                return Err("首页只读".into());
+            }
+            std::fs::write(p, b).map_err(|e| e.to_string())
+        }).unwrap_err();
+        assert!(err.contains("doc-2.png"));
+        assert_eq!(std::fs::read(&first).unwrap(), b"old");
+        assert_eq!(std::fs::read(&second).unwrap(), b"foreign");
+        assert!(!d.join("doc-3.png").exists());
+        let _ = std::fs::remove_dir_all(d);
     }
 
     fn rename_tmp_dir(tag: &str) -> PathBuf {
@@ -2846,6 +3143,7 @@ mod tests {
         let state = AppState {
             pending: Mutex::new(Vec::new()),
             docs: Mutex::new(HashMap::from([("t1".to_string(), session)])),
+            pending_copies: Mutex::new(HashMap::new()),
             granted: Mutex::new(HashSet::new()),
             close_ready: AtomicBool::new(false),
             read_only: AtomicBool::new(false),

@@ -1,3 +1,4 @@
+import { askInApp } from '../ui/dialogs'
 import { lazyPanel } from '../ui/lazy-panel'
 import { drawCaret, paintFindMarks, nudgeFindClear, revealSourceOffset } from './actions'
 import { sourceOf } from './block-source'
@@ -102,12 +103,14 @@ async function runSearch(query: string, keepIndex = 0) {
     const hits = await invoke<SearchHit[]>('search_document', {
       tab,
       query,
-      limit: 2000,
+      limit: 2001,
       caseSensitive: flags.caseSensitive,
       wholeWord: flags.wholeWord,
       regex: flags.useRegex,
     })
     if (stale()) return
+    const truncated = hits.length > 2000
+    if (truncated) hits.length = 2000
     searchState.searchHits = hits
     searchState.searchBind = { tab, rev, query }
     searchState.searchCur = hits.length ? Math.min(keepIndex, hits.length - 1) : -1
@@ -116,9 +119,9 @@ async function runSearch(query: string, keepIndex = 0) {
       detail: `行 ${h.line}`,
       onPick: () => { if (!stale()) void selectHit(i) },
     }))
-    if (hits.length >= 2000) {
+    if (truncated) {
       rows.push({
-        title: '还有更多，只列出前 2000 条',
+        title: '只列出前 2000 条，请缩小查找范围后再全部替换',
         detail: '',
         onPick: () => undefined,
       })
@@ -155,6 +158,11 @@ async function showHit(i: number) {
   const b = binding
   if (!h || !valid(b)) return
   if (editorState.viewMode !== 'wysiwyg') {
+    if (srcMode.pages?.active) {
+      await srcMode.pages.select(h.u16_start, h.u16_end)
+      if (valid(b)) editorState.splitLastSource = true
+      return
+    }
     const start = rawToNorm(sourceState.srcRaw, h.u16_start)
     const end = rawToNorm(sourceState.srcRaw, h.u16_end)
     const focused = document.activeElement
@@ -238,7 +246,7 @@ async function replaceAll() {
       hits = await invoke<SearchHit[]>('search_document', {
         tab,
         query,
-        limit: 0,
+        limit: 2001,
         caseSensitive: flags.caseSensitive,
         wholeWord: flags.wholeWord,
         regex: flags.useRegex,
@@ -248,15 +256,31 @@ async function replaceAll() {
       return
     }
     if (!valid(bound)) return
-    const targets = hits.filter((h) => h.u16_end > h.u16_start).sort((a, b) => b.u16_start - a.u16_start)
-    if (!targets.length) return
+    if (hits.length > 2000) return renderStats('超过 2000 处，请缩小范围后再全部替换')
+    const targets = hits.filter((h) => h.u16_end > h.u16_start).sort((a, b) => a.u16_start - b.u16_start)
+    if (!targets.length) return renderStats('没有可以安全替换的匹配项')
     const fresh = await invoke<string>('get_document_text', { tab })
     if (!valid(bound)) return
-    let next = fresh
+    const action = text ? '替换' : '删除'
+    const preview = targets.slice(0, 3).map(h => {
+      const start = Math.max(h.u16_start - 16, 0)
+      const end = Math.min(fresh.length, h.u16_end + 16)
+      return '第 ' + h.line + ' 行　' + fresh.slice(start, end).slice(0, 64)
+    }).join('\n')
+    const message = '将' + action + ' ' + targets.length + ' 处' +
+      (text ? '，新内容为“' + text.slice(0, 80) + '”' : '') + '。可一次撤销。\n\n' + preview
+    if (!await askInApp(message, '确认' + action + ' ' + targets.length + ' 处')) return
+    if (!valid(bound) || text !== searchPanel.replaceInput.value) return renderStats('文稿或条件已变化，请重新查找')
+    let cursor = 0
+    const parts: string[] = []
     for (const h of targets) {
-      next = next.slice(0, h.u16_start) + text + next.slice(h.u16_end)
+      parts.push(fresh.slice(cursor, h.u16_start), text)
+      cursor = h.u16_end
     }
-    const out = await invoke<EditOut>('edit', { tab, start: 0, end: fresh.length, text: next })
+    parts.push(fresh.slice(cursor))
+    const next = parts.join('')
+    if (next === fresh) return
+    const out = await invoke<EditOut>('edit', { tab, start: 0, end: fresh.length, text: next, snapshotSource: fresh })
     applyEdit(out, false, tab)
     await syncSourceView(tab)
     if (binding !== bound || tab !== docState.curId) return

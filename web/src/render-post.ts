@@ -5,6 +5,7 @@
  * 导出舞台只是克隆 HTML，不经过 onMount，所以要在生成舞台后显式跑一遍。
  */
 import { foldEqIn, inlineOccurrences, dataSrcRange } from './eq-fold.ts'
+import { standaloneImage } from './editor/image-layout.ts'
 import { applyTableWidths } from './table-dom.ts'
 
 export type ExportTocItem = { level: number; text: string }
@@ -133,6 +134,15 @@ export function finalizeExportStage(stage: HTMLElement, opts: FinalizeExportOpti
     const src = opts.sources?.[Number.isFinite(i) ? i : k] ?? null
     enhanceWikilinks(el, src ?? '')
     foldEqIn(el, src ?? '')
+    if (src && el.querySelector('img')) {
+      const layout = standaloneImage(src)
+      const image = el.querySelector('img')!
+      if (layout) {
+        image.dataset.imageAlign = layout.align
+        const width = /\{width=(\d+)\}/.exec(layout.width)
+        if (width) image.style.width = width[1] + 'px'
+      }
+    }
     if (src && el.querySelector('table')) applyTableWidths(el, src)
   })
 }

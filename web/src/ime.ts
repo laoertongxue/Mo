@@ -67,10 +67,15 @@ export class ImeGuard {
     this.confirmedValue = this.ta.value
   }
 
+  private readonly ta: HTMLTextAreaElement
+  private readonly opt: ImeOptions
+
   constructor(
-    private ta: HTMLTextAreaElement,
-    private opt: ImeOptions,
+    ta: HTMLTextAreaElement,
+    opt: ImeOptions,
   ) {
+    this.ta = ta
+    this.opt = opt
     ta.addEventListener('compositionstart', (e) => {
       if (this.composing) return
       this.beforeComposition = ta.value
@@ -169,6 +174,15 @@ export class ImeGuard {
         e.preventDefault()
       }
     })
+  }
+
+  /** 离开源码时解绑输入法回声，避免最后一次选词仍持有全文。 */
+  releaseCommittedText() {
+    if (this.composing) return
+    this.beforeComposition = ''
+    this.confirmedValue = null
+    this.deferredCaret = undefined
+    this.delayedText = ''
   }
 
   get isComposing(): boolean {

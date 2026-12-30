@@ -1,3 +1,5 @@
+import { openDoc } from '/src/documents/open.ts'
+import { closeTab } from '/src/documents/tabs.ts'
 import { invoke } from '@tauri-apps/api/core'
 import { welcomeState } from '/src/app/welcome.ts'
 import { cur, tid } from '/src/documents/session.ts'
@@ -256,46 +258,60 @@ async function edit() {
   ck('fast last request', e.viewMode === 'wysiwyg', e.viewMode)
 }
 export async function run() {
-  const { mode, doc, expected } = await (await fetch('/qa-data')).json()
+  const { files } = await (await fetch('/qa-data')).json()
   const result = { tests }
   try {
     while (!welcomeState.shellReady || !cur()?.path) await wait(100)
-    if (cur().path !== doc) throw Error('wrong path')
-    await e.v.whenSettled()
-    await wait(180)
-    ck('boot', (await read()) === expected)
-    if (mode === 'edit') {
-      configState.settings.autosave_secs = 0
-      applyAutosave()
-      await rendered()
-      await edit()
-      await view('wysiwyg')
-      await applyDocumentText(cur(), expected)
-      await e.v.whenSettled()
-      ck('restore original after edit tests', (await read()) === expected)
-      ck('final save', await saveTab(cur(), false))
-    } else if (mode === 'round') {
-      for (let cycle = 0; cycle < 6; cycle++) {
-        for (const dest of cycle % 2 ? ['split', 'source', 'wysiwyg'] : ['source', 'split', 'wysiwyg']) {
-          await view(dest)
-          ck(
-            cycle + dest,
-            e.viewMode === dest &&
-              (await read()) === expected &&
-              (dest === 'wysiwyg' || srcMode.value === norm(expected)) &&
-              !cur().dirty,
-          )
-        }
-      }
-      ck('save', await saveTab(cur(), false))
-    } else if (mode === 'reopen') {
-      await view('source')
-      ck('source reread', srcMode.value === norm(expected))
-      await view('wysiwyg')
-      ck('return reread', (await read()) === expected)
+    if (cur().path !== files[0].doc) throw Error('wrong starting path')
+    await verify('edit', files[0])
+    for (const file of files.slice(1)) {
+      await invoke('debug_grant_path', { path: file.doc })
+      await openDoc(file.doc, true)
+      await verify('round', file)
+      if (cur().dirty || !await closeTab(cur().id)) throw Error(file.id + ' 关闭失败')
+      await openDoc(file.doc, true)
+      await verify('reopen', file)
+      if (cur().dirty || !await closeTab(cur().id)) throw Error(file.id + ' 重开后关闭失败')
     }
   } catch (e) {
     result.error = String(e) + ' ' + e.stack
   }
   await fetch('/qa-done', { method: 'POST', body: JSON.stringify(result) })
+}
+
+async function verify(mode, { doc, expected }) {
+  if (cur().path !== doc) throw Error('wrong path')
+  await e.v.whenSettled()
+  await wait(180)
+  ck('boot', (await read()) === expected)
+  if (mode === 'edit') {
+    configState.settings.autosave_secs = 0
+    applyAutosave()
+    await rendered()
+    await edit()
+    await view('wysiwyg')
+    await applyDocumentText(cur(), expected)
+    await e.v.whenSettled()
+    ck('restore original after edit tests', (await read()) === expected)
+    ck('final save', await saveTab(cur(), false))
+  } else if (mode === 'round') {
+    for (let cycle = 0; cycle < 6; cycle++) {
+      for (const dest of cycle % 2 ? ['split', 'source', 'wysiwyg'] : ['source', 'split', 'wysiwyg']) {
+        await view(dest)
+        ck(
+          cycle + dest,
+          e.viewMode === dest &&
+            (await read()) === expected &&
+            (dest === 'wysiwyg' || srcMode.value === norm(expected)) &&
+            !cur().dirty,
+        )
+      }
+    }
+    ck('save', await saveTab(cur(), false))
+  } else if (mode === 'reopen') {
+    await view('source')
+    ck('source reread', srcMode.value === norm(expected))
+    await view('wysiwyg')
+    ck('return reread', (await read()) === expected)
+  }
 }

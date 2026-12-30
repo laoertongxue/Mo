@@ -45,6 +45,7 @@ export type SettingsPrefs = {
   colWidth: number
   spellcheck: boolean
   autoUpload: boolean
+  networkImages?: 'ask' | 'never' | 'always'
   showOutline: boolean
   showSidebar: boolean
   sidebarTab: SidebarTab

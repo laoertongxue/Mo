@@ -2,7 +2,9 @@ import { decodeOpenMeta, type OpenMeta } from './open-meta'
 import { gotoTab, rememberRecent } from './actions'
 import type { DocMeta, Tab } from '../app/types'
 import { invoke } from '@tauri-apps/api/core'
-import { tabs, docState } from './session'
+import { pickReusableUntitledTab } from '../draft-key'
+import { editTail } from '../editor/session'
+import { tabs, docState, cur } from './session'
 import { readingForPath, readingDefaults } from '../settings/reading'
 import { readPosition } from './position'
 import { maybeOfferDraft } from './drafts'
@@ -32,6 +34,9 @@ async function openInOrder(path: string, newTab: boolean): Promise<DocMeta> {
       blocks: opened.blocks,
     }
   }
+  // 先打开新会话，成功后才移除首页的占位稿。用户主动新建的标签不参与复用。
+  const placeholder = newTab && tabs.length === 1 && !welcomeState.welcomeDismissed
+    ? pickReusableUntitledTab(tabs) : undefined
   const id = newTab ? `t${++docState.tabSeq}` : docState.curId || `t${++docState.tabSeq}`
   const command = tabs.length ? 'open_document_background' : 'open_document'
   let meta: DocMeta
@@ -79,6 +84,11 @@ async function openInOrder(path: string, newTab: boolean): Promise<DocMeta> {
   const exist = tabs.findIndex((x) => x.id === id)
   if (exist >= 0) tabs[exist] = t
   else tabs.push(t)
+  if (placeholder && cur() === placeholder && !welcomeState.welcomeDismissed &&
+      !editTail.has(placeholder.id) && pickReusableUntitledTab([placeholder]) === placeholder) {
+    tabs.splice(tabs.indexOf(placeholder), 1)
+    void invoke('close_document', { tab: placeholder.id }).catch(console.warn)
+  }
   await gotoTab(id)
   rememberRecent(t.path)
   await maybeOfferDraft(t)

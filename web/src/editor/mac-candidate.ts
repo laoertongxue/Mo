@@ -13,7 +13,16 @@ export function bindCandidateTiming(
   if (!bridge) return
   field.addEventListener('focus', () => bridge.postMessage('focus'))
   field.addEventListener('blur', () => bridge.postMessage('blur'))
-  if (field.ownerDocument.activeElement === field) bridge.postMessage('focus')
+  const doc = field.ownerDocument
+  if (doc.activeElement === field) bridge.postMessage('focus')
+  // WKWebView 的原生撤销注册仅在两个由 Rust 管理历史的输入框里暂停。
+  // 页面切换不保证触发元素 blur，恢复页面时也不一定重新派发 focus。
+  doc.defaultView?.addEventListener('pagehide', () => {
+    if (doc.activeElement === field) bridge.postMessage('blur')
+  })
+  doc.defaultView?.addEventListener('pageshow', event => {
+    if (event.persisted && doc.activeElement === field) bridge.postMessage('focus')
+  })
   field.addEventListener('keydown', e => {
     if (!e.isTrusted || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
     if (/^Key[A-Z]$/.test(e.code)) bridge.postMessage(composing() ? 'marked' : 'plain')

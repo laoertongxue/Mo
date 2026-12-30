@@ -1,4 +1,6 @@
+import { readBlockWindow, absoluteChange } from './block-window'
 import { blockMeta } from './block-source'
+import { findHeading } from '../export/heading-anchors'
 import { readOnly } from './modes'
 import { cur, tid } from '../documents/session'
 import { editorState, selection } from './session'
@@ -36,14 +38,18 @@ export async function moveBlock(from: number, to: number, action: BlockAction = 
     const n = editorState.v.metaCount()
     const meta = blockMeta(tab, from)
     if (!meta || meta.front_matter || to < 0 || to >= n || blockMeta(tab, to)?.front_matter) return
-    const text = await invoke<string>('get_document_text', { tab })
+    const {text, first:base, origin, starts, crlf} = await readBlockWindow(
+      tab, i => blockMeta(tab,i), from, action === 'move' ? to : from, true)
     if (!valid()) return
-    const first = meta.u16_start
-    const next = blockMeta(tab, from + 1)?.u16_start
+    const first = starts[from-base]
+    const next = starts[from-base+1]
     let plan: { start: number; end: number; text: string; placeholder?: boolean } | null
     if (action === 'move') {
-      const starts = Array.from({ length: n }, (_, i) => blockMeta(tab, i)!.u16_start)
-      plan = planBlockMove(text, starts, from, to, { kind: meta.kind, raw: caret })
+      if (crlf && !text.includes('\r\n')) {
+        renderStats('段落换行格式不一致，已保留原文')
+        return
+      }
+      plan = planBlockMove(text, starts, from-base, to-base, { kind: meta.kind, raw: caret })
     } else if (action === 'before' || action === 'after' || action === 'delete' || action === 'duplicate') {
       plan = objectChange(text, first, next, { kind: 'block' }, action)
     } else {
@@ -56,6 +62,7 @@ export async function moveBlock(from: number, to: number, action: BlockAction = 
       return
     }
     if (plan.text === text.slice(plan.start, plan.end)) return
+    plan = absoluteChange(plan, origin)
     const out = await invoke<EditOut>('edit', { tab, ...plan, merge: false })
     if (plan.placeholder) {
       const point = plan.start + plan.text.indexOf('\u200b')
@@ -134,9 +141,13 @@ export function wireDocAnchors(el: HTMLElement): void {
     a.dataset.tocWired = '1'
     a.addEventListener('click', (e) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
-      if (a.closest('sup.footnote-ref')) return
+      if (a.closest('sup.footnote-ref,.footnote-backref,.md-wikilink')) return
       e.preventDefault()
-      const label = (a.textContent || '').trim()
+      const owner = cur()
+      if (!owner) return
+      const { rev } = owner
+      const visit = editorState.historyVisit
+      const current = () => cur() === owner && owner.rev === rev && editorState.historyVisit === visit
       let href = (a.getAttribute('href') || '').slice(1)
       try {
         href = decodeURIComponent(href)
@@ -144,10 +155,11 @@ export function wireDocAnchors(el: HTMLElement): void {
         /* 转义坏了（如 `#100%`）就按原文查 */
       }
       void (async () => {
-        const items = await invoke<OutlineItem[]>('outline_document', { tab: tid() })
-        const hit = items.find((o) => o.text.trim() === label || o.text.trim() === href)
-        if (hit) await jumpTo(hit.block, hit.u16_start, true)
-      })()
+        const items = await invoke<OutlineItem[]>('outline_document', { tab: owner.id })
+        if (!current() || !a.isConnected) return
+        const hit = findHeading(items, href)
+        if (hit) await jumpTo(hit.block, hit.u16_start, true, current)
+      })().catch(() => { if (current()) renderStats('文内跳转失败，请稍后重试') })
     })
   })
 }

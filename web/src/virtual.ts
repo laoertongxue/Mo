@@ -1,3 +1,4 @@
+import { LayoutBuffers } from './layout-buffers.ts'
 /**
  * M1 虚拟化：高度估算器 + 虚拟滚动器。
  *
@@ -10,6 +11,8 @@
  *    视口要同步补偿，否则滚动过程中内容会往上跳。
  */
 
+import { mountMarkup } from './image-policy.ts'
+import { appendGlyphText, reuseColorGlyphs } from './editor/color-glyphs.ts'
 import { dailyReading, defaultMeasure } from './settings/typography.ts'
 
 /** 块类型编码——必须与 Rust 侧 `src-tauri/src/app/files.rs` 的 `kind` 模块一致。 */
@@ -169,7 +172,7 @@ export function readU16(blocks: BlockMeta[], adj: U16Adjust, i: number): BlockMe
 }
 
 /** 和 `foldU16` 同一套下标规则，作用在数字数组上（块的像素偏移表）。 */
-export function foldNum(values: number[], adj: U16Adjust, from: number, delta: number) {
+export function foldNum(values: number[] | Float64Array, adj: U16Adjust, from: number, delta: number) {
   if (delta === 0) return
   if (adj.bias === 0) {
     adj.from = from
@@ -192,7 +195,7 @@ export function foldNum(values: number[], adj: U16Adjust, from: number, delta: n
   adj.bias = delta
 }
 
-export function readNum(values: number[], adj: U16Adjust, i: number): number {
+export function readNum(values: number[] | Float64Array, adj: U16Adjust, i: number): number {
   const v = values[i] ?? 0
   return adj.bias !== 0 && i >= adj.from ? v + adj.bias : v
 }
@@ -704,11 +707,20 @@ export class Virtualizer {
   get navigationVersion() { return this.navigation }
 
   private meta: BlockMeta[] = []
-  private heights: number[] = []
-  /** heights[i] 是不是真实高度（测过的块就不再重估）。 */
-  private measured: boolean[] = []
-  /** offsets[i] = 前 i 个块的高度和；offsets[n] 是总高。 */
-  private offsets: number[] = [0]
+  private layout = new LayoutBuffers(0)
+  private heights = this.layout.heights.subarray(0, 0)
+  private measured = this.layout.measured.subarray(0, 0)
+  private offsets = this.layout.offsets.subarray(0, 1)
+  private spareLayout?: LayoutBuffers
+  private spareExpiry?: ReturnType<typeof setTimeout>
+
+  private bindLayout(layout: LayoutBuffers, n: number) {
+    this.layout = layout
+    this.heights = layout.heights.subarray(0, n)
+    this.measured = layout.measured.subarray(0, n)
+    this.offsets = layout.offsets.subarray(0, n + 1)
+  }
+
   private nodes = new Map<number, HTMLElement>()
   // 只记挂载中的小图片块。增强会改写 src、样式和控件，不能拿 innerHTML 反推原文。
   private imageHTML = new WeakMap<HTMLElement, { html: string; scope: string }>()
@@ -722,6 +734,12 @@ export class Virtualizer {
   private off: U16Adjust = { from: 0, bias: 0 }
   private raf = 0
   private overscan = OVERSCAN_PX
+  private bufferHeight() {
+    // 长稿连续切换时，避免为每份文稿在首屏之外额外排版近两屏内容。
+    // 沿用既有的快速滚动预取，普通滚动预留约一屏。
+    const h = this.scroller.clientHeight
+    return h > 0 ? Math.min(OVERSCAN_PX, Math.max(640, h)) : OVERSCAN_PX
+  }
   private restoreOverscan = 0
   private waiters: (() => void)[] = []
   private charsPerLine = defaultMeasure / dailyReading.fontSize
@@ -782,14 +800,14 @@ export class Virtualizer {
         this.overscan = 320
         clearTimeout(this.restoreOverscan)
         this.restoreOverscan = window.setTimeout(() => {
-          this.overscan = OVERSCAN_PX
+          this.overscan = this.bufferHeight()
           this.update()
         }, 100)
       }
       if (this.meta.length && !this.nodes.has(first) && !this.inflight.has(first)) this.update()
       else this.schedule()
       // 跨屏跳转立即收窄缓冲区。小位移仅在连续滚动时预测。
-      if (prefetch && (continuous || jump) &&
+      if (prefetch && continuous && !jump &&
           Math.abs(delta) >= 48 && this.meta.length) {
         const predicted = Math.max(0, top + delta)
         const from = Math.max(0, this.indexAt(predicted) - 3)
@@ -832,8 +850,22 @@ export class Virtualizer {
     if (w > 0 && colW > 0) this.charsPerLine = Math.max(8, colW / w)
   }
 
+  // 仅复用同一文稿中未增强的简单段落。操作按钮、事件与块下标始终随外壳重建。
+  private prosePool: { html: string; p: Element }[] = []
+  private lastProse?: { owner: WeakRef<BlockMeta[]>; nodes: { html: string; p: Element }[] }
+  private proseExpiry?: ReturnType<typeof setTimeout>
+
   private release(el: HTMLElement) {
     this.imageHTML.delete(el)
+    const html = this.paragraphHTML.get(el)
+    const p = html && el.firstElementChild
+    if (html && p && p.tagName === 'P' && !p.className && !p.hasAttribute('style') &&
+        !p.querySelector('[class],[style],mark,button,a,img,input,svg') && !p.contains(document.activeElement)) {
+      if (this.prosePool.length === 16) this.prosePool.shift()
+      p.remove()
+      this.prosePool.push({ html, p })
+    }
+    this.paragraphHTML.delete(el)
     this.onRelease?.(el)
     el.querySelectorAll<HTMLImageElement>('img[data-blob]').forEach((img) => {
       const url = img.dataset.blob
@@ -841,9 +873,27 @@ export class Virtualizer {
     })
   }
 
+  // 块操作手柄、查找高亮会改写 DOM。对独立文本段保留引擎原始片段，避免每键
+  // 反序列化邻段以及为相同的段落重建文字、加粗节点和布局对象。
+  private paragraphHTML = new WeakMap<HTMLElement, string>()
+
   private writeHTML(el: HTMLElement, html: string) {
-    el.innerHTML = html
+    if (this.prosePool.length && html.length <= 8192 && html.startsWith('<p ')) {
+      const index = this.prosePool.findIndex(entry => entry.html === html)
+      if (index !== -1) {
+        const [entry] = this.prosePool.splice(index, 1)
+        el.replaceChildren(entry.p)
+        this.paragraphHTML.set(el, html)
+        return
+      }
+    }
+    mountMarkup(el, html)
+    reuseColorGlyphs(el, html)
     enableCheckboxes(el)
+    if (html.length <= 8192 && /^<p data-src="0:\d+">[^\n]*<\/p>\n?$/.test(html) &&
+        !/<(?!\/?(?:p|strong|em|del)\b)|\[\[|==|\$/.test(html) && el.firstElementChild?.tagName === 'P') {
+      this.paragraphHTML.set(el, html)
+    }
     if (html.length > 8192 || !/<img\b/i.test(html)) return
     const local = [...el.querySelectorAll('img[src]')].some(img => {
       const src = img.getAttribute('src')
@@ -895,25 +945,60 @@ export class Virtualizer {
     const prior = anchor >= 0 ? this.metaAt(anchor) : undefined
     const delta = prior && prior.u16_start === meta[anchor]?.u16_start ? top - this.yAt(anchor) : undefined
     clearTimeout(this.restoreOverscan)
-    this.overscan = OVERSCAN_PX
+    this.overscan = this.bufferHeight()
     this.refreshSeq++
     this.pendingSplice = undefined
     if (!preserveView || !meta.length) this.discardPending()
     for (const el of this.nodes.values()) this.retire(el, preserveView && !!meta.length)
     this.nodes.clear()
+    // 只给刚离开的文稿一次短暂的回切机会。重新使用还必须逐字匹配后端 HTML。
+    const previous = this.lastProse
+    if (this.proseExpiry !== undefined) clearTimeout(this.proseExpiry)
+    this.lastProse = undefined
+    if (this.meta !== meta && this.prosePool.length && typeof WeakRef !== 'undefined') {
+      this.lastProse = { owner: new WeakRef(this.meta), nodes: this.prosePool }
+      this.proseExpiry = setTimeout(() => {
+        this.lastProse = undefined
+        this.proseExpiry = undefined
+      }, 1500)
+    }
+    this.prosePool = previous?.owner.deref() === meta ? previous.nodes : []
     this.gen++ // 在途的取块请求全部作废（否则旧文档的 HTML 会盖到新文档上）
     this.inflight.clear()
+    // 仅缓存数值，不缓存块、DOM 或文本。连续切换时复用，稳定在小稿后迅速归还。
+    const n = meta.length
+    let layout = this.layout
+    if (layout.capacity > Math.max(4096, n * 4)) {
+      if (this.spareExpiry !== undefined) clearTimeout(this.spareExpiry)
+      this.spareLayout?.release()
+      this.spareLayout = layout
+      this.spareExpiry = setTimeout(() => {
+        this.spareLayout?.release()
+        this.spareLayout = undefined
+        this.spareExpiry = undefined
+      }, 1500)
+      layout = new LayoutBuffers(n)
+    } else if (n > layout.capacity) {
+      const spare = this.spareLayout
+      if (spare && spare.capacity >= n && spare.capacity <= n * 2) {
+        clearTimeout(this.spareExpiry)
+        this.spareExpiry = undefined
+        this.spareLayout = undefined
+        layout = spare
+      } else layout = new LayoutBuffers(n)
+    }
+    this.bindLayout(layout, n)
     this.meta = meta
     this.u16 = { from: 0, bias: 0 }
     this.off = { from: 0, bias: 0 }
     this.calibrate()
-    this.heights = meta.map((b, i) => this.estimateBlock(i, b))
+    for (let i = 0; i < meta.length; i++) this.heights[i] = this.estimateBlock(i, meta[i])
     // 只用旧高度临时撑住滚动范围，最终尺寸由新视口实测。
     for (const el of this.pendingImages) {
       const i = Number(el.dataset.index)
       if (meta[i]?.has_media) this.heights[i] = el.offsetHeight || this.heights[i]
     }
-    this.measured = meta.map(() => false)
+    this.measured.fill(0)
     this.calibrated = false
     this.calibSamples.clear()
     this.calibAttempts = 0
@@ -980,7 +1065,6 @@ export class Virtualizer {
     const n = this.meta.length
     this.off = { from: 0, bias: 0 }
     const off = this.offsets
-    off.length = n + 1
     off[0] = 0
     let acc = 0
     for (let i = 0; i < n; i++) {
@@ -1009,7 +1093,6 @@ export class Virtualizer {
   private recomputeFrom(from: number) {
     this.flushOff()
     const n = this.meta.length
-    this.offsets.length = n + 1
     const start = from > 0 && from <= n ? from : 0
     let acc = start === 0 ? 0 : this.offsets[start]
     if (start === 0) this.offsets[0] = 0
@@ -1062,7 +1145,8 @@ export class Virtualizer {
       }
     }
     for (const [i, el] of this.nodes) {
-      el.style.top = `${this.yAt(i)}px`
+      const nextTop = `${this.yAt(i)}px`
+      if (el.style.top !== nextTop) el.style.top = nextTop
     }
 
     // 缺失的块按连续段合并成一次请求
@@ -1167,6 +1251,24 @@ export class Virtualizer {
     }
     const measured = [...this.nodes].map(([i, el]) => ({ i, h: el.offsetHeight }))
     if (measured.length) this.applyMeasured(measured)
+  }
+
+  /** 一帧内先读完仍在场的增强块，再合并校正高度与视口锚点。 */
+  remeasureMounted(elements: Iterable<HTMLElement>): number | undefined {
+    const changed: { i: number; h: number }[] = []
+    let first: number | undefined
+    for (const element of elements) {
+      const i = Number(element.dataset.index)
+      // 可能已经切换标签、移位或重挂，不得复用上一版本的下标。
+      if (this.nodes.get(i) !== element) continue
+      const h = element.offsetHeight
+      if (h > 0 && (!this.measured[i] || h !== this.heights[i])) {
+        changed.push({ i, h })
+        first = first === undefined ? i : Math.min(i, first)
+      }
+    }
+    if (changed.length) this.applyMeasured(changed)
+    return first
   }
 
   /**
@@ -1308,7 +1410,7 @@ export class Virtualizer {
       if (m.h > 0 && m.i < this.heights.length) {
         const dh = m.h - this.heights[m.i]
         this.heights[m.i] = m.h
-        this.measured[m.i] = true
+        this.measured[m.i] = 1
         if (dh !== 0) {
           this.addHeightDelta(m.i, dh, false)
           heightChanged = true
@@ -1324,7 +1426,8 @@ export class Virtualizer {
     const newScroll = this.yAt(anchor) + anchorDelta
     if (newScroll !== this.scroller.scrollTop) this.scroller.scrollTop = newScroll
     for (const [i, el] of this.nodes) {
-      el.style.top = `${this.yAt(i)}px`
+      const top = `${this.yAt(i)}px`
+      if (el.style.top !== top) el.style.top = top
     }
 
     // 跳动 = 视口里的块在屏幕上挪了多少（滚动位置的变化已经算进屏幕坐标了）。
@@ -1373,8 +1476,8 @@ export class Virtualizer {
     const st = this.scroller.scrollTop
     const anchor = Math.min(n - 1, Math.max(0, this.indexAt(st)))
     const delta = st - this.yAt(anchor)
-    this.heights = this.meta.map((b, i) => this.estimateBlock(i, b))
-    this.measured = this.meta.map(() => false)
+    for (let i = 0; i < n; i++) this.heights[i] = this.estimateBlock(i)
+    this.measured.fill(0)
     this.calibrated = false
     this.calibSamples.clear()
     this.calibAttempts = 0
@@ -1386,7 +1489,7 @@ export class Virtualizer {
       const h = el.offsetHeight
       if (h > 0) {
         this.heights[i] = h
-        this.measured[i] = true
+        this.measured[i] = 1
         samples.push({ i, h })
       }
     }
@@ -1430,7 +1533,20 @@ export class Virtualizer {
     this.scroller.scrollTop = y
     this.update()
     await this.whenSettled()
-    await new Promise((r) => requestAnimationFrame(r))
+    // 遮挡期间 WebKit 暂停绘制。等待首帧的导航不能把已切走的源码和标签长期挂住。
+    const doc = this.scroller.ownerDocument
+    if (doc?.hidden) return
+    await new Promise<void>(resolve => {
+      const stop = () => {
+        cancelAnimationFrame(id)
+        resolve()
+      }
+      const id = requestAnimationFrame(() => {
+        doc?.removeEventListener?.('visibilitychange', stop)
+        resolve()
+      })
+      doc?.addEventListener?.('visibilitychange', stop, { once: true })
+    })
   }
 
   /**
@@ -1502,6 +1618,20 @@ export class Virtualizer {
   /** 把挂起的 UTF-16 平移写进块对象。换文档之前调用，数组本身要保持绝对偏移。 */
   commitU16() {
     flushU16(this.meta, this.u16)
+  }
+
+  /** 字数与 UTF-16 起点无关，避免为延迟平移区内的每个块创建临时对象。 */
+  characterCount(): number {
+    let sum = 0
+    for (let i = 0; i < this.meta.length; i++) {
+      const b = this.meta[i]
+      sum += b.table_chars ?? b.est_chars ?? b.chars ?? 0
+    }
+    return sum
+  }
+
+  ownsBlocks(blocks: BlockMeta[]): boolean {
+    return this.meta === blocks
   }
 
   /** 块总数（导出全量渲染时要知道取多少块）。 */
@@ -1602,12 +1732,11 @@ export class Virtualizer {
         }
       }
     } else {
-      this.heights.splice(
-        at,
-        removed,
-        ...inserted.map((b, k) => this.estimateBlock(at + k, b)),
-      )
-      this.measured.splice(at, removed, ...inserted.map(() => false))
+      this.flushOff()
+      const layout = this.layout.splice(this.heights.length, at, removed, inserted.length)
+      this.bindLayout(layout, this.meta.length)
+      for (let i = 0; i < inserted.length; i++)
+        this.heights[at + i] = this.estimateBlock(at + i, inserted[i])
       this.recomputeFrom(at)
     }
     // 同一已挂载段落的输入无需在 HTML 落地前再次读取布局。
@@ -1654,7 +1783,11 @@ export class Virtualizer {
       }
       this.spaceBefore(el, i)
       // 同 html 跳过：连打时少一次销毁重建（表格等大块尤其明显）。
-      if (this.imageHTML.has(el) ? this.sameImage(el, htmls[k]) : el.innerHTML === htmls[k]) {
+      const prior = this.paragraphHTML.get(el)
+      if (prior !== undefined && prior === htmls[k] && el.firstElementChild?.tagName === 'P') continue
+      if (this.imageHTML.has(el) ? this.sameImage(el, htmls[k]) :
+          appendGlyphText(el, prior, htmls[k]) || (prior === undefined && el.innerHTML === htmls[k])) {
+        if (prior !== undefined) this.paragraphHTML.set(el, htmls[k])
         patched.push({ i, el })
         continue
       }
@@ -1670,7 +1803,7 @@ export class Virtualizer {
       if (h > 0 && i < this.heights.length) {
         const dh = h - this.heights[i]
         this.heights[i] = h
-        this.measured[i] = true
+        this.measured[i] = 1
         this.addHeightDelta(i, dh)
         if (dh !== 0) positionChanged = true
       }
@@ -1719,7 +1852,7 @@ export class Virtualizer {
     for (const html of htmls) {
       const el = document.createElement('div')
       el.className = 'blk'
-      el.innerHTML = html
+      mountMarkup(el, html)
       this.content.appendChild(el)
       els.push(el)
     }

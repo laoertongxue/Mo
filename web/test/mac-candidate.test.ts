@@ -9,7 +9,8 @@ import { bindCandidateTiming } from '../src/editor/mac-candidate.ts'
 
 function fixture(alreadyFocused = false) {
   const listeners = new Map<string, (e: Partial<KeyboardEvent>) => void>()
-  const doc: { activeElement: unknown } = { activeElement: null }
+  const page = new EventTarget()
+  const doc: { activeElement: unknown; defaultView: EventTarget } = { activeElement: null, defaultView: page }
   const field = {
     ownerDocument: doc, addEventListener: listeners.set.bind(listeners),
   } as unknown as HTMLTextAreaElement
@@ -18,7 +19,7 @@ function fixture(alreadyFocused = false) {
   const signals: string[] = []
   bindCandidateTiming(field, () => composing, { postMessage: s => signals.push(s) })
   return {
-    signals,
+    signals, page, doc, field,
     mark: (state: boolean) => { composing = state },
     fire: (event: string, data: Partial<KeyboardEvent> = {}) =>
       listeners.get(event)!({ isTrusted: true, ...data }),
@@ -47,6 +48,18 @@ test('合成按键、快捷键、选词键及重复事件均不能冒充拼音�
   ]) fire('keydown', { code: 'KeyA', ...props })
   fire('blur')
   assert.deepEqual(signals, ['focus', 'blur'])
+})
+
+test('离开页面释放正文的撤销注册，返回缓存页只在原控件仍有焦点时恢复', () => {
+  const { page, signals, doc, field } = fixture(true)
+  page.dispatchEvent(new Event('pagehide'))
+  const restored = () => Object.assign(new Event('pageshow'), { persisted: true })
+  doc.activeElement = {}
+  page.dispatchEvent(restored())
+  assert.deepEqual(signals, ['focus','blur'])
+  doc.activeElement = field
+  page.dispatchEvent(restored())
+  assert.deepEqual(signals, ['focus','blur','focus'])
 })
 
 test('macOS 候选队列按序放行，超时不阻塞，换焦点不重放', { skip: process.platform !== 'darwin' }, () => {

@@ -19,6 +19,7 @@ export async function insertFootnote(): Promise<void> {
   const offset = editorState.caretRaw
   const whole = editorState.wholeDoc
   const source = editingSource() || (editorState.viewMode === 'split' && editorState.splitLastSource)
+  const absolute = srcMode.pages?.active ? srcMode.pages.selection().start : undefined
   const sourceAt = srcMode.selectionStart
   queueCaretEdit(tab, async () => {
     if (readOnly || tab !== docState.curId || (!source && block !== editorState.activeBlock)) return
@@ -28,7 +29,7 @@ export async function insertFootnote(): Promise<void> {
     while (fresh.includes(`[^${n}]`)) n++
     const meta = !whole && block >= 0 ? blockMeta(tab, block) : undefined
     const tail = !source && editorState.atDocumentEnd ? cur()?.paragraphEnd : undefined
-    const at = source ? normToRaw(fresh, sourceAt) : tail?.offset ?? Math.min(fresh.length, (meta?.u16_start ?? 0) + offset)
+    const at = source ? absolute ?? normToRaw(fresh, sourceAt) : tail?.offset ?? Math.min(fresh.length, (meta?.u16_start ?? 0) + offset)
     const eol = fresh.match(/\r\n|\n|\r/)?.[0] ?? '\n'
     // 引用与定义共用一次版本校验和撤销。快照保留原有混合换行。
     const marked = fresh.slice(0, at) + (tail?.prefix ?? '') + `[^${n}]` + fresh.slice(at)
@@ -40,6 +41,7 @@ export async function insertFootnote(): Promise<void> {
   })
   await editorState.lastEdit
   if (source && tab === docState.curId && editorState.viewMode !== 'wysiwyg') {
+    if (srcMode.pages?.page) return srcMode.pages.select(srcMode.pages.page.extent)
     srcMode.setSelectionRange(srcMode.value.length, srcMode.value.length)
     srcMode.scrollTop = srcMode.scrollHeight
   }

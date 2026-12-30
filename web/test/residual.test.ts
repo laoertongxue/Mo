@@ -58,7 +58,7 @@ assert.ok(/纸张与边距对打印、Windows\/Linux 直出 PDF 与 macOS 打印
 
 // ---- P2-16 自包含 HTML 导出（前端渲染台 + 内联 CSS/字体 + 本地图 data URL）----
 const htmlFn = main.slice(main.indexOf("if (kind === 'html')"), main.indexOf("if (kind === 'pdf')"))
-assert.ok(/preparePrintStage\(\)/.test(htmlFn) && /stageDocumentHtml\(stage/.test(htmlFn), 'HTML export must use rendered stage')
+assert.ok(/preparePrintStage\(false\)/.test(htmlFn) && /stageDocumentHtml\(stage/.test(htmlFn), 'HTML export must use the rendered stage without switching the active window to print layout')
 assert.ok(/export_html_file[\s\S]{0,120}html,/.test(htmlFn), 'HTML export must pass rendered html')
 assert.ok(/export async function pageStyleText\(\): Promise<string>/.test(exportTs) && /export async function inlineCssAssets/.test(exportTs), 'CSS/font inlining missing')
 assert.ok(/await pageStyleText\(\)/.test(exportTs), 'stageDocumentHtml must await inlined CSS')
@@ -70,7 +70,11 @@ assert.equal(/公式为源码文本/.test(ui), false, 'UI must not claim formula
 assert.ok(/常规导出由前端渲染台生成自包含 HTML/.test(exportRs), 'export.rs fallback comment')
 
 // ---- P2-25 拼写：挂载/滚动后重算（当前可见块都被检查，不只是首屏）----
-const spellMount = main.slice(main.indexOf('const heavy = !!el.querySelector'), main.indexOf("window.addEventListener('load', settleLayout)"))
+const mountStart = main.indexOf('wireBlockGrip(el, i)')
+const mountEnd = main.indexOf('prefetchViewport(from, count)', mountStart)
+assert.ok(mountStart >= 0 && mountEnd > mountStart, 'mount and prefetch boundaries')
+const spellMount = main.slice(mountStart, mountEnd)
+assert.match(spellMount, /afterEnhance\(el\)/)
 assert.ok(/if \(configState\.prefs\.spellcheck\) scheduleSpellSoon\(420\)/.test(spellMount), 'mount should schedule respell')
 const spellScroll = main.slice(main.indexOf('let scrollTick = 0'), main.indexOf('// 顶栏高度会变'))
 assert.ok(/if \(configState\.prefs\.spellcheck\) scheduleSpellSoon\(420\)/.test(spellScroll), 'scroll should schedule respell')

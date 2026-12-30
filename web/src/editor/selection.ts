@@ -280,6 +280,6 @@ function announceSelection(): void {
 export function syncImeStrip(): void {
   const strip = document.getElementById('ime-strip')
   if (!strip) return
-  strip.hidden = true
-  strip.textContent = ''
+  if (!strip.hidden) strip.hidden = true
+  if (strip.textContent) strip.textContent = ''
 }

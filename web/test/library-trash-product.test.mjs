@@ -10,10 +10,19 @@ function fixture() {
     children = []
     dataset = {}
     style = { setProperty() {} }
-    classList = { toggle() {} }
-    setAttribute() {}
+    get firstElementChild() { return this.children[0] }
+    classList = { toggle: (name, on) => {
+      const classes = new Set(this.className.split(' '))
+      if (on) classes.add(name)
+      else classes.delete(name)
+      this.className = [...classes].join(' ')
+    } }
+    attrs = {}
+    setAttribute(key,value) { this.attrs[key]=value }
+    removeAttribute(key) { delete this.attrs[key] }
     addEventListener() {}
-    append(...nodes) { this.children.push(...nodes) }
+    append(...nodes) { for (const node of nodes) node.parentElement = this; this.children.push(...nodes) }
+    remove() { this.parentElement.children = this.parentElement.children.filter(n=>n!==this) }
     appendChild(node) { this.append(node) }
     replaceChildren() { this.children = [] }
     set textContent(value) { this.replaceChildren(); this.text = value }
@@ -23,6 +32,7 @@ function fixture() {
       if (selector === '.tree-label') return new Element()
       return this.children.find(n => selector.split('.').slice(1).every(c => n.className?.split(' ').includes(c)))
     }
+    querySelectorAll() { return this.children }
     focus() { document.activeElement = this }
     scrollIntoView() {}
   }
@@ -159,4 +169,35 @@ test('关闭回收站后完成的恢复不打断当前文稿', async () => {
   late.resolve(entry.original_path)
   await task
   assert.equal(opened, false)
+})
+
+test('切换文稿只改激活行，重扫时摘要和时间保持最新，筛选与库外标志正确', () => {
+  const c=fixture(), lib=c.createLibrary({})
+  const notes=[note('/v/a.md'),note('/v/b.md')]
+  lib.setRoot('/v','vault')
+  lib.setNotes(notes)
+  const initial=lib.el.children.slice()
+  const [a,b]=initial.filter(el=>el.dataset.path)
+  lib.el.scrollTop=320
+  b.focus()
+  for(let i=0;i<100;i++){
+    lib.setActive(notes[i%2].path)
+    assert.equal(lib.el.querySelector('.lib-card.on'),i%2 ? b : a)
+    assert.equal((i%2 ? a : b).attrs['aria-current'],undefined)
+    assert.equal((i%2 ? b : a).attrs['aria-current'],'true')
+  }
+  lib.setRoot('/v','vault')
+  lib.setNotes(notes.map(n=>({...n,preview:'新稿',modified_ms:27})))
+  assert.ok(initial.every((row,i)=>row===lib.el.children[i]))
+  assert.equal(lib.getNotes()[1].preview,'新稿')
+  assert.equal(c.document.activeElement,b)
+  assert.equal(lib.el.scrollTop,320)
+  lib.setActive('/vault/out.md')
+  assert.equal(b.attrs['aria-current'],undefined)
+  assert.equal(lib.el.children[0].children[1].title,'/vault/out.md')
+  lib.setActive('/v/a.md')
+  assert.equal(lib.el.children[0].children.length,1)
+  lib.setNotes([{...notes[0],title:'改名'},notes[1]])
+  assert.notEqual(lib.el.querySelector('.lib-card.on'),a)
+  assert.equal(lib.el.querySelector('.lib-card.on').dataset.path,notes[0].path)
 })

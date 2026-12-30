@@ -121,6 +121,7 @@ export function createWikilinkMenu(onPick: (item: WikiItem, match: WikiMatch) =>
       el.style.top = `${top}px`
     },
     hide() {
+      if (!state.open && el.hidden) return
       state.open = false
       state.match = null
       state.items = []

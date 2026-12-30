@@ -1,7 +1,7 @@
 import type { Tab } from './types'
 import { updateWelcome } from './actions'
 import { selection, editorState } from '../editor/session'
-import { content, ui, elementsOf, stats } from './dom'
+import { content, ui, elementsOf, stats, srcMode } from './dom'
 import { proxy } from '../editor/instance'
 import { docState, cur } from '../documents/session'
 import { renameCurrentDoc, saveTab } from '../documents/actions'
@@ -122,11 +122,7 @@ let lastCharText = '0 字'
 export function docChars(): number {
   if (statusState.docCharsCache >= 0) return statusState.docCharsCache
   if (typeof editorState.v === 'undefined') return 0
-  let n = 0
-  for (let i = 0, c = editorState.v.metaCount(); i < c; i++) {
-    const block = editorState.v.metaAt(i)
-    n += block?.table_chars ?? block?.est_chars ?? block?.chars ?? 0
-  }
+  const n = editorState.v.characterCount()
   statusState.docCharsCache = n
   lastCharText = `${n.toLocaleString('zh-CN')} 字`
   return n
@@ -167,7 +163,7 @@ export function updateCrumb(): void {
   el.title = docState.docPath
 }
 
-function lineOfCaret(): number {
+export function lineOfCaret(): number {
   if (editorState.wholeDoc) return 1
   if (editorState.atDocumentEnd) return cur()?.paragraphEnd?.line ?? 1
   const idx = editorState.activeBlock >= 0 ? editorState.activeBlock : (editorState.v?.viewportBlock() ?? -1)
@@ -193,6 +189,12 @@ function saveFeedback(t: Tab, protectedAt: number | undefined, failed: boolean, 
 
 export function updateDirtyUI(): void {
   const tab = cur()
+  const alerts = document.getElementById('document-alerts')
+  if (alerts) {
+    for (const row of alerts.querySelectorAll<HTMLElement>('[data-tab]')) row.hidden = row.dataset.tab !== tab?.id
+    const double = tab && document.getElementById('document-save-' + tab.id) && document.getElementById('document-draft-' + tab.id)
+    alerts.classList.toggle('both-failed', !!double)
+  }
   content.toggleAttribute('data-empty', tab?.blocks.length === 0)
   const button = ui.statusSaved
   if (button && tab) {
@@ -205,9 +207,9 @@ export function updateDirtyUI(): void {
     const actionable = !tab.saving && (!tab.path || tab.dirty || failed)
     button.classList.toggle('is-dirty', actionable)
     button.classList.toggle('is-failed', !tab.saving && (failed || draftFailed))
-    button.toggleAttribute('disabled', !actionable)
+    button.toggleAttribute('disabled', !!tab.saving)
     const hint = actionable ? (tab.path ? '点击保存到当前文件' : '点击选择保存位置') : ''
-    button.title = [label, protectedAt && '上次草稿保护 ' + fmtTime(protectedAt), hint].filter(Boolean).join(' · ')
+    button.title = [label, !actionable && '查看保存详情', protectedAt && '上次草稿保护 ' + fmtTime(protectedAt), hint].filter(Boolean).join(' · ')
     // 现有工具栏处理脏文稿。尚未输入的空文稿也可以直接选位置。
     button.onclick = actionable && !tab.dirty ? () => void saveTab(tab) : null
   }
@@ -219,7 +221,7 @@ export function updateDirtyUI(): void {
   outlinePanel.setCurrent(
     editorState.activeBlock >= 0 ? editorState.activeBlock : (editorState.v?.viewportBlock() ?? 0),
   )
-  if (!showDiag) paintStats()
+  // 普通视图没有按键计时，编辑提交已刷新选区，无须每键重写状态栏。
   updateWelcome()
 }
 
@@ -252,7 +254,7 @@ export function noteLatency(ms: number) {
   if (timing.collectAllLat) latencies.push(ms)
   latWindow.push(ms)
   if (latWindow.length > LAT_WIN) latWindow.shift()
-  if (!showDiag) paintStats()
+  // 普通视图没有按键计时，编辑提交已刷新选区，无须每键重写状态栏。
 }
 
 /** 独立于状态栏和短时 toast，多文档失败互不覆盖。 */
@@ -275,6 +277,8 @@ export function documentAlert(t: Tab, kind: 'save' | 'draft' | 'read', message: 
   }
   clearDocumentAlert(t, kind)
   const row = document.createElement('div')
+  row.dataset.tab = t.id
+  row.hidden = cur() !== t
   row.id = `document-${kind}-${t.id}`
   row.setAttribute('role', 'alert')
   const msg = document.createElement('span')
@@ -287,11 +291,27 @@ export function documentAlert(t: Tab, kind: 'save' | 'draft' | 'read', message: 
     button.onclick = async () => {
       const buttons = row.querySelectorAll('button')
       buttons.forEach(b => b.disabled = true)
-      try { await run() } finally { buttons.forEach(b => b.disabled = false) }
+      try {
+        await run()
+        if (!row.isConnected && cur() === t && !document.querySelector('.modal-back, dialog[open]') &&
+            (document.activeElement === document.body || document.activeElement === button)) {
+          const source = editorState.viewMode === 'source' || (editorState.viewMode === 'split' && editorState.splitLastSource)
+          const input = source ? srcMode : proxy.ta
+          input.focus({ preventScroll: true })
+        }
+      } finally { buttons.forEach(b => b.disabled = false) }
     }
     row.append(button)
   }
   action('重试', retry)
+  if (kind === 'draft') action('抢救文稿', async () => {
+    if (cur() === t) document.dispatchEvent(new CustomEvent('mo-save-info'))
+  })
+  if (kind === 'save' && t.path && /其他程序修改/.test(message)) {
+    action('比较两份', async () => {
+      if (cur() === t) document.dispatchEvent(new CustomEvent('mo-compare-current'))
+    })
+  }
   if (saveAs) action('另存为', saveAs)
   host.append(row)
   if (kind !== 'read' && cur() === t) updateDirtyUI()

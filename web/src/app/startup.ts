@@ -1,15 +1,17 @@
+import { releaseColorGlyphs } from '../editor/color-glyphs'
+import { ViewportCache } from '../viewport-cache'
 import { repeatedTemplate } from '../documents/open-meta'
 import type { BlockMeta } from '../virtual'
 import { requireActions } from './connect'
-import { baseCommands } from './palette'
-import { scheduleDrawCaret } from '../editor/overlay'
+import { baseCommands, scrollToSelection } from './palette'
+import { cancelCaretFrame, scheduleDrawCaret } from '../editor/overlay'
 import { elementsOf, scroller, spacer, content } from './dom'
 import { sourceOf, rememberMounted } from '../editor/block-source'
 import { wireProxy } from '../editor/proxy-input'
 import { proxy } from '../editor/instance'
 import { applySettings, openSettings } from '../settings/controller'
 import { configState, initLibraryLayout } from '../settings/preferences'
-import { invoke } from '@tauri-apps/api/core'
+import { invoke, connectDocumentChannel } from '../editor/document-channel.ts'
 import type { Settings } from '../ui'
 import { observeTabStrip } from '../ui/tabs'
 import { applyRevealPhrase } from './help'
@@ -17,6 +19,7 @@ import { isMac } from '../shortcuts'
 import { resolveStartupSource } from '../shell-flow'
 import { editorState } from '../editor/session'
 import { Virtualizer } from '../virtual'
+import { installLongScroll } from '../long-scroll'
 import { restoreDetailsOpen } from '../editor/details'
 import { focusMode, toggleFocusMode, toggleTypewriterMode, toggleZenMode } from '../editor/modes'
 import { renderMath } from '../render-math'
@@ -40,7 +43,7 @@ import { autosaveSecs, autosaveTimer } from '../documents/drafts'
 import { openDoc, newDoc } from '../documents/open'
 import { wirePositions } from '../documents/position'
 import type { DocMeta } from './types'
-import { reportFailure, renderStats, statusState, updateDocInfo, updateDocStats, updateDirtyUI } from './status'
+import { lineOfCaret, reportFailure, renderStats, statusState, updateDocInfo, updateDocStats, updateDirtyUI } from './status'
 import { wireInput } from '../editor/input'
 import { paintShortcutChrome } from './shortcuts'
 import { library, sidebarSearchEl, backlinksPanel, outlinePanel } from '../library/sidebar'
@@ -77,6 +80,7 @@ export async function main() {
     const ua = navigator.userAgent
     if (/AppleWebKit/i.test(ua) && !/Chrome|Chromium|Edg\//i.test(ua)) {
       document.documentElement.classList.add('md-webkit')
+      if (isMac()) void connectDocumentChannel()
     }
   }
   // 左侧书架：一棵树（筛文件 / 双链也在书架里切换）；大纲是右侧停靠栏。
@@ -143,6 +147,54 @@ export async function main() {
   performance.mark('mo-path-ready')
   const t0 = performance.now()
   const mounts = new WeakMap<HTMLElement, symbol>()
+  // 公式、表格、图片与查找高亮会在同一轮挂载中完成，避免逐块来回读写布局。
+  const enhanced = new Set<HTMLElement>()
+  const mounting = new Map<HTMLElement, () => void>()
+  let mountFrame = 0
+  function releaseMount(el: HTMLElement) {
+    mounts.delete(el)
+    enhanced.delete(el)
+    mounting.get(el)?.()
+    mounting.delete(el)
+  }
+  function nextPaintFor(el: HTMLElement): Promise<void> {
+    return new Promise(resolve => {
+      mounting.set(el, resolve)
+      if (mountFrame) return
+      mountFrame = requestAnimationFrame(() => {
+        mountFrame = 0
+        for (const finish of mounting.values()) finish()
+        mounting.clear()
+      })
+    })
+  }
+  let enhanceFrame = 0
+  window.addEventListener('mo-tab-changed', () => {
+    cancelCaretFrame()
+    if (mountFrame) cancelAnimationFrame(mountFrame)
+    mountFrame = 0
+    for (const el of mounting.keys()) releaseMount(el)
+    releaseColorGlyphs()
+    if (enhanceFrame) cancelAnimationFrame(enhanceFrame)
+    enhanceFrame = 0
+    enhanced.clear()
+    viewportSource.clear()
+    templates.clear()
+    predicted = undefined
+    viewportTab = ''
+    viewportRev = -1
+  })
+  const afterEnhance = (el: HTMLElement) => {
+    enhanced.add(el)
+    if (enhanceFrame) return
+    enhanceFrame = requestAnimationFrame(() => {
+      enhanceFrame = 0
+      const first = editorState.v.remeasureMounted(enhanced)
+      enhanced.clear()
+      if (first !== undefined && (editorState.atDocumentEnd || editorState.activeBlock >= first)) scheduleDrawCaret()
+      paintFindMarks(false)
+    })
+  }
   let lastScroll = -Infinity
   scroller.addEventListener('scroll', () => { lastScroll = performance.now() }, { passive: true })
   let lastInput = -Infinity
@@ -164,11 +216,21 @@ export async function main() {
     }
   }
   const diagrams = diagramViewport(scroller, current => waitForScroll(current, true))
+  installLongScroll(scroller, spacer)
   editorState.v = new Virtualizer(
     scroller,
     spacer,
     content,
-    (from, count) => fetchBlocks(from, count),
+    async (from, count) => {
+      const owner = cur()
+      if (owner?.closing) return []
+      try {
+        return await fetchBlocks(from, count)
+      } catch (error) {
+        if (owner?.closing || cur() !== owner) return []
+        throw error
+      }
+    },
     (el, i) => {
       if (i === editorState.activeBlock) scheduleDrawCaret()
       // details 展开态跨重渲染保留（否则块内打一个字就闭合）；高度变了立即重新量。
@@ -183,18 +245,38 @@ export async function main() {
         if (i === want) el.classList.add('focus')
       }
       // 前端渲染的重元素（KaTeX / mermaid / 本地图片）：块挂上之后才处理。
+      const mountedTab = cur()
+      if (mountedTab?.closing) return
       void (async () => {
         // 同一块的 HTML 未变化时也可能再次 onMount。
+        releaseMount(el)
         diagrams.release(el)
         const mark = Symbol()
         mounts.set(el, mark)
         const current = () => {
           i = Number(el.dataset.index)
-          return mounts.get(el) === mark && editorState.v.nodeAt(i) === el
+          return !mountedTab?.closing && mountedTab === cur() && mounts.get(el) === mark && editorState.v.nodeAt(i) === el
+        }
+        // 先绑定独立图片的尺寸与操作元数据。滚动、输入期间只延迟解码，
+        // 不能让刚出现的图片在用户已经点击时仍然没有缩放手柄。
+        const hasImage = !!el.querySelector('img')
+        let earlySource: Promise<string | null> | undefined
+        if (hasImage) {
+          const owner = cur()
+          const cached = owner && viewportTab === owner.id && viewportRev === owner.rev ? viewportSource.get(i) : undefined
+          if (cached !== undefined) applyImageWidths(el, cached)
+          else if (owner && i !== editorState.activeBlock) {
+            const rev = owner.rev
+            earlySource = sourceOf(i, owner.id).then(raw => {
+              if (!raw || !current() || owner !== cur() || rev !== owner.rev) return null
+              applyImageWidths(el, raw)
+              return raw
+            }).catch(() => null)
+          }
         }
         // 先挂载整屏正文，再处理附加控件。避免滚动时逐块交替读写布局。
         if (performance.now() - lastScroll < 70 && i !== editorState.activeBlock) {
-          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+          await nextPaintFor(el)
           if (!current()) return
         }
         // 快速滚过的公式、图表与图片不触发排版和图片 IPC。
@@ -208,19 +290,16 @@ export async function main() {
           await waitForScroll(current, true)
           if (!current()) return
         }
-        const h0 = el.offsetHeight
         if (el.querySelector('[data-math-style], .language-katex, .language-math, code.math') || el.textContent?.includes('$')) {
           await renderMath(el)
         }
         if (!current()) return
         if (el.querySelector('code.language-mermaid')) {
           diagrams.watch(el, current, () => {
-            editorState.v.remeasure(i)
-            scheduleDrawCaret()
-            paintFindMarks()
+            afterEnhance(el)
           })
         }
-        if (el.querySelector('img')) await resolveLocalImages(el, i)
+        if (hasImage) await resolveLocalImages(el, i)
         // patchBlocks 同步调用挂载回调，当前块的源码要等本次 applyEdit 完成才是新值。
         // 否则 /目录 等命令仍会按旧查询做增强。
         else if (i === editorState.activeBlock) await Promise.resolve()
@@ -228,17 +307,17 @@ export async function main() {
         const tab = cur()
         const cached = tab && viewportTab === tab.id && viewportRev === tab.rev ? viewportSource.get(i) : undefined
         const meta = tab?.blocks[i]
-        const src = i === editorState.activeBlock && editorState.activeRaw ? editorState.activeRaw : cached ?? await sourceOf(i)
+        const src = i === editorState.activeBlock && editorState.activeRaw ? editorState.activeRaw : cached ?? await earlySource ?? await sourceOf(i)
         if (!current()) return
         if (meta && tab?.blocks[i] === meta && src != null) rememberMounted(el, meta, src)
-        enhanceWikilinks(el, src ?? undefined)
-        wireFrontMatter(el, i)
+        if (!src || src.includes('[[')) enhanceWikilinks(el, src ?? undefined)
+        if (meta?.front_matter || el.querySelector('.md-fm')) wireFrontMatter(el, i)
         // `==高亮==` 是正式渲染语法，与「标记在光标离开后是否收起」无关；旧门控让 foldMarks=false
         // 时高亮彻底变成字面 ==高亮==（与 **粗体** 行为不一致）。始终折叠。
-        if (src) foldEqIn(el, src)
+        if (src?.includes('==')) foldEqIn(el, src)
         if (src) {
-          applyImageWidths(el, src)
-          if (isTable(src) || isHtmlTable(src)) {
+          if (hasImage) applyImageWidths(el, src)
+          if (el.querySelector('table') && (isTable(src) || isHtmlTable(src))) {
             annotateHtmlTables(el, src)
             applyTableWidths(el, src)
             wireTable(el, i, src)
@@ -247,23 +326,21 @@ export async function main() {
         wireDocAnchors(el)
         wireBlockGrip(el, i)
         wireLinkHints(el)
-        if (src) void fillLiveToc(el, src)
-        paintFindMarks()
-        // 公式和图表的盒子要算进块高，否则下一块会盖上来。
-        // 高度变了才重量。重量很贵（要读全量布局）——每次按键都重量的话，
-        // "按键→上屏"的 P95 会从 3 ms 顶到 50 ms 以上（实测踩过）。
-        const heavy = !!el.querySelector('.md-math, .md-math-display, .md-mermaid')
-        if (heavy || el.offsetHeight !== h0) {
-          editorState.v.remeasure(i)
-          if (editorState.atDocumentEnd || editorState.activeBlock >= i) scheduleDrawCaret()
-        }
+        if (src?.includes('[[')) void fillLiveToc(el, src)
+        afterEnhance(el)
         if (configState.prefs.spellcheck) scheduleSpellSoon(420)
-      })()
+      })().catch(error => {
+        if (mountedTab?.closing || cur() !== mountedTab) return
+        throw error
+      })
     },
     (from, count) => {
       if (!proxy.ime.isComposing && performance.now() - lastInput > 50) prefetchViewport(from, count)
     },
-    diagrams.release,
+    el => {
+      releaseMount(el)
+      diagrams.release(el)
+    },
     () => `${docState.curId}\u0000${cur()?.path ?? ''}`,
   )
   // 调试钩子：调估算器时用 CDP 直接对账"估算 vs 真实"。
@@ -309,7 +386,7 @@ export async function main() {
   if (path) statusState.lastSavedAt = Date.now()
 
   wireInput()
-  wirePositions()
+  wirePositions(scrollToSelection, lineOfCaret)
   paintShortcutChrome()
   // 冷启动多文件（Finder 多选/命令行多个）：首篇已打开，其余逐个开新标签。
   if (pending.length > 1) void openManyPaths(pending.slice(1))
@@ -331,13 +408,17 @@ export async function main() {
   welcomeState.shellReady = true
   // 首屏先等面板与字体就绪。以实际版心宽度为准：宽屏上侧栏变化不一定改变折行。
   let lastColumnWidth = content.clientWidth
+  let resizeFrame = 0
   const viewport = new ResizeObserver(() => {
     const width = content.clientWidth
     if (width !== lastColumnWidth) {
       lastColumnWidth = width
       if (width > 0) relayoutSoon(40)
     }
-    editorState.v.update()
+    if (!resizeFrame) resizeFrame = requestAnimationFrame(() => {
+      resizeFrame = 0
+      if (scroller.clientHeight > 0) editorState.v.update()
+    })
   })
   viewport.observe(scroller)
   scroller.addEventListener(
@@ -380,7 +461,13 @@ export async function main() {
   // 顶栏高度会变（标签行换行、状态栏文字变长、字号缩放）→ 用 ResizeObserver 跟着改。
   // 只在启动时量一次的话，滚动容器的 padding 会比顶栏矮一截（实测 53 vs 71）：
   // 文档顶部被顶栏盖住，顶部那一条还点不到（右键菜单弹不出来、Ctrl+1 不生效都是它引起的）。
-  new ResizeObserver(() => syncTopbarHeight()).observe(document.querySelector<HTMLElement>('#topbar')!)
+  let topbarFrame = 0
+  new ResizeObserver(() => {
+    if (!topbarFrame) topbarFrame = requestAnimationFrame(() => {
+      topbarFrame = 0
+      syncTopbarHeight()
+    })
+  }).observe(document.querySelector<HTMLElement>('#topbar')!)
   observeTabStrip(document.getElementById('tabs')!)
   // 应用已运行时再双击 .md → 单实例插件 → Rust 发事件 → 这里打开。
   void listenOpenRequests()
@@ -485,6 +572,7 @@ export async function main() {
 let viewportTab = ''
 let viewportRev = -1
 const viewportSource = new Map<number, string>()
+const recentViews = new ViewportCache()
 type ViewRow = [string, string | null]
 const templates = new Map<BlockMeta, ViewRow>()
 
@@ -493,7 +581,7 @@ let predicted: { tab: NonNullable<ReturnType<typeof cur>>; rev: number; from: nu
 let loadingPrediction = false
 function prefetchViewport(from: number, count: number) {
   const tab = cur()
-  if (!tab || loadingPrediction || tab.blocks.length < 100 || tab.blocks.length < from + count) return
+  if (!tab || tab.closing || loadingPrediction || tab.blocks.length < 100 || tab.blocks.length < from + count) return
   const rev = tab.rev
   if (predicted?.tab === tab && predicted.rev === rev && predicted.from === from && predicted.rows.length >= count) return
   if (!rev && viewportTab === tab.id && tab.blocks.slice(from, from + count).every(b => {
@@ -526,9 +614,11 @@ async function fetchBlocks(from: number, count: number): Promise<string[]> {
     const offset = predicted ? from - predicted.from : -1
     const ahead = predicted?.tab === tab && predicted.rev === rev && offset >= 0 && offset + count <= predicted.rows.length
       ? predicted.rows.slice(offset, offset + count) : undefined
-    const rows = cached ? hits : ahead ?? await invoke<ViewRow[]>('get_viewport', { tab: id, from, count })
+    const recent = cached || ahead ? undefined : recentViews.get(tab, from, count)
+    const rows = cached ? hits : ahead ?? recent ?? await invoke<ViewRow[]>('get_viewport', { tab: id, from, count })
     if (tab !== cur()) return []
     if (tab.rev === rev) {
+      if (!cached && !recent) recentViews.set(tab, from, rows)
       if (viewportTab !== tab.id || viewportRev !== rev || viewportSource.size + rows.length > 128) viewportSource.clear()
       viewportTab = tab.id
       viewportRev = rev

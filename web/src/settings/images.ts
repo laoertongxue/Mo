@@ -18,6 +18,14 @@ export function createImageSettings(h: SettingsPanelHandlers, prefs: SettingsPre
   imgFolder.placeholder = './assets'
   imgFolder.className = 'settings-input'
   gImages.appendChild(rowEl('图片保存位置', hintEl('相对文档目录，空 = 默认'), imgFolder))
+  const remote = document.createElement('select')
+  for (const [value, text] of [['ask','点击后本次加载'], ['never','禁止加载'], ['always','总是加载']] as const)
+    remote.add(new Option(text, value))
+  remote.onchange = () => {
+    prefs.networkImages = remote.value as SettingsPrefs['networkImages']
+    h.onPrefsChange(prefs)
+  }
+  gImages.appendChild(rowEl('外部图片', hintEl('加载外部图片会连接原站。点击完成后生效；切换文稿后重新询问。'), remote))
   const autoUpload = switchEl(
     '粘贴图片时自动上传到图床',
     () => prefs.autoUpload,
@@ -128,6 +136,7 @@ export function createImageSettings(h: SettingsPanelHandlers, prefs: SettingsPre
   function load(s: Partial<Settings>) {
     ++s3TestSeq
     s3Test.textContent = '测试连接'
+    remote.value = prefs.networkImages ?? 'ask'
     imgFolder.value = s.image_folder ?? ''
     s3Endpoint.input.value = s.s3?.endpoint ?? ''
     s3Bucket.input.value = s.s3?.bucket ?? ''

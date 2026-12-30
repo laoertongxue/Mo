@@ -208,3 +208,71 @@ test('拆并窗口同宽换图，补丁落地立即移除旧图，不等待取�
   assert.equal(v.nodeAt(1).img.dataset.rel, 'b.png')
   assert.equal(state.urls, 2)
 })
+
+test('一帧多个图片同时变高只做一次锚点校正，切稿后不再量旧元素', async t => {
+  const { v, block, img } = await fixture(t)
+  const second = v.nodeAt(2)
+  let calls = 0
+  const original = v.applyMeasured.bind(v)
+  v.applyMeasured = (...args) => { calls++; return original(...args) }
+  img.naturalWidth = 180
+  Object.defineProperty(second, 'offsetHeight', { value: 75 })
+  assert.equal(v.remeasureMounted(new Set([block, second])), 1)
+  assert.equal(calls, 1)
+  assert.equal(v.nodeAt(3).style.top, '205px')
+  assert.equal(v.remeasureMounted([block, second]), undefined)
+  assert.equal(calls, 1)
+  v.setBlocks([])
+  assert.equal(v.remeasureMounted([block, second]), undefined)
+  assert.equal(calls, 1)
+})
+
+test('图片被等长替换时同时提供旧图与磁盘图，禁止静默导出和覆盖原预览', async () => {
+  const key = ['tab', 'one.md', 'a.png'].join('\0')
+  const old = new Uint8Array([1, 2, 3])
+  const ctx = {
+    tid: () => 'tab', cur: () => ({path:'one.md'}), docState: {curId:'tab'},
+    Blob, imgBytes:new Map([[key, old]]), invoke:async () => [1, 2, 4],
+  }
+  runInNewContext(stripTypeScriptTypes(['assetImage','remoteImage','resolveLocalImages']
+    .map(n => functionSource('editor/media', n)).join('\n')), ctx)
+  const block = new Block()
+  block.isConnected = true
+  block.classList = { contains: name => name === 'md-export-stage' }
+  block.innerHTML = image('a')
+  let pair
+  await assert.rejects(ctx.resolveLocalImages(block, undefined, images => {pair=images}), /预览不同/)
+  assert.deepEqual([...new Uint8Array(await pair[0].arrayBuffer())], [1,2,3])
+  assert.deepEqual([...new Uint8Array(await pair[1].arrayBuffer())], [1,2,4])
+  assert.equal(ctx.imgBytes.get(key), old)
+  assert.equal(block.img.src, undefined)
+})
+
+test('同名破图按正文顺序重新定位，跳过引用式图片', () => {
+  const first = {dataset:{rel:'a.png'}}
+  const reference = {dataset:{rel:'a.png'}}
+  const last = {dataset:{rel:'a.png'},closest:()=>({querySelectorAll:q=>{
+    assert.match(q,/img-fail/)
+    return [first,reference,last]
+  }})}
+  const ctx={references:new WeakMap([[reference,{start:12,token:'![图][a]'}]]),imageKey:s=>s}
+  runInNewContext(stripTypeScriptTypes(functionSource('editor/images','imageOccurrence')),ctx)
+  assert.equal(ctx.imageOccurrence(last,'a.png'),1)
+  assert.equal(ctx.imageOccurrence(reference,'a.png').start,12)
+})
+
+test('图片替换在选文件期间发生编辑、另存、切走切回时均不写入旧位置', () => {
+  for (const key of ['rev','path','visit','pending']) {
+    const owner={rev:1,path:'one.md'}
+    const input={click(){},files:[{arrayBuffer:()=>assert.fail('不应开始读取')} ]}
+    const ctx={readOnly:false,cur:()=>owner,tid:()=> 'tab',editTail:new Map(),editorState:{historyVisit:{}},
+      document:{createElement:()=>input},renderStats:()=>{}}
+    runInNewContext(stripTypeScriptTypes(functionSource('editor/images','replaceImageFile')),ctx)
+    ctx.replaceImageFile(1,'a.png',0)
+    if (key==='rev') owner.rev++
+    if (key==='path') owner.path='elsewhere.md'
+    if (key==='visit') ctx.editorState.historyVisit={}
+    if (key==='pending') ctx.editTail.set('tab',Promise.resolve())
+    input.onchange()
+  }
+})

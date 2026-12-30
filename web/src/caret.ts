@@ -60,7 +60,10 @@ function visibleTextNodes(el: Element): Text[] {
   const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
   while (w.nextNode()) {
     const t = w.currentNode as Text
-    if (revealed || t.data.trim() !== '') out.push(t)
+    // 字形辅助节点之间的普通空格应保留。
+    if (revealed || t.data.trim() !== '' ||
+        t.previousElementSibling?.classList.contains('md-color-glyph') ||
+        t.nextElementSibling?.classList.contains('md-color-glyph')) out.push(t)
   }
   return out
 }

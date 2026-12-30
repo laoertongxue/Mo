@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import { SourceRevision } from '../src/editor/source-revision.ts'
 import assert from 'node:assert/strict'
 import { runInNewContext } from 'node:vm'
 import { stripTypeScriptTypes } from 'node:module'
@@ -22,7 +23,8 @@ function setup() {
     },
   }
   const c: any = {
-    docState: { curId: 'a' }, tabs: ['a','b'].map(id => ({ id, rev: 1 })),
+    askInApp: async () => true,
+    SourceRevision, window: {addEventListener:noop}, docState: { curId: 'a' }, tabs: ['a','b'].map(id => ({ id, rev: 1 })),
     tid: () => c.docState.curId, cur: () => c.tabs.find(t => t.id === c.tid()),
     lazyPanel: () => ({ get: () => panel, current: panel }), edits: [],
     enqueueTabEdit: (_, job) => Promise.resolve().then(job),
@@ -167,4 +169,46 @@ test('late split metadata cannot activate a block after returning to source', as
   waiting.resolve({ blocks: [{ u16_start: 0 }] })
   await pending
   assert.equal(activations, 0)
+})
+
+test('全部替换先预览，取消、条件变化和超过上限时不提交', async () => {
+  const { c, panel } = setup()
+  await c.openSearch()
+  let asked = 0
+  c.askInApp = async (message) => {
+    asked++
+    assert.match(message, /第 .+ 行/)
+    return false
+  }
+  await c.replaceAll()
+  assert.equal(asked, 1)
+  c.askInApp = async () => { panel.replaceInput.value = '另一次'; return true }
+  await c.replaceAll()
+  const invoke = c.invoke
+  c.invoke = async (cmd, args) => cmd === 'search_document' ? Array(2001).fill({u16_start:0,u16_end:1}) : invoke(cmd,args)
+  await c.replaceAll()
+  assert.equal(c.edits.length, 0)
+})
+
+test('长稿分栏解码期间发生编辑，丢弃旧结果并读取当前修订', async () => {
+  const {c,srcMode}=setup()
+  const first=Promise.withResolvers<string>()
+  const pending=Promise.withResolvers<void>()
+  let loads=0
+  c.readSourceText=async()=>{
+    if (++loads===1) {
+      pending.resolve()
+      return first.promise
+    }
+    return '新正文😀'
+  }
+  const p=c.setViewMode('split')
+  await pending.promise
+  assert.equal(srcMode.inert,true)
+  c.cur().rev++
+  first.resolve('旧正文')
+  await p
+  assert.equal(loads,2)
+  assert.equal(srcMode.value,'新正文😀')
+  assert.equal(srcMode.inert,false)
 })

@@ -10,7 +10,7 @@
  */
 
 import { safeSuffixLength } from './editing.ts'
-import { ImeGuard, isEnterKey, type ProxyInputReason } from './ime'
+import { ImeGuard, isEnterKey, type ProxyInputReason } from './ime.ts'
 
 export type ProxyHandlers = {
   /** 输入（非组字）→ 提交当前值。ime-confirm = 组字刚确认，需 pending 防闪空；paste = 粘贴/拖入（不合并 burst）。 */
@@ -36,10 +36,13 @@ export class Proxy {
   readonly ta: HTMLTextAreaElement
   readonly ime: ImeGuard
 
+  private readonly overlay: HTMLElement
+
   constructor(
-    private overlay: HTMLElement,
+    overlay: HTMLElement,
     h: ProxyHandlers,
   ) {
+    this.overlay = overlay
     const ta = document.createElement('textarea')
     ta.className = 'md-proxy'
     ta.spellcheck = false
@@ -124,6 +127,13 @@ export class Proxy {
     if (this.ta.selectionStart !== sel || this.ta.selectionEnd !== sel) this.ta.setSelectionRange(sel, sel)
   }
 
+  /** 选区覆盖正文的全部字节，原文由当前标签持有。隐藏代理只接收替换输入。 */
+  selectDocument(value: string, direction: HTMLTextAreaElement['selectionDirection'] = 'none') {
+    const selected = value.length >= 1024 * 1024 ? '\ufffc' : value
+    this.setValue(selected, selected.length)
+    this.ta.setSelectionRange(0, selected.length, direction)
+  }
+
   /** 把光标矩形换算成 overlay 内的坐标，贴上去（代理 textarea = 候选窗锚点）。 */
   place(rect: DOMRect, host: DOMRect) {
     // WKWebView 在 marked text 存在时移动代理框，可能把未选的拼音提前提交。
@@ -151,7 +161,7 @@ export class Proxy {
 
 /** 原始源码 → textarea 持有的规范化源码。 */
 export function normalizeSource(raw: string): string {
-  return raw.replace(/\r\n?/g, '\n')
+  return raw.includes('\r') ? raw.replace(/\r\n?/g, '\n') : raw
 }
 
 /**
@@ -214,7 +224,8 @@ export function diff(
   if (oldS === newS) return null
   const min = Math.min(oldS.length, newS.length)
   let p = 0
-  while (p < min && oldS[p] === newS[p]) p++
+  // WebKit 按下标读取中日韩字符会为每次比较分配临时字符串。只比较 UTF-16 单元。
+  while (p < min && oldS.charCodeAt(p) === newS.charCodeAt(p)) p++
   p = snapPair(newS, p)
   // 连续相同字符可产生多个等价差分。优先保留光标右侧未编辑的完整后缀，
   // 否则「甲|。」再打「。」会被判成在第二个句号之后输入。
@@ -230,7 +241,7 @@ export function diff(
   while (
     s < oldS.length - p &&
     s < newS.length - p &&
-    oldS[oldS.length - 1 - s] === newS[newS.length - 1 - s]
+    oldS.charCodeAt(oldS.length - 1 - s) === newS.charCodeAt(newS.length - 1 - s)
   ) {
     s++
   }

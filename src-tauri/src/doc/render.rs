@@ -338,6 +338,10 @@ fn href_label(label: &str) -> String {
 }
 
 fn apply_image_width_token(html: &mut String) {
+    // 常规段落不需要重新分配整段 HTML。
+    if !html.contains("{width=") || !html.contains("<img") {
+        return;
+    }
     let mut i = 0;
     let mut out = String::with_capacity(html.len());
     while i < html.len() {
@@ -360,12 +364,14 @@ fn apply_image_width_token(html: &mut String) {
                 }
                 Some((n.to_string(), end))
             }) {
-                let mut tag = html[from..=tag_end].to_string();
-                let style = format!("width:{}px", num.0);
-                if let Some(gt) = tag.rfind('>') {
-                    tag.insert_str(gt, &format!(" style=\"{style}\""));
-                }
-                out.push_str(&tag);
+                let tag = &html[from..tag_end];
+                // comrak 的图片以 /> 结束，属性必须在自闭合斜杠之前。
+                let attrs = tag.strip_suffix('/').unwrap_or(tag).trim_end();
+                out.push_str(attrs);
+                out.push_str(" style=\"width:");
+                out.push_str(&num.0);
+                out.push_str("px\"");
+                out.push_str(&html[from + attrs.len()..=tag_end]);
                 i = tag_end + 1 + skipped + "{width=".len() + num.1 + 1;
                 continue;
             }

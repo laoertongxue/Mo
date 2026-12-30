@@ -10,6 +10,7 @@ import { updateWelcome } from './welcome'
 import { doOpen, renameCurrentDoc } from '../documents/files'
 import { newDoc, openDoc } from '../documents/open'
 import { fillWelcomeRecent, rememberRecent } from '../documents/recent'
+import { writeDraft } from '../documents/drafts'
 import { saveTab, updateTitle } from '../documents/save'
 import { closeTab, gotoTab, renderTabBar } from '../documents/tabs'
 import { activateBlock } from '../editor/activation'
@@ -55,6 +56,7 @@ export function connectActions() {
     offerAutosaveOnce,
     renameCurrentDoc,
     gotoTab,
+    writeDraft,
     saveTab,
     closeTab,
     openDoc,

@@ -6,6 +6,7 @@
 
 use std::collections::HashSet;
 use std::fs;
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -230,16 +231,74 @@ fn snapshot_in_with(
     keep: usize,
     days: u32,
 ) -> Result<HistoryVersion, String> {
+    snapshot_reader(root, path, std::io::Cursor::new(bytes), source, keep, days)
+}
+
+// 版本文件可能有几十 MB。校验、去重和落盘共用定长缓冲，不在内存中同时保留两份旧稿。
+fn copy_and_hash(input: &mut impl Read, mut output: impl Write) -> std::io::Result<(u64, String)> {
+    let mut buf = vec![0; 128 * 1024];
+    let mut size = 0;
+    let mut hash = Sha256::new();
+    loop {
+        let count = input.read(&mut buf)?;
+        if count == 0 {
+            break;
+        }
+        output.write_all(&buf[..count])?;
+        hash.update(&buf[..count]);
+        size += count as u64;
+    }
+    Ok((size, format!("{:x}", hash.finalize())))
+}
+
+fn snapshot_reader(
+    root: &Path,
+    path: &str,
+    mut input: impl Read + Seek,
+    source: &str,
+    keep: usize,
+    days: u32,
+) -> Result<HistoryVersion, String> {
+    let proof =
+        copy_and_hash(&mut input, std::io::sink()).map_err(|e| format!("无法读取旧版本：{e}"))?;
+    input.rewind().map_err(|e| format!("无法回读旧版本：{e}"))?;
+    snapshot_checked(root, path, input, source, keep, days, proof)
+}
+
+/// 正常保存拿到的是已确认的原稿摘要。直接同步写入临时历史版本，
+/// 字节核对失败则不发布快照，最终提交正文之前仍须独立核对磁盘。
+pub(super) fn protect_previous(path: &str, len: u64, expected: [u8; 32]) -> Result<(), String> {
+    let input = fs::File::open(path).map_err(|e| format!("无法读取旧版本：{e}"))?;
+    let hash = expected.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let settings =
+        super::settings::load_settings_from(&super::settings::data_dir().join("settings.json"));
+    snapshot_checked(
+        &history_root(), path, input, "save", settings.history_limit as usize,
+        settings.history_days, (len, hash),
+    ).map(|_| ())
+}
+
+fn snapshot_checked(
+    root: &Path,
+    path: &str,
+    mut input: impl Read,
+    source: &str,
+    keep: usize,
+    days: u32,
+    (size, hash): (u64, String),
+) -> Result<HistoryVersion, String> {
     let _guard = WRITE_INDEX.lock().unwrap_or_else(|e| e.into_inner());
     let dir = doc_dir(root, path);
     fs::create_dir_all(&dir).map_err(|e| format!("创建版本目录失败：{e}"))?;
     let mut idx = load_index(&dir, path)?;
-    let hash = sha256_hex(bytes);
     idx.versions.sort_by_key(|b| std::cmp::Reverse(b.ts));
     if idx.versions.first().is_some_and(|v| {
         !v.trashed
             && v.hash == hash
-            && fs::read(version_file(&dir, &v.id)).is_ok_and(|actual| actual == bytes)
+            && v.size == size
+            && fs::File::open(version_file(&dir, &v.id))
+                .and_then(|mut prior| copy_and_hash(&mut prior, std::io::sink()))
+                .is_ok_and(|(len, digest)| len == size && digest == hash)
     }) {
         let v = &idx.versions[0];
         return Ok(HistoryVersion {
@@ -251,11 +310,20 @@ fn snapshot_in_with(
     }
     let ts = now_ms().max(idx.versions.first().map_or(0, |v| v.ts.saturating_add(1)));
     let id = format!("{ts}-{}", &hash[..8]);
-    atomic_write(&version_file(&dir, &id), bytes)?;
+    super::atomic::atomic_write_with_commit(
+        &version_file(&dir, &id),
+        |file| copy_and_hash(&mut input, file),
+        |(written, digest), replace| {
+            if written != size || digest != hash {
+                return Err("生成历史版本时文件内容发生变化，可能已被其他程序修改，已停止保存".into());
+            }
+            replace()
+        },
+    )?;
     let entry = VersionEntry {
         id: id.clone(),
         ts,
-        size: bytes.len() as u64,
+        size,
         source: source.to_string(),
         hash,
         trashed: false,
@@ -279,13 +347,26 @@ fn snapshot_in_with(
 
 /// 保存前留旧版本：文件存在且能读时才留。
 pub fn snapshot_before_save(path: &str, source: &str) -> Result<(), String> {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(format!("无法读取旧版本：{e}")),
     };
-    let _ = snapshot(path, &bytes, source)?;
+    snapshot_file(path, file, source)?;
     Ok(())
+}
+
+fn snapshot_file(path: &str, file: fs::File, source: &str) -> Result<HistoryVersion, String> {
+    let settings =
+        super::settings::load_settings_from(&super::settings::data_dir().join("settings.json"));
+    snapshot_reader(
+        &history_root(),
+        path,
+        file,
+        source,
+        settings.history_limit as usize,
+        settings.history_days,
+    )
 }
 
 pub fn list(path: &str) -> Result<Vec<HistoryVersion>, String> {
@@ -364,8 +445,8 @@ fn set_trashed(root: &Path, path: &str, id: &str, trashed: bool) -> Result<(), S
 
 /// 手动给当前文件留一版（不要求文件正在编辑器里打开）。
 pub fn capture_manual(path: &str) -> Result<HistoryVersion, String> {
-    let bytes = fs::read(path).map_err(|e| format!("读取文件失败：{e}"))?;
-    snapshot(path, &bytes, "manual")
+    let file = fs::File::open(path).map_err(|e| format!("读取文件失败：{e}"))?;
+    snapshot_file(path, file, "manual")
 }
 
 #[cfg(test)]
@@ -400,6 +481,30 @@ mod tests {
         fs::write(&index, b"{broken").unwrap();
         assert!(snapshot(path, b"new", "save").is_err());
         assert_eq!(fs::read(index).unwrap(), b"{broken");
+    }
+
+    #[test]
+    fn 版本写入时等长改写不能提交部分内容() {
+        use std::io::{Cursor, SeekFrom};
+        struct Changed(Cursor<Vec<u8>>);
+        impl Read for Changed {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.0.read(buf)
+            }
+        }
+        impl Seek for Changed {
+            fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+                self.0.get_mut()[200_000] = b'B';
+                self.0.seek(pos)
+            }
+        }
+        let root = temp_root();
+        let path = "版本复验.md";
+        let data = vec![b'A'; 300_000];
+        let bad = snapshot_reader(&root, path, Changed(Cursor::new(data)), "save", 12, 0);
+        assert!(bad.unwrap_err().contains("发生变化"));
+        assert_eq!(fs::read_dir(doc_dir(&root, path)).unwrap().count(), 0);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -4,11 +4,11 @@
 
 ## 版本与发布
 
-当前正式版本为 **0.6.1**。应用版本同时记录在 package.json、package-lock.json、src-tauri/Cargo.toml、src-tauri/Cargo.lock 和 src-tauri/tauri.conf.json。推送版本标签前请确保五处一致。
+当前源码版本为 **0.7.0**，已发布的正式版为 [v0.6.1](https://github.com/laoertongxue/Mo/releases/tag/v0.6.1)。应用版本同时记录在 package.json、package-lock.json、src-tauri/Cargo.toml、src-tauri/Cargo.lock 和 src-tauri/tauri.conf.json。推送版本标签前请确保五处一致。
 
 发布标签采用 v 加完整版本号。带连字符的预发布标签生成 GitHub Pre-release，保留稳定版的 Latest 指向。操作前将说明写入 `docs/releases/<标签>.md`。工作流校验六个安装包并生成 SHA256SUMS.txt，签名状态随构建结果写入发布页。推送 main 和标签均会触发 CI。发布工作流在标签推送时创建 Release，正式标签会更新 Latest。
 
-本版标签为 `v0.6.1`。[版本说明](releases/v0.6.1.md)与[使用指南](guide.md)随源码发布。macOS 分别构建 Apple Silicon 和 Intel 磁盘映像。Windows 生成 MSI 和自定义 NSIS 两种安装器。Linux 生成 DEB 与 AppImage。
+本次[源码更新说明](releases/v0.7.0.md)和[使用指南](guide.md)对应 `main`。推送分支只触发 CI，发布时另行推送版本标签。macOS 分别构建 Apple Silicon 和 Intel 磁盘映像。Windows 生成 MSI 和自定义 NSIS 两种安装器。Linux 生成 DEB 与 AppImage。
 
 介绍页的截图保存在 `docs/screenshot.png` 和 `docs/screenshots/`。更新时先提交原图，再在 README、指南和本版发布说明中引用对应的完整提交号，保留 GitHub 仓库原图链接。推送后检查 GitHub 渲染出的图片链接，并将下载内容和本地 PNG 逐字节比对。
 
@@ -40,14 +40,16 @@ npm run tauri build    # 生成当前平台安装包
 
 ### 测试
 
+日常验证只执行无窗口的库测试、类型检查和前端单元测试。下方带 `--allow-one-window` 的命令会启动原生应用，只能在允许显示窗口的专用测试桌面单独选择一条执行。三个 macOS 脚本均默认拒绝打开窗口，单次调用最多启动一个应用进程。不要将这些命令放进重试、批量循环或文件监听任务。浏览器套件单独运行，不属于无窗口单元测试。
+
 ```bash
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust 单元测试
 npm run build                                           # 前端类型检查 + 构建
 npm test                                                # 前端单元测试（虚拟滚动、行内格式、分页/表格/拼写）
-npm run test:writing -- --experience=writing-boundaries   # 选区、合段、列表光标和查找
-npm run test:writing -- --experience=position             # 文档重开、源码和阅读位置
-npm run test:writing                                    # macOS 原生 WebKit 写作回归，使用临时文稿
-npm run test:markdown                                   # macOS Markdown 往返、保存及重开
+npm run test:writing -- --allow-one-window --experience=writing-boundaries   # 选区、合段、列表光标和查找
+npm run test:writing -- --allow-one-window --experience=position             # 文档重开、源码和阅读位置
+npm run test:writing -- --allow-one-window               # macOS 原生 WebKit 写作回归，使用临时文稿
+npm run test:markdown -- --allow-one-window              # macOS Markdown 往返、保存及重开
 npm run test:browser                                    # 真 Chrome DOM E2E（需系统 Chrome/Chromium，可用 CHROME_PATH 指定）
 ```
 
@@ -56,7 +58,7 @@ npm run test:browser                                    # 真 Chrome DOM E2E（�
 读取源码/CSS/README 文本锁定接线与清理状态，只防回归、不替代行为测试。
 DOM 级行为由 `npm run test:browser`（CI 在 Linux 跑）覆盖。
 
-macOS 上可运行 `npm run test:writing`。该命令编译调试版并启动临时 WebKit 窗口，在隔离的用户目录内验证快速输入、中文选区替换、跨段撤销、分栏、排版、图表和保存重开。运行前需空出本地 1420 端口。测试用例只在本次临时开发服务器中加载。
+macOS 的原生写作测试需要显式传入单窗口选项。Markdown 回归在同一进程关闭并重开标签，不测重新启动应用。该命令编译调试版并启动临时 WebKit 窗口，在隔离的用户目录内验证快速输入、中文选区替换、跨段撤销、分栏、排版、图表和保存重开。运行前需空出本地 1420 端口。测试用例只在本次临时开发服务器中加载。
 
 应用还带真窗口自检：启动后打开 `?selftest=1`（编辑 / IME / caret / 导出等断言）
 与 `?verify=1`（滚动、滚动中输入、定位）。

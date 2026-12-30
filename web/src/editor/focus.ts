@@ -44,6 +44,10 @@ export function editingSource(): boolean {
 
 export function hasEditorSelection(): boolean {
   if (document.activeElement === srcMode) {
+    if (srcMode.pages?.active) {
+      const r = srcMode.pages.selection()
+      return r.start !== r.end
+    }
     return (srcMode.selectionStart ?? 0) !== (srcMode.selectionEnd ?? 0)
   }
   const ord = spanOrdered(selection.spanSel)

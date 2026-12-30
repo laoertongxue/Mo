@@ -28,6 +28,15 @@
   z-index: 30;
 }
 
+#content .md-color-glyph {
+  background-position: center;
+  background-size: contain;
+  background-repeat: no-repeat;
+}
+#content .md-color-glyph > span {
+  opacity: 0;
+}
+
 /* 插入点始终保留 2px 的几何宽度。笔锋只改变绘制，不移动中文候选窗口。 */
 .md-caret {
   position: absolute;
@@ -184,3 +193,49 @@ html.md-webkit .md-proxy {
   vertical-align: text-bottom;
   pointer-events: none;
 }
+
+/* 长稿的滚动条覆盖全文高度，原生输入框仅排版连续的一段。 */
+#srcframe:not([data-window]) { display: contents; }
+#srcframe:not([data-window]) > div { display: none; }
+#srcframe[data-window] {
+  display: none;
+  background: var(--bg);
+  overflow: auto;
+  overflow-anchor: none;
+  position: fixed;
+  inset: 0;
+  --source-inset: 96px;
+  padding: 0 0 24px;
+  z-index: 8;
+}
+html[data-view='source'] #srcframe[data-window],
+html[data-view='split'] #srcframe[data-window] { display: block; }
+html[data-view='split'] #srcframe[data-window] {
+  position: relative;
+  grid-column: 1;
+  grid-row: 3;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 50%;
+  --source-inset: 24px;
+  z-index: 1;
+  border-right: 1px solid var(--border-soft);
+}
+#srcframe[data-window] > div[aria-hidden] {
+  margin-top: var(--source-inset);
+  width: 1px;
+}
+#srcframe[data-window] #srcmode {
+  background: transparent;
+  contain: layout paint;
+  position: absolute;
+  left: 0;
+  width: 100%;
+  bottom: auto;
+  padding: 0 20px;
+  border: 0;
+  line-height: 22px;
+  overflow-y: hidden;
+  white-space: pre;
+}
+html[data-printing='1'] #srcframe[data-window] { display: none !important; }

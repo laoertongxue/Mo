@@ -1,3 +1,4 @@
+import { requireWindowOptIn, singleLaunch } from './native-test-guard.mjs'
 // 原生 Markdown 往返验收，只打开新建的临时文稿。测试代码不进入生产窗口。
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
@@ -7,6 +8,8 @@ import { join } from 'node:path'
 import { createServer } from 'vite'
 import { cases } from '../web/test/markdown-fixtures.mjs'
 
+requireWindowOptIn()
+const launch = singleLaunch(spawn)
 if (process.platform !== 'darwin') throw Error('本测试需要 macOS WebKit')
 const source = Object.values(cases).join('\n\n')
 const samples = [
@@ -22,13 +25,17 @@ const samples = [
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'mo-md-')))
 let server, active
 let count = 0
-async function session(mode, expected, id) {
-  const dir = join(home, id)
-  mkdirSync(dir, { recursive: true })
-  const doc = join(dir, '测试.md')
-  if (mode !== 'reopen') writeFileSync(doc, expected)
+async function session() {
+  const files = [['组合编辑', source], ...samples].map(([id, expected]) => {
+    const dir = join(home, id)
+    mkdirSync(dir, { recursive: true })
+    const doc = join(dir, '测试.md')
+    writeFileSync(doc, expected)
+    return { id, doc, expected }
+  })
+  const doc = files[0].doc
   const { promise, resolve, reject } = Promise.withResolvers()
-  active = { mode, expected, doc, resolve, reject }
+  active = { files, resolve, reject }
   const env = {
     ...process.env,
     HOME: dir,
@@ -37,9 +44,9 @@ async function session(mode, expected, id) {
     XDG_DATA_HOME: dir,
     TMPDIR: dir,
   }
-  const child = spawn('src-tauri/target/debug/Mo', [doc], { env, stdio: 'inherit' })
+  const child = launch('src-tauri/target/debug/Mo', [doc], { env, stdio: 'inherit' })
   const exit = once(child, 'exit')
-  const timeout = setTimeout(() => reject(Error(id + ' 超时')), 240000)
+  const timeout = setTimeout(() => reject(Error('Markdown 单窗口回归超时')), 240000)
   try {
     const r = await Promise.race([
       promise,
@@ -50,9 +57,9 @@ async function session(mode, expected, id) {
     if (r.error) throw Error(r.error)
     const failed = r.tests.filter((x) => !x.ok)
     if (failed.length || !r.tests.length) throw Error(JSON.stringify(failed))
-    if (!readFileSync(doc).equals(Buffer.from(expected))) throw Error(id + ' 保存文件字节变化')
+    for (const file of files) if (!readFileSync(file.doc).equals(Buffer.from(file.expected))) throw Error(file.id + ' 保存文件字节变化')
     count += r.tests.length
-    console.log('PASS', id, mode, r.tests.length, '字节比对一致')
+    console.log('PASS', '单窗口保存及重开', r.tests.length, '字节比对一致')
   } finally {
     clearTimeout(timeout)
     active = null
@@ -99,11 +106,7 @@ try {
     ],
   })
   await server.listen()
-  await session('edit', source, '组合编辑')
-  for (const [name, text] of samples) {
-    await session('round', text, name)
-    await session('reopen', text, name)
-  }
+  await session()
   console.log('PASS', count, 'Markdown checks')
 } finally {
   await server?.close()

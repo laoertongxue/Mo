@@ -55,3 +55,13 @@ html[data-view='split'] #writing-divider {
 .writing-preview header button + button:hover { background: var(--accent); color: var(--on-accent); filter: brightness(1.1); }
 .writing-preview .writing-publish button { padding-inline: 9px; }
 .writing-preview .writing-publish button:hover { color: var(--on-accent); background: var(--accent); }
+
+.writing-preview header select {
+  min-height:30px;
+  font:inherit;
+  background:var(--bg);
+  color:var(--fg);
+  border:1px solid var(--border);
+  border-radius:var(--mo-control);
+}
+.modal-box > p { white-space:pre-wrap; }

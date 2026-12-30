@@ -10,7 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 允许的图片扩展名白名单——**不信任前端传进来的扩展名**。
-const EXT_WHITELIST: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"];
+pub(super) const EXT_WHITELIST: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"];
 
 /// 图片存盘后的结果。
 #[derive(serde::Serialize, Clone, Debug)]
@@ -62,8 +62,25 @@ pub fn save_image_near(
         check_subdir(folder)?
     };
 
-    let dir = doc_dir.join(&rel_dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("创建目录 {} 失败：{e}", dir.display()))?;
+    // 逐层校验已有目录，防止图片目录经符号链接指向文稿目录以外。
+    let root = doc_dir.canonicalize().map_err(|e| format!("文稿目录不可用：{e}"))?;
+    let mut dir = root.clone();
+    for part in Path::new(&rel_dir).components() {
+        if !matches!(part, Component::Normal(_)) {
+            return Err("请使用文稿下的相对图片目录".into());
+        }
+        dir.push(part);
+        match std::fs::create_dir(&dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("创建目录 {} 失败：{e}", dir.display())),
+        }
+        if !std::fs::symlink_metadata(&dir).is_ok_and(|meta| meta.is_dir())
+            || !dir.canonicalize().is_ok_and(|real| contained(&root, &real))
+        {
+            return Err("图片目录不是文稿下的普通目录，请检查符号链接或更换目录".into());
+        }
+    }
 
     let (name, path) = write_new(&dir, &ext, bytes)?;
     let abs = std::path::absolute(&path)
@@ -106,11 +123,35 @@ pub(super) fn local_image_url(src: &str) -> std::borrow::Cow<'_, str> {
     decoded
 }
 
+/// 导出预检只判断文稿目录内的相对链接是否存在。未保存、越界、符号链接或无权限均为未知。
+pub fn local_link_exists(doc_path: &str, src: &str) -> Option<bool> {
+    let mut at = Path::new(doc_path).parent()?.to_owned();
+    let decoded = local_image_url(src);
+    if !at.is_absolute() || decoded.is_empty() || decoded.contains([':', '\\', '\0']) {
+        return None;
+    }
+    let path = Path::new(decoded.as_ref());
+    if path.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) {
+        return None;
+    }
+    for part in path.components() {
+        at.push(part);
+        match std::fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() => return None,
+            Ok(_) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(false),
+            Err(_) => return None,
+        }
+    }
+    Some(true)
+}
+
 fn image_path_in_doc(doc_path: &str, src: &str) -> Result<PathBuf, String> {
     if doc_path.trim().is_empty() {
         return Err("文档还没保存，先存盘再显示本地图片".to_string());
     }
-    let decoded = local_image_url(src.trim());
+    let original = src.trim();
+    let decoded = local_image_url(original);
     let src = decoded.as_ref();
     if src.is_empty() || src.contains('\0') {
         return Err("图片路径无效".to_string());
@@ -135,7 +176,15 @@ fn image_path_in_doc(doc_path: &str, src: &str) -> Result<PathBuf, String> {
     } else {
         doc_dir.join(src)
     };
-    let real = std::fs::canonicalize(&joined).map_err(|_| "图片不在文档目录里".to_string())?;
+    let real = std::fs::canonicalize(&joined).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound
+            && local_link_exists(doc_path, original) == Some(false)
+        {
+            "图片文件不存在，请重新选择图片"
+        } else {
+            "无法确认图片位置，请检查文档目录和读取权限"
+        }
+    })?;
     if !contained(&doc_dir, &real) {
         return Err("图片不在文档目录里".to_string());
     }
@@ -229,6 +278,27 @@ mod tests {
     }
 
     #[test]
+    fn 交付预检只查文稿目录内的相对链接() {
+        let dir = tmp_dir("local_links");
+        let file = dir.join("文稿.md");
+        let doc = file.to_str().unwrap();
+        std::fs::write(dir.join("附 录.pdf"), b"1").unwrap();
+        assert_eq!(local_link_exists(doc, "./附%20录.pdf"), Some(true));
+        assert_eq!(local_link_exists(doc, "附%2520录.pdf"), Some(false));
+        assert_eq!(local_link_exists(doc, "遗漏.pdf"), Some(false));
+        assert_eq!(local_link_exists("", "遗漏.pdf"), None);
+        for path in ["/tmp", "../上级", "不存在/../../上级", "https://example.org", "//host/share", "C:\\目录"] {
+            assert_eq!(local_link_exists(doc, path), None);
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&dir, dir.join("捷径")).unwrap();
+            assert_eq!(local_link_exists(doc, "捷径/附%20录.pdf"), None);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn 存到文档旁边并给出相对路径() {
         let d = tmp_dir("near");
         let doc = d.join("notes.md");
@@ -275,6 +345,21 @@ mod tests {
         assert!(d.join(&r2.rel_path).is_file());
 
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn 图片目录指向外部时不创建任何文件或子目录() {
+        let root = tmp_dir("symlink-outside");
+        let docs = root.join("docs");
+        let outside = root.join("elsewhere");
+        std::fs::create_dir_all(&docs).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, docs.join("assets")).unwrap();
+        let path = docs.join("x.md");
+        assert!(save_image_near(path.to_str().unwrap(), b"data", "png", "assets/nested").is_err());
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -356,6 +441,23 @@ mod tests {
             assert_eq!(local_image_url(src), src);
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn 缺图和越界不能显示相同原因() {
+        let dir = tmp_dir("image-missing");
+        let path = dir.join("样稿.md");
+        let doc = path.to_str().unwrap();
+        for name in ["缺图.png", "附件/交接%20静图.png"] {
+            let error = read_image_in_doc(doc, name).unwrap_err();
+            assert!(error.contains("文件不存在"), "{error}");
+        }
+        let error = read_image_in_doc(doc, "../外部文件.png").unwrap_err();
+        assert!(
+            error.contains("文档目录") && !error.contains("文件不存在"),
+            "{error}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

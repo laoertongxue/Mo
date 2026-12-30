@@ -1,3 +1,4 @@
+import { requireWindowOptIn, singleLaunch } from './native-test-guard.mjs'
 // macOS 原生 WebKit 回归。仅在本次临时开发服务器中注入用例，不向生产窗口挂测试接口。
 import { spawn, execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync, rmSync } from 'node:fs'
@@ -5,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'vite'
 
+requireWindowOptIn()
+const launch = singleLaunch(spawn)
 if (process.platform !== 'darwin') throw Error('本测试使用 macOS 的 Tauri WebKit 窗口')
 // 可选的原生输入法验收。仅在隔离的测试文档内观察可信事件。
 const assist = process.argv.includes('--assisted-ime')
@@ -23,8 +26,8 @@ try {
   // 测试窗口切到后台时也需要 WKWebView 执行布局与计时，生产窗口不受影响。
   const main = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8')).app.windows[0]
   const config = { identifier: 'com.markeditor.writingtest', app: { windows: [
-    { ...main, backgroundThrottling: 'disabled', visibleOnAllWorkspaces: true,
-      ...(manualIme ? { title:'墨 · 中文输入验证', width:940, height:560, center:true, focus:true, alwaysOnTop:true } : {}) },
+    { ...main, backgroundThrottling: 'disabled', focus: false, alwaysOnTop: false,
+      ...(manualIme ? { title:'墨 · 中文输入验证', width:940, height:560, center:true } : {}) },
   ] } }
   execFileSync('cargo', ['build', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--bin', 'Mo'], {
     stdio: 'inherit',
@@ -84,7 +87,7 @@ try {
     ],
   })
   await server.listen()
-  child = spawn('src-tauri/target/debug/Mo', [doc], {
+  child = launch('src-tauri/target/debug/Mo', [doc], {
     env: { ...process.env, HOME: home, CFFIXED_USER_HOME: home },
     stdio: 'inherit',
   })

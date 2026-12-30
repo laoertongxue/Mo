@@ -97,6 +97,33 @@ export function createLibrary(h: Handlers) {
   }
 
   let activeNote: NoteCard | null = null
+  // 只为本次绘制的可见行保留索引。切标签时不销毁整棵书架及每行的 SVG。
+  const visibleNotes = new Map<string, HTMLButtonElement>()
+  let caption: HTMLElement | undefined
+  let outside: HTMLElement | undefined
+
+  function updateOutside() {
+    if (!caption) return
+    if (mode !== 'vault' || !active || insideRoot(active)) {
+      outside?.remove()
+      outside = undefined
+      return
+    }
+    if (!outside) {
+      outside = document.createElement('strong')
+      outside.textContent = '当前文件在库外'
+      caption.appendChild(outside)
+    }
+    outside.title = active
+  }
+
+  function highlight(note: NoteCard | null, on: boolean) {
+    const button = note && visibleNotes.get(note.path)
+    if (!button) return
+    button.classList.toggle('on', on)
+    if (on) button.setAttribute('aria-current', 'true')
+    else button.removeAttribute('aria-current')
+  }
 
   const noteTitle = (note: NoteCard) =>
     note.title.trim() || normPath(note.path).split('/').pop() || '未命名'
@@ -153,6 +180,8 @@ export function createLibrary(h: Handlers) {
     const activeEl = document.activeElement as HTMLElement | null
     const focusKey = activeEl && el.contains(activeEl) ? activeEl.dataset.focusKey : ''
     const prevScroll = el.scrollTop
+    visibleNotes.clear()
+    caption = outside = undefined
     el.replaceChildren()
     const current = filter
     const tags = mergeTagList(notes.map((n) => n.tags))
@@ -178,12 +207,8 @@ export function createLibrary(h: Handlers) {
     name.textContent = `${mode === 'vault' ? '笔记库' : '当前目录'} · ${normPath(root).split('/').pop() || root}`
     name.title = root
     cap.appendChild(name)
-    if (mode === 'vault' && active && !insideRoot(active)) {
-      const outside = document.createElement('strong')
-      outside.textContent = '当前文件在库外'
-      outside.title = active
-      cap.appendChild(outside)
-    }
+    caption = cap
+    updateOutside()
     el.appendChild(cap)
 
     if (notice) {
@@ -332,7 +357,9 @@ export function createLibrary(h: Handlers) {
     b.classList.toggle('has-heading', stem !== title)
     b.title = `${title} — ${path}`
     b.setAttribute('aria-label', b.title)
-    b.onclick = () => h.onOpen(note.path)
+    const file = note.path
+    b.onclick = () => h.onOpen(file)
+    visibleNotes.set(file, b)
     el.appendChild(b)
   }
 
@@ -373,6 +400,7 @@ export function createLibrary(h: Handlers) {
       el.hidden = !on
     },
     setRoot(path: string, nextMode: 'folder' | 'vault' = 'folder') {
+      if (path === root && nextMode === mode && el.firstElementChild) return
       mode = nextMode
       if (path !== root) {
         // 换目录/换库后不沿用旧筛选和折叠（否则可能显示空白/误折叠）。
@@ -389,8 +417,15 @@ export function createLibrary(h: Handlers) {
       paint()
     },
     setNotes(next: NoteCard[]) {
+      // 保存会更新摘要和时间。只要显示、排序、筛选所需字段未变，沿用原行和焦点。
+      const unchanged = notes.length === next.length && next.every((note, i) => {
+        const prior = notes[i]
+        return note.path === prior.path && note.title === prior.title && note.starred === prior.starred &&
+          note.tags.length === prior.tags.length && note.tags.every((tag,j) => tag === prior.tags[j])
+      })
       notes = next
       activeNote = findByPath(active)
+      if (unchanged && el.firstElementChild) return
       duplicateTitles.clear()
       const seen = new Set<string>()
       for (const note of next) {
@@ -424,9 +459,15 @@ export function createLibrary(h: Handlers) {
       target?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     },
     setActive(path: string) {
+      if (active === path) return
       active = path
-      activeNote = findByPath(path)
-      paint()
+      const next = findByPath(path)
+      if (activeNote !== next) {
+        highlight(activeNote, false)
+        activeNote = next
+        highlight(activeNote, true)
+      }
+      updateOutside()
     },
     getNotes(): NoteCard[] {
       return notes

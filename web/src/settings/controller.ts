@@ -142,7 +142,9 @@ async function saveSettings(s: Settings, docTags: { path: string; tags: string[]
     rememberReading(readingTarget.path, readingTarget.reading)
   }
   readingTarget = null
+  const oldImagePolicy = localStorage.getItem('md-network-images') || 'ask'
   savePrefs()
+  if (configState.prefs.networkImages !== oldImagePolicy) void editorState.v.refreshMounted()
   if (cleared || prev.recent_hidden !== s.recent_hidden) void fillWelcomeRecent()
   settingsPanel.get().close()
   await refreshLibrary()

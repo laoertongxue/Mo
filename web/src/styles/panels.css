@@ -461,3 +461,35 @@
 .tool-help > button, .mo-about > button { min-height: var(--mo-hit); font-size: 13px; border-radius: var(--mo-control); }
 .tool-help > button:hover, .mo-about > button:hover { color: var(--accent); background: var(--accent-soft); }
 .tool-help .mo-about > p:not(.mo-about-motto) { color: var(--fg-dim); font-size: 13px; }
+
+.modal-box.close-draft { width: min(508px, calc(100vw - 40px)); }
+.close-draft .modal-actions { flex-wrap: wrap; }
+.close-draft .trash-action { margin-right: auto; color: var(--danger, #b63c2c); }
+
+#return-to-caret {
+  position: absolute;
+  bottom: 46px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  background: var(--bg-panel);
+  color: var(--accent);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  box-shadow: 0 3px 14px var(--shadow);
+  padding: 7px 15px;
+  font: 13px var(--md-font);
+  white-space: nowrap;
+  cursor: pointer;
+}
+#return-to-caret:hover { border-color: var(--accent); }
+.table-size h2 { font-size:16px; margin:0 0 16px; }
+.table-size label { display:inline-flex; align-items:center; gap:10px; margin-right:16px; }
+.table-size input {
+  width:80px; padding:6px 8px; border-radius:6px; border:1px solid var(--border);
+  background:var(--bg); color:var(--fg); font:inherit;
+}
+.table-size-preview { margin:18px 0 10px; display:grid; gap:3px; }
+.table-size-preview > * { border:1px solid var(--border); height:20px; border-radius:3px; }
+.table-size-preview b { background:var(--accent-soft); border-color:var(--accent); }
+.table-size p { color:var(--fg-dim); font-size:13px; }

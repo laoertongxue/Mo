@@ -9,7 +9,7 @@ import { welcomeState, updateWelcome } from '../app/welcome'
 import { type BurstReason, isNoopEdit, burstMode } from '../edit-burst'
 import { normalizeSource, diff, normToRaw, rawToNorm } from '../proxy'
 import { standaloneImage } from './image-layout'
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from './document-channel.ts'
 import type { EditOut, ParagraphEnd } from '../app/types'
 import { sourceState } from './source'
 import { applyEdit } from './patch'
@@ -34,6 +34,7 @@ export function beginEmptyEdit() {
     t.activeNorm = ''
     t.caretRaw = 0
     t.fullRaw = ''
+    t.wholeExtent = undefined
     t.whole = true
   }
   proxy.setValue('', 0)
@@ -55,6 +56,7 @@ export type InputRun = {
   start: number
   raw: string
   whole: boolean
+  wholeExtent?: number
   endPoint?: ParagraphEnd
   newParagraph?: boolean
   tail?: Promise<void>
@@ -100,6 +102,7 @@ export function queueTyping(value: string, t0: number, reason: BurstReason = 'in
       newParagraph: !!endPoint,
       raw: editorState.wholeDoc ? (cur()?.fullRaw ?? '') : editorState.activeRaw,
       whole: editorState.wholeDoc,
+      wholeExtent: editorState.wholeDoc ? cur()?.wholeExtent : undefined,
     }
   }
   const session = run
@@ -133,15 +136,22 @@ export async function commitInput(
   const onScreen = tab === docState.curId
   const baseRaw = session?.raw ?? (whole ? t.fullRaw : onScreen ? editorState.activeRaw : t.activeRaw)
   const baseNorm = normalizeSource(baseRaw)
-  const d = diff(baseNorm, value, caretAfter)
-  // 空 no-op：不发给 Rust（edit 仍会压入空撤销帧，F9/F10）。
-  if (!d || isNoopEdit(baseNorm, d)) return
+  const extent = whole ? session?.wholeExtent : undefined
+  let d
+  if (extent !== undefined) {
+    // 首笔覆盖 Rust 持有的完整区间。空字符串在此表示删除全文。
+    d = { start: 0, end: 0, text: value }
+    reason = 'selection'
+  } else {
+    d = diff(baseNorm, value, caretAfter)
+    if (!d || isNoopEdit(baseNorm, d)) return
+  }
   const localStart = normToRaw(baseRaw, d.start)
   const localEnd = normToRaw(baseRaw, d.end)
   const origin = session?.start ?? (whole ? 0 : blockMeta(tab, block)?.u16_start)
   if (origin === undefined) return
   const start = origin + localStart
-  const end = origin + localEnd
+  const end = extent ?? (origin + localEnd)
   // 分隔符只随首笔输入提交一次；快速连打的代理框只含新段文字。
   const prefix = session?.endPoint?.prefix ?? ''
   let typed = d.text.replace(/\n/g, session?.endPoint?.eol ?? eolOf(baseRaw))
@@ -182,11 +192,14 @@ export async function commitInput(
   }
   const updated = baseRaw.slice(0, localStart) + typed + baseRaw.slice(localEnd)
   if (session) {
+    session.wholeExtent = undefined
     session.start += prefix.length
     session.endPoint = undefined
     session.raw = updated
   }
-  if (whole) {
+  if (onScreen && tab === docState.curId && srcModeOn && srcMode.pages?.active) {
+    await srcMode.pages.reflect(start, end, inserted, out)
+  } else if (whole) {
     t.fullRaw = updated
     if (onScreen && tab === docState.curId && srcModeOn) {
       sourceState.srcRaw = updated

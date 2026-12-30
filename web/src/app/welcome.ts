@@ -7,6 +7,7 @@ import { editorState, enqueueTabEdit } from '../editor/session'
 import { invoke } from '@tauri-apps/api/core'
 import type { EditOut } from './types'
 import { applyEdit } from '../editor/patch'
+import { trashPanel } from '../documents/history'
 import { inkMark } from './brand'
 
 export const welcomeState = {
@@ -96,6 +97,7 @@ export function wireWelcome(): void {
       })
     })
   })
+  host.querySelector('[data-welcome="trash"]')?.addEventListener('click', () => trashPanel.get().show())
   host.querySelector('[data-welcome="folder"]')?.addEventListener('click', () => void chooseLibrary())
 }
 
@@ -111,12 +113,12 @@ export function updateWelcome(forceHide = false): void {
   if (!host) return
   if (forceHide) {
     welcomeState.welcomeDismissed = true
-    host.hidden = true
+    if (!host.hidden) host.hidden = true
     document.getElementById('scroller')?.classList.toggle('welcome-hidden', false)
     return
   }
   if (welcomeState.welcomeDismissed) {
-    host.hidden = true
+    if (!host.hidden) host.hidden = true
     document.getElementById('scroller')?.classList.toggle('welcome-hidden', false)
     return
   }
@@ -127,7 +129,7 @@ export function updateWelcome(forceHide = false): void {
     !t.dirty &&
     (typeof editorState.v === 'undefined' || editorState.v.metaCount() === 0 || docChars() === 0)
   const show = !t || emptyUntitled
-  host.hidden = !show
+  if (host.hidden === show) host.hidden = !show
   document.getElementById('scroller')?.classList.toggle('welcome-hidden', show)
   if (show) void fillWelcomeRecent()
 }

@@ -234,6 +234,34 @@ html[data-sidebar='0'] #sidebar-split {
   position: relative;
 }
 
+/* WebKit 长稿由独立窄滚动条承载原生滑块。正文按视口重绘，避免整篇平铺。 */
+.long-scroll-host { display: none; }
+@media screen {
+  html:not([data-printing]):not([data-native-print]) :is(#scroller, #srcframe[data-window])[data-long-scroll] {
+    overflow: hidden;
+    overflow-anchor: none;
+  }
+  html:not([data-printing]):not([data-native-print]) :is(#scroller, #srcframe[data-window])[data-long-scroll] > .long-scroll-host {
+    display: block;
+    position: sticky;
+    top: 0;
+    height: 0;
+    z-index: 32;
+    pointer-events: none;
+  }
+  .long-scroll-bar {
+    position: absolute;
+    right: 0;
+    top: 0;
+    width: 14px;
+    overflow: hidden scroll;
+    pointer-events: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar) transparent;
+  }
+  .long-scroll-bar > div { width: 1px; }
+}
+
 /* 长文滚到底时也能点到末段下方。留白不计入块高和打印内容。 */
 @media screen {
   html:not([data-printing]):not([data-native-print]) #scroller:not(.typewriter)::after {

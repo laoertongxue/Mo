@@ -121,12 +121,12 @@ export async function run({ ck, wait, until, reset, activate, read, type }) {
       const closing = closeTab(draft.id)
       if (draft.dirty) {
         const actions = await until('.modal-back .modal-actions')
-        Array.from(actions.querySelectorAll('button')).find(b => b.textContent === '不保存').click()
+        Array.from(actions.querySelectorAll('button')).find(b => b.textContent === '移入回收站').click()
       }
       const closed = await closing
       const draftKey = draftKeyFor(draft)
       const retired = await queueDraft(draftKey, () => invoke('read_draft', { key: draftKey }))
-      ck(closed && !retired, 'P1-03 temporary tab and its draft discarded')
+      ck(closed && !retired, 'P1-03 temporary draft moved out of active drafts')
     }
     if (cur() !== original) await gotoTab(original.id)
     scroll.scrollTop = top

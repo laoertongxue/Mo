@@ -19,6 +19,7 @@ import { clearCellRange, tableState } from './tables'
 import { moveTableInput, typingState } from './typing'
 import { clearSpan } from './actions'
 import { drawCaret } from './caret'
+import { askInApp } from '../ui/dialogs'
 import { modalLayerOpen } from './focus'
 
 // 浮层可从非活动表触发。排队后重新取源码、核对挂载身份，后续快打沿用新单元格的落点。
@@ -171,9 +172,35 @@ function pasteCells(e: ClipboardEvent) {
   const start = range ? normalizedRange(range) : null
   if (rows || start) {
     const r = start?.r0 ?? target!.row, c = start?.c0 ?? target!.col
-    const change = fillGrid(src, grid, r, c, rows ?? [[plain]])
+    const dataRows = rows ?? [[plain]]
+    const change = fillGrid(src, grid, r, c, dataRows)
     if (!change) return renderStats('区域过大或表格列数不规则，已保留原表格')
-    setCell(change)
+    const width = dataRows.reduce((n, row) => Math.max(n, row.length), 0)
+    const addRows = Math.max(0, r + dataRows.length - grid.rows.length)
+    const addCols = Math.max(0, c + width - grid.rows[0].cells.length)
+    let filled = 0
+    dataRows.forEach((row, y) => row.forEach((value, x) => {
+      const old = gridCell(src, grid, r + y, c + x)
+      if (old && old.end > old.start && src.slice(old.start, old.end) !== cellText(value)) filled++
+    }))
+    if (filled || addRows || addCols) {
+      const owner = cur(), index = editorState.activeBlock
+      const visit = editorState.historyVisit
+      const revision = owner?.rev
+      const changes = [filled && '覆盖 ' + filled + ' 个有内容的单元格',
+        addRows && '新增 ' + addRows + ' 行', addCols && '新增 ' + addCols + ' 列'].filter(Boolean)
+      const message = '从第 ' + (r + 1) + ' 行第 ' + (c + 1) + ' 列粘贴 ' + dataRows.length +
+        ' 行 × ' + width + ' 列，将' + changes.join('、') + '。可一次撤销。'
+      void askInApp(message, '确认粘贴').then(ok => {
+        if (!ok) return
+        if (cur() !== owner || owner?.rev !== revision || editorState.historyVisit !== visit ||
+            !activeTable() || editorState.activeBlock !== index || proxy.ta.value !== src) {
+          renderStats('表格或插入位置已变化，请重新粘贴')
+          return
+        }
+        setCell(change)
+      })
+    } else setCell(change)
     return
   }
   if (!target || b > grid.rows[target.row].cells[target.col].end) return

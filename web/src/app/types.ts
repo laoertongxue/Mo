@@ -25,6 +25,8 @@ export type SaveOut = {
 
 /** Rust 侧 `doc::edit::EditOut` 的前端镜像。 */
 export type EditOut = {
+  source_version: number
+  source_lines: number
   block_count: number
   caret_block: number
   caret_u16: number
@@ -32,6 +34,7 @@ export type EditOut = {
   caret_source: string
   restored_selection?: import('../editor-context').SpanSel & { start: number; end: number }
   u16_delta: number
+  line_delta?: number
   win_from: number
   win_old_len: number
   win_new_len: number
@@ -117,7 +120,19 @@ export type Tab = {
   /** 未选文件位置时的名称仅写入草稿元数据，不改正文或草稿键。 */
   draftTitle?: string
   saving?: boolean
+  savingDone?: Promise<void>
+  closing?: boolean
+  /** 仅记录一笔可核验的源码替换。不得持有全文切片。 */
+  sourceChange?: {
+    action: 'undo' | 'redo'
+    rev: number
+    at: number
+    remove: string
+    insert: string
+  }
+  fileSave?: { requested: boolean; saved: boolean }
   protectedRevision?: number
+  trashedRevision?: number
   activeBlock: number
   activeRaw: string
   activeNorm: string
@@ -129,6 +144,8 @@ export type Tab = {
   fullRaw: string
   /** 代理框里现在是整篇，不是当前块。跟着标签走，不能留在全局上。 */
   whole: boolean
+  /** 长稿正文全选仅保留末端坐标，正文及撤销栈由 Rust 持有。 */
+  wholeExtent?: number
   /** 后台标签上还没写进块对象的 UTF-16 平移。当前标签的平移在虚拟滚动器里。 */
   u16: U16Adjust
   /** 上次成功落盘的时间（ms）；未命名的新文档为 0。 */

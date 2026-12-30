@@ -16,7 +16,7 @@ function setup() {
   const t = { id: 'a', path: 'a.md', rev: 1, dirty: true, savedAt: 0 }
   const calls = []
   const deps = {
-    tabs: [t], docState: { curId: 'a' }, cur: () => t, editTail: new Map(),
+    splitInputBurst: () => {}, tabs: [t], docState: { curId: 'a' }, cur: () => t, editTail: new Map(),
     lazyPanel: factory => ({ get: factory }), enqueueTabEdit: (_, job) => job(),
     draftKeyFor: tab => tab.path, queueDraft: (_, job) => job(),
     documentAlert: (_, kind, message, retry) => { deps.retry = retry },

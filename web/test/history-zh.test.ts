@@ -81,7 +81,7 @@ for (const action of ['undo', 'redo']) {
       },
     }
     const code = [functionSource('editor/history', 'replayHistory'),
-      functionSource('editor/source', 'syncSourceView'), functionSource('proxy','normalizeSource')]
+      functionSource('editor/source', 'loadSourceBytes'), functionSource('editor/source', 'readSourceText'), functionSource('editor/source', 'syncSourceView'), functionSource('proxy','normalizeSource')]
     runInNewContext(stripTypeScriptTypes(code.join('\n')), ctx)
     await ctx.replayHistory(action)
     assert.equal(srcMode.value, '原文新增')
@@ -109,7 +109,7 @@ test('中文替换撤销与重做依次回放，扩展汉字和 CRLF 后的光�
     },
   }
   const code = [functionSource('editor/history', 'replayHistory'),
-    functionSource('editor/source', 'syncSourceView'),
+    functionSource('editor/source', 'loadSourceBytes'), functionSource('editor/source', 'readSourceText'), functionSource('editor/source', 'syncSourceView'),
     ...['normalizeSource','rawToNorm','unitWidth'].map(name => functionSource('proxy', name))]
   runInNewContext(stripTypeScriptTypes(code.join('\n')), ctx)
   for (const [action, expected] of [['undo', before], ['redo', after]]) {
@@ -119,4 +119,14 @@ test('中文替换撤销与重做依次回放，扩展汉字和 CRLF 后的光�
     positions.push(srcMode.selectionStart)
   }
   assert.deepEqual(positions, [6,5])
+})
+
+test('停顿后第一次续写切开撤销组，后续连打仍合并', () => {
+  const id = '长文停顿'
+  mergeOpenTabs.add(id)
+  seedTabHistory(id)
+  takeMergeSeed()
+  session.editorState.historyVisit!.lastInput = performance.now() - 3000
+  assert.equal(takeMergeSeed(), true)
+  assert.equal(takeMergeSeed(), false)
 })

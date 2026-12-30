@@ -43,24 +43,30 @@ pub fn outline_doc(editor: &Editor) -> Vec<OutlineItem> {
         if !src.starts_with('#') || src.contains('[') || src.contains('\n') {
             return outline_full(editor);
         }
-        let arena = Arena::new();
-        let root = parse_document(&arena, src, &crate::doc::options());
-        let Some(heading) = root.first_child() else {
+        let Some(text) = heading_label(src, level) else {
             return outline_full(editor);
         };
-        if !matches!(&heading.data.borrow().value, NodeValue::Heading(h) if h.level == level) {
-            return outline_full(editor);
-        }
-        let mut text = String::new();
-        collect_visible_text(heading, src, &TextIndex::new(src), &mut text);
         items.push(OutlineItem {
             block: i as u32,
             level,
-            text: collapse_ws(&text),
+            text,
             u16_start: editor.doc.byte_to_utf16(b.start_byte) as u32,
         });
     }
     items
+}
+
+/// 大纲和 Word 书签使用同一份可见标题，避免粗体和行内代码标记进入跳转地址。
+pub(super) fn heading_label(src: &str, level: u8) -> Option<String> {
+    let arena = Arena::new();
+    let root = parse_document(&arena, src, &crate::doc::options());
+    let heading = root.first_child()?;
+    if !matches!(&heading.data.borrow().value, NodeValue::Heading(h) if h.level == level) {
+        return None;
+    }
+    let mut text = String::new();
+    collect_visible_text(heading, src, &TextIndex::new(src), &mut text);
+    Some(collapse_ws(&text))
 }
 
 fn outline_full(editor: &Editor) -> Vec<OutlineItem> {

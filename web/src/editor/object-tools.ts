@@ -1,3 +1,4 @@
+import { readBlockWindow, absoluteChange } from './block-window'
 import { invoke } from '@tauri-apps/api/core'
 import { content, scroller } from '../app/dom'
 import { renderStats, reportFailure } from '../app/status'
@@ -82,6 +83,7 @@ export function objectMouseDown(e: MouseEvent | null, t: HTMLElement): boolean {
     selection.dragging = false
     clearSpan()
     clearCellRange()
+    content.querySelectorAll('td.md-cell, th.md-cell').forEach(cell => cell.classList.remove('md-cell'))
   }
 
   const bar = document.createElement('div')
@@ -165,24 +167,27 @@ export function objectMouseDown(e: MouseEvent | null, t: HTMLElement): boolean {
     const tab = owner.id
     editorState.lastEdit = enqueueTabEdit(tab, async () => {
       if (!current()) return
-      const raw = await invoke<string>('get_document_text', { tab })
+      const slot = typeof action === 'object' && 'slot' in action
+        ? action.slot === 'end' ? owner.blocks.length :
+          owner.blocks.findIndex((_, i) => editorState.v.metaAt(i)?.u16_start === action.slot)
+        : undefined
+      if (slot !== undefined && slot < 0) return
+      const {text:raw, origin, starts, first} = await readBlockWindow(tab, i => editorState.v.metaAt(i),
+        index, Math.min(owner.blocks.length-1, slot ?? index), true)
       if (!current()) return
-      const next = editorState.v.metaAt(index + 1)?.u16_start
-      const plan = typeof action === 'string'
-        ? objectChange(raw, meta.u16_start, next, target, action)
-        : layout && imageLayoutChange(raw, meta.u16_start, next, layout, action)
-      if (!plan) {
+      const next = starts[index-first+1]
+      const start = meta.u16_start - origin
+      const local = typeof action === 'string'
+        ? objectChange(raw, start, next, target, action)
+        : layout && imageLayoutChange(raw, start, next, layout,
+          'slot' in action && action.slot !== 'end' ? {slot:action.slot-origin} : action)
+      if (!local) {
         renderStats(typeof action === 'object' ? '图片边界或换行格式不明确，请在源码中操作' : '无法确定独立对象的边界，请在源码中操作')
         return
       }
-      if (plan.text === raw.slice(plan.start, plan.end)) return
-      let imageIndex = index
-      if (layout && typeof action === 'object' && 'slot' in action) {
-        const slot = action.slot === 'end' ? owner.blocks.length :
-          owner.blocks.findIndex((_, i) => editorState.v.metaAt(i)?.u16_start === action.slot)
-        if (slot < 0) return
-        imageIndex = slot > index ? slot - 1 : slot
-      }
+      if (local.text === raw.slice(local.start, local.end)) return
+      const plan = absoluteChange(local, origin)
+      const imageIndex = slot === undefined ? index : slot > index ? slot - 1 : slot
       const out = await invoke<EditOut>('edit', { tab, ...plan, merge: false })
       // 向上重排时改写区间的末端仍在旧段。落点和接下来恢复的工具条都应跟随图片。
       if (layout && typeof action === 'object' && 'slot' in action && out.block_count === owner.blocks.length) {

@@ -1,3 +1,4 @@
+import { requireWindowOptIn, singleLaunch } from './native-test-guard.mjs'
 import { createServer } from 'node:http'
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { spawn, execFileSync } from 'node:child_process'
@@ -6,6 +7,8 @@ import { extname, join } from 'node:path'
 import { once } from 'node:events'
 
 // Run from the project root. Build with a separate app ID to avoid the user's running instance.
+requireWindowOptIn()
+const launch = singleLaunch(spawn)
 if (process.platform !== 'darwin') throw Error('This benchmark requires macOS and WebKit.')
 execFileSync('npm', ['run', 'build'], { stdio: ['ignore', 2, 2] })
 execFileSync('cargo', ['build', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--bin', 'Mo'], {
@@ -93,6 +96,7 @@ async function measure(size, complex = false) {
       return
     }
     if (url === '/report' && req.method === 'POST') {
+      req.setEncoding('utf8')
       let body = ''
       req.on('data', chunk => body += chunk)
       req.on('end', () => { res.end(); resolve(body) })
@@ -110,7 +114,7 @@ async function measure(size, complex = false) {
         }, 6000)
         addEventListener('DOMContentLoaded', async () => {
           const frame = () => new Promise(r => requestAnimationFrame(r))
-          while (!document.querySelector('#lib-tree') || !document.querySelector('#content p')) await frame()
+          while (document.querySelector('#app[aria-busy]') || !document.querySelector('#lib-tree') || !document.querySelector('#content p')) await frame()
           if (!await window.__mdFocusEditor()) throw Error('Cannot focus first paragraph')
           const focusMs = Date.now() - ${start}
           const stages = {navigation: Math.round(performance.timeOrigin - ${start}), focus: Math.round(performance.now())}
@@ -244,7 +248,7 @@ async function measure(size, complex = false) {
     server.listen(1420, 'localhost')
     await once(server, 'listening')
     start = Date.now()
-    child = spawn('src-tauri/target/debug/Mo', [file], { env: { ...process.env, HOME: home, CFFIXED_USER_HOME: home } })
+    child = launch('src-tauri/target/debug/Mo', [file], { env: { ...process.env, HOME: home, CFFIXED_USER_HOME: home } })
     child.once('error', reject)
     child.once('exit', code => reject(Error('Early exit ' + code)))
     timer = setTimeout(() => reject(Error('Timeout')), 90000)
@@ -288,19 +292,7 @@ async function measure(size, complex = false) {
     rmSync(home, { recursive: true, force: true })
   }
 }
-for (let round = 0; round < 3; round++) {
-  if (idle || endurance || distinct) {
-    await measure(idle ? 0 : 1, distinct || endurance)
-  } else if (varied) {
-    await measure(50)
-  } else if (scrollTest) {
-    await measure(1, true)
-  } else if (editing) {
-    await measure(1)
-    await measure(10)
-    await measure(50)
-    await measure(1, true)
-  } else {
-    for (const size of [1, 10, 50]) await measure(size)
-  }
-}
+// One invocation = one native process. No retry or size loop, including on timeout.
+const size = Number(process.argv.find(arg => arg.startsWith('--size='))?.slice(7) ?? (varied ? 50 : 1))
+if (![1, 10, 50].includes(size)) throw Error('请选择 --size=1、10 或 50')
+await measure(idle ? 0 : size, distinct || endurance || scrollTest || process.argv.includes('--complex'))

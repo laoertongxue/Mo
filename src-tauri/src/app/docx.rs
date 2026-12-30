@@ -1,12 +1,35 @@
 //! 最小 docx：标题、段落、列表、代码、加粗、斜体、链接、文档旁边已有的图片。
 //! STORE 方式打包，不引入压缩库。用户点导出才走这里。
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
+#[cfg(test)]
 pub fn export_docx(text: &str, doc_dir: &Path) -> Vec<u8> {
+    export_checked(text, doc_dir, None).unwrap()
+}
+
+/// 与编辑器实际渲染的图片逐一对照。Word 无法嵌入的图片不能静默退化为替代文本。
+pub fn export_checked(
+    text: &str,
+    doc_dir: &Path,
+    sources: Option<&[String]>,
+) -> Result<Vec<u8>, String> {
     let mut images: Vec<(String, Vec<u8>)> = Vec::new();
-    let mut links: Vec<(String, String)> = Vec::new();
+    let mut links = WordLinks::default();
     let body = blocks_xml(text, doc_dir, &mut images, &mut links);
+    if let Some(sources) = sources {
+        if sources.len() != images.len() {
+            return Err(format!("Word 仅能嵌入文稿目录内的 PNG/JPEG 图片（最多 20 张，每张不超过 8 MB）。当前 {} 张中只能嵌入 {} 张，请检查图片或改用 HTML。",sources.len(),images.len()));
+        }
+        for (url, (_, bytes)) in sources.iter().zip(&images) {
+            let path =
+                resolve_image(doc_dir, url).ok_or("Word 无法读取图片，请检查路径或改用 HTML")?;
+            if std::fs::read(path).as_ref().ok() != Some(bytes) {
+                return Err("图片内容已变化，请重新打开核对后导出".into());
+            }
+        }
+    }
     let mut rels = String::from(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -61,14 +84,12 @@ pub fn export_docx(text: &str, doc_dir: &Path) -> Vec<u8> {
             r#"<Relationship Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/{name}"/>"#
         ));
     }
-    for (id, url) in &links {
+    for (id, url) in &links.external {
         doc_rels.push_str(&format!(
             r#"<Relationship Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="{}" TargetMode="External"/>"#,
             escape_attr(url)
         ));
     }
-    // hyperlinks are external and don't need a package relationship when using w:hyperlink with a URL
-    // via the simpler w:r text. Links are written as hyperlink with r:id only if we add them.
     doc_rels.push_str("</Relationships>");
     rels.push_str("</Relationships>");
     overrides.push_str("</Types>");
@@ -94,16 +115,71 @@ pub fn export_docx(text: &str, doc_dir: &Path) -> Vec<u8> {
     for (name, bytes) in images {
         files.push((format!("word/media/{name}"), bytes));
     }
-    zip_store(&files)
+    Ok(zip_store(&files))
+}
+
+/// 中文文内目标映射为短书签名，链接与标题的先后顺序不影响编号。
+#[derive(Default)]
+struct WordLinks {
+    external: Vec<(String, String)>,
+    numbers: HashMap<String, usize>,
+    defined: HashSet<String>,
+    next: HashMap<String, usize>,
+}
+
+impl WordLinks {
+    fn number(&mut self, key: &str) -> usize {
+        let id = self.numbers.len() + 1;
+        *self.numbers.entry(key.to_owned()).or_insert(id)
+    }
+
+    fn link(&mut self, url: &str, label: &str) -> String {
+        let text = run(&escape(label), "link");
+        if let Some(fragment) = url.strip_prefix('#') {
+            let key = percent_encoding::percent_decode_str(fragment).decode_utf8_lossy();
+            if key.is_empty() {
+                return text;
+            }
+            let id = self.number(&key);
+            return format!(r#"<w:hyperlink w:anchor="MoSection{id}">{text}</w:hyperlink>"#);
+        }
+        let id = format!("rIdH{}", self.external.len() + 1);
+        self.external.push((id.clone(), url.to_owned()));
+        format!(r#"<w:hyperlink r:id="{id}">{text}</w:hyperlink>"#)
+    }
+
+    fn heading(&mut self, label: &str, runs: String) -> String {
+        let base = label.split_whitespace().collect::<Vec<_>>().join("-").to_lowercase();
+        if base.is_empty() {
+            return runs;
+        }
+        let n = self.next.entry(base.clone()).or_default();
+        let mut key = if *n == 0 { base.clone() } else { format!("{base}-{n}") };
+        while self.defined.contains(&key) || matches!(key.as_str(), "content" | "print-root") {
+            *n += 1;
+            key = format!("{base}-{n}");
+        }
+        *n += 1;
+        self.bookmark(key, runs)
+    }
+
+    fn bookmark(&mut self, key: String, runs: String) -> String {
+        if key.is_empty() || !self.defined.insert(key.clone()) {
+            return runs;
+        }
+        let id = self.number(&key);
+        format!(r#"<w:bookmarkStart w:id="{id}" w:name="MoSection{id}"/>{runs}<w:bookmarkEnd w:id="{id}"/>"#)
+    }
 }
 
 fn blocks_xml(
     text: &str,
     doc_dir: &Path,
     images: &mut Vec<(String, Vec<u8>)>,
-    links: &mut Vec<(String, String)>,
+    links: &mut WordLinks,
 ) -> String {
     let mut out = String::new();
+    let has_fragments = text.contains("](#") || text.contains("](<#");
     let mut lines = text.split('\n').peekable();
     while let Some(line) = lines.next() {
         let trimmed = line.trim_end_matches('\r');
@@ -140,15 +216,26 @@ fn blocks_xml(
         if trimmed.trim().is_empty() {
             continue;
         }
-        if let Some(rest) = heading(trimmed) {
-            out.push_str(&para(
-                &inlines(rest.1, doc_dir, images, links),
-                &format!("h{}", rest.0),
-            ));
+        if let Some((level, title)) = heading(trimmed) {
+            let mut runs = inlines(title, doc_dir, images, links);
+            if has_fragments {
+                let label = super::outline::heading_label(trimmed, level)
+                    .unwrap_or_else(|| title.to_owned());
+                runs = links.heading(&label, runs);
+            }
+            out.push_str(&para(&runs, &format!("h{level}")));
             continue;
         }
         if is_image_line(trimmed) {
-            out.push_str(&para(&inlines(trimmed, doc_dir, images, links), "p"));
+            let image = trimmed.trim_end();
+            let (token, kind) = if let Some(raw) = image.strip_suffix("<!-- mo-image:center -->") {
+                (raw, "image-center")
+            } else if let Some(raw) = image.strip_suffix("<!-- mo-image:right -->") {
+                (raw, "image-right")
+            } else {
+                (image, "p")
+            };
+            out.push_str(&para(&inlines(token, doc_dir, images, links), kind));
             continue;
         }
         if trimmed.trim() == "$$" {
@@ -174,13 +261,19 @@ fn blocks_xml(
                 if t.trim().is_empty() || !t.contains('|') {
                     break;
                 }
-                if is_sep_row(t) {
-                    lines.next();
-                    continue;
-                }
                 rows.push(split_cells(lines.next().unwrap().trim_end_matches('\r')));
             }
-            out.push_str(&table_xml(&rows, &spec, doc_dir, images, links));
+            // 可选的列宽注释属于表格。不能泄漏到正文，也不能吞掉任意 HTML 注释。
+            let mut widths = Vec::new();
+            loop {
+                let mut probe = lines.clone();
+                let Some(line) = probe.find(|l| !l.trim().is_empty()) else { break };
+                let Some(raw) = line.trim().strip_prefix("<!-- mo-cols:").and_then(|v| v.strip_suffix("-->")) else { break };
+                let Ok(parsed) = raw.split(',').map(|n| n.trim().parse::<u32>()).collect::<Result<Vec<_>, _>>() else { break };
+                widths = parsed;
+                lines = probe;
+            }
+            out.push_str(&table_xml(&rows, &spec, &widths, doc_dir, images, links));
             continue;
         }
         if list_marker(trimmed).is_some() {
@@ -236,11 +329,12 @@ fn code_fence(line: &str) -> Option<(&str, &str)> {
 }
 
 fn is_sep_row(line: &str) -> bool {
-    let bare: String = line
-        .chars()
-        .filter(|c| !matches!(c, '-' | ':' | '|' | ' ' | '\t'))
-        .collect();
-    line.contains('|') && line.contains("---") && bare.is_empty()
+    // 与编辑器解析一致，允许 :--、--: 等短对齐标记，逐列校验。
+    line.contains('|') && split_cells(line).iter().all(|cell| {
+        let bare = cell.strip_prefix(':').unwrap_or(cell);
+        let bare = bare.strip_suffix(':').unwrap_or(bare);
+        !bare.is_empty() && bare.bytes().all(|b| b == b'-')
+    })
 }
 
 fn is_md_table(line: &str, next: Option<&str>) -> bool {
@@ -282,9 +376,10 @@ fn split_cells(line: &str) -> Vec<String> {
 fn table_xml(
     rows: &[Vec<String>],
     spec: &[String],
+    widths: &[u32],
     doc_dir: &Path,
     images: &mut Vec<(String, Vec<u8>)>,
-    links: &mut Vec<(String, String)>,
+    links: &mut WordLinks,
 ) -> String {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
     let weights: Vec<_> = (0..columns)
@@ -297,6 +392,17 @@ fn table_xml(
                 .clamp(6, 24)
         })
         .collect();
+    let weights = if widths.iter().any(|&w| w != 0) {
+        let assigned = widths.iter().take(columns).map(|&w| w.min(1200) as usize).sum::<usize>();
+        let remaining = columns - widths.iter().take(columns).filter(|&&w| w != 0).count();
+        let auto = (642usize.saturating_sub(assigned) / remaining.max(1)).max(48);
+        (0..columns).map(|i| match widths.get(i) {
+            Some(&w) if w > 0 => w.clamp(48,1200) as usize,
+            _ => auto,
+        }).collect()
+    } else {
+        weights
+    };
     let total: usize = weights.iter().sum();
     let mut t = String::from(
         r#"<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders><w:bottom w:val="single" w:sz="6" w:color="8B9691"/><w:insideH w:val="single" w:sz="4" w:color="DDE3DF"/></w:tblBorders></w:tblPr><w:tblGrid>"#,
@@ -435,8 +541,12 @@ fn para(inner: &str, kind: &str) -> String {
         return format!(r#"<w:p><w:pPr><w:pStyle w:val="Heading{level}"/></w:pPr>{inner}</w:p>"#);
     }
     let ppr = match kind {
-        "code" => r#"<w:pPr><w:shd w:val="clear" w:fill="F4F4F4"/><w:autoSpaceDE w:val="0"/><w:autoSpaceDN w:val="0"/><w:spacing w:line="276" w:lineRule="auto"/></w:pPr>"#,
+        "code" => {
+            r#"<w:pPr><w:shd w:val="clear" w:fill="F4F4F4"/><w:autoSpaceDE w:val="0"/><w:autoSpaceDN w:val="0"/><w:spacing w:line="276" w:lineRule="auto"/></w:pPr>"#
+        }
         "li" => r#"<w:pPr><w:ind w:left="420"/></w:pPr>"#,
+        "image-center" => r#"<w:pPr><w:jc w:val="center"/></w:pPr>"#,
+        "image-right" => r#"<w:pPr><w:jc w:val="right"/></w:pPr>"#,
         _ => "",
     };
     if kind == "code" {
@@ -503,12 +613,23 @@ fn inlines(
     src: &str,
     doc_dir: &Path,
     images: &mut Vec<(String, Vec<u8>)>,
-    links: &mut Vec<(String, String)>,
+    links: &mut WordLinks,
 ) -> String {
     let mut out = String::new();
     let b = src.as_bytes();
     let mut i = 0;
     while i < b.len() {
+        if b[i..].starts_with(b"<a ") {
+            if let Some((tag, rest)) = src[i..].split_once('>') {
+                if rest.starts_with("</a>") {
+                    if let Some(name) = attr(tag, " id").or_else(|| attr(tag, " name")) {
+                        out.push_str(&links.bookmark(name.to_owned(), String::new()));
+                        i += tag.len() + "></a>".len();
+                        continue;
+                    }
+                }
+            }
+        }
         if b[i..].starts_with(b"<img") {
             if let Some(end) = src[i..].find('>') {
                 let tag = &src[i..i + end + 1];
@@ -521,8 +642,16 @@ fn inlines(
             if let Some(rel) = src[i..].find("](") {
                 if let Some((close, url)) = destination(&src[i + rel + 2..]) {
                     let alt = &src[i + 2..i + rel];
-                    out.push_str(&image_or_text_url(url.trim(), alt, doc_dir, images, None));
                     i += rel + close + 3;
+                    let rest = &src[i..];
+                    let width = rest.trim_start_matches([' ', '\t']).strip_prefix("{width=")
+                        .and_then(|s| s.split_once('}'))
+                        .and_then(|(n, tail)| {
+                            let pixels = n.parse::<u32>().ok()?;
+                            i = src.len() - tail.len();
+                            Some(pixels)
+                        });
+                    out.push_str(&image_or_text_url(url.trim(), alt, doc_dir, images, width));
                     continue;
                 }
             }
@@ -578,12 +707,7 @@ fn inlines(
             if let Some(mid) = src[i..].find("](") {
                 if let Some((close, url)) = destination(&src[i + mid + 2..]) {
                     let label = &src[i + 1..i + mid];
-                    let id = format!("rIdH{}", links.len() + 1);
-                    links.push((id.clone(), url.trim().to_string()));
-                    out.push_str(&format!(
-                        r#"<w:hyperlink r:id="{id}">{}</w:hyperlink>"#,
-                        run(&escape(label), "link")
-                    ));
+                    out.push_str(&links.link(url.trim(), label));
                     i += mid + close + 3;
                     continue;
                 }
@@ -932,6 +1056,8 @@ mod tests {
     #[test]
     fn 表格判定要求表头含竖线且下一行是分隔行() {
         assert!(is_md_table("a | b", Some("--- | ---")));
+        assert!(is_md_table("| 甲 | 乙 |", Some("| :-- | --: |")));
+        assert!(!is_md_table("| 甲 | 乙 |", Some("| : | --- |")));
         assert!(is_md_table("| a | b |", Some("| --- | --- |")));
         assert!(!is_md_table("普通段落", Some("--- | ---")));
         assert!(!is_md_table("a | b", Some("普通段落")));
@@ -1031,6 +1157,9 @@ mod tests {
         std::fs::write(&secret_png, b"SECRET-PNG").unwrap();
 
         // 相对路径、白名单内的图片正常嵌入。
+        let sized = export_docx("![图](<a.png>){width=96}\n", &doc_dir);
+        assert!(!String::from_utf8_lossy(&sized).contains("{width="));
+        assert!(String::from_utf8_lossy(&sized).contains("914400"));
         let embedded = export_docx("![图](a.png)\n", &doc_dir);
         assert!(
             zip_contains(&embedded, b"word/media/image1.png"),
@@ -1109,17 +1238,42 @@ mod product {
     use super::*;
 
     #[test]
+    fn word_internal_links_share_bookmarks_and_keep_external_urls_separate() {
+        let source = "[进入](#%E9%99%84%E5%BD%95-1) [外部](https://example.org/page#top)\n\n\
+                      # 附录\n\n甲\n\n# **附录**\n\n乙\n\n[首节](#附录)\n\n\
+                      [核对](#交付-qa)\n\n## 交付 QA\n\n[自定](#自定义)\n\n<a id=\"自定义\"></a>";
+        let mut links = WordLinks::default();
+        let xml = blocks_xml(source, Path::new("."), &mut vec![], &mut links);
+        assert_eq!(links.external.len(), 1);
+        assert_eq!(links.external[0].1, "https://example.org/page#top");
+        assert!(xml.contains(r#"<w:hyperlink r:id="rIdH1">"#));
+        assert_eq!(links.numbers.len(), 4);
+        for name in ["附录", "附录-1", "交付-qa", "自定义"] {
+            let number = links.numbers[name];
+            let target = format!(r#"w:anchor="MoSection{number}""#);
+            let start = format!(r#"<w:bookmarkStart w:id="{number}" w:name="MoSection{number}"/>"#);
+            let end = format!(r#"<w:bookmarkEnd w:id="{number}"/>"#);
+            assert_eq!(xml.matches(&target).count(), 1);
+            assert_eq!(xml.matches(&start).count(), 1);
+            assert_eq!(xml.matches(&end).count(), 1);
+        }
+        assert_eq!(links.numbers["附录-1"], 1);
+        assert!(xml.find("甲").unwrap() < xml.find("w:name=\"MoSection1\"").unwrap());
+        assert!(xml.find("乙").unwrap() > xml.find("w:name=\"MoSection1\"").unwrap());
+    }
+
+    #[test]
     fn mixed_table_links_and_style_boundaries() {
         assert_eq!(split_cells(r"| 甲\|乙 | 丙 |"), ["甲|乙", "丙"]);
         assert_eq!(split_cells(r"x | y\|"), ["x", "y|"]);
-        let mut links = vec![];
+        let mut links = WordLinks::default();
         let xml = inlines(
             "**河**边[路线](https://example.org/walk(a))。",
             Path::new("."),
             &mut vec![],
             &mut links,
         );
-        assert_eq!(links[0].1, "https://example.org/walk(a)");
+        assert_eq!(links.external[0].1, "https://example.org/walk(a)");
         assert!(xml.contains("河</w:t></w:r><w:r><w:t xml:space=\"preserve\">边"));
         assert!(!xml.contains(")。"));
         assert_eq!(escape("甲\u{0001}乙"), "甲乙");
@@ -1136,7 +1290,7 @@ mod product {
             "~~~~md\n~~~\n正文\n~~~\n~~~~\n\n结尾",
             Path::new("."),
             &mut vec![],
-            &mut vec![],
+            &mut WordLinks::default(),
         );
         assert_eq!(xml.matches("<w:br/>").count(), 2);
         assert_eq!(xml.matches("~~~").count(), 2);

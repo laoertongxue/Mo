@@ -4,6 +4,8 @@
  * 供真实 Chrome 测试页与主程序共用（不依赖 Tauri）。
  */
 
+import { assignHeadingAnchors } from './export/heading-anchors.ts'
+
 export async function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader()
@@ -188,7 +190,15 @@ export async function stageDocumentHtml(
   clone.style.cssText =
     'position:static;left:auto;top:auto;width:calc(var(--md-col-w) + 32px);max-width:100%;margin:0 auto;padding:0;background:#fff;color:#1f2328'
   await inlineStageImages(clone)
+  // 不将内部缓存地址、原始绝对路径或远程签名的额外副本带给收件人。
+  for (const img of clone.querySelectorAll('img')) {
+    img.removeAttribute('data-blob')
+    img.removeAttribute('data-rel')
+    img.removeAttribute('data-file-bytes')
+    if (img.getAttribute('src')?.startsWith('blob:')) throw Error('图片未能内嵌，请重新导出')
+  }
   sanitizeHtmlTree(clone)
+  assignHeadingAnchors(clone)
   const safe = title.replace(/[&<>]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'))
   const assets = `<style>${await pageStyleText()}</style><style>@page{size:${paper};margin:${margin}} html,body{margin:0;padding:0;background:#fff} #content{position:static!important;transform:none!important;left:auto!important;width:auto!important;height:auto!important} .md-export-stage{position:static!important;left:auto!important;top:auto!important;width:calc(var(--md-col-w) + 32px);max-width:100%;margin:0 auto;padding:0} .md-export-stage .blk{position:static;display:flow-root;padding:0 16px}</style>`
   return `<!doctype html><html lang="zh-CN" data-printing="1"><head><meta charset="utf-8"><title>${safe}</title>${assets}</head><body><div id="content">${clone.outerHTML}</div></body></html>`

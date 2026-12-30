@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { draftKeyFor, draftKeyForPath, pickReusableUntitledTab } from '../src/draft-key.ts'
 
-const empty = () => ({ id: 't1', dirty: false, blocks: [], path: '' })
+const empty = () => ({ id: 't1', rev: 0, dirty: false, blocks: [], path: '' })
 test('recycled tab ids are isolated and a bound path wins over stale overrides', async () => {
   const tab = empty()
   const key = draftKeyFor(tab)
@@ -28,7 +28,8 @@ function setup(entry, current = entry, overrides = {}) {
   })
   const host = node()
   const deps = {
-    forgetPosition() {},
+    forgetPosition() {}, updateTitle() {}, updateCrumb() {}, updateDirtyUI() {}, renderTabBar() {},
+    editorState: { viewMode: 'wysiwyg' }, proxy: { ta: { focus() {} } },
     document: { getElementById: () => host, createElement: node, body: {} },
     configState: { prefs: { recordRecent: false } },
     tabs: [], docState: { curId: 't1' }, draftKeyFor, pickReusableUntitledTab,
@@ -175,4 +176,21 @@ test('草稿恢复带回未落盘标题，不占用刚命名的空标签', async
   assert.equal(s.tab.text, 'synthetic')
   assert.equal(named.draftTitle, '正在准备')
   assert.equal(named.dirty, false)
+})
+
+test('只有标题的草稿从首页恢复，正文相同时仍应有关闭保护和输入焦点', async () => {
+  const entry = { key: 'untitled-empty', title: '周会纪要', path: '', mtime_ms: 25 }
+  let title, focused = false
+  const s = setup(entry,entry,{
+    invoke: async () => ({ ...entry, text: '' }),
+    applyDocumentText() {},
+    updateTitle() { title = s.tab.draftTitle },
+    proxy: { ta: { focus() { focused = true } } },
+  })
+  await s.openUntitledDraft(entry)
+  assert.deepEqual(s.errors, [])
+  assert.equal(title, '周会纪要')
+  assert.ok(focused && s.tab.dirty && s.deps.docState.dirty)
+  assert.equal(s.tab.rev, 1)
+  assert.equal(s.tab.protectedRevision, s.tab.rev)
 })

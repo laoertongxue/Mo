@@ -32,6 +32,12 @@ export async function run({ ck, wait, activate, read, reset, type }) {
     ta.dispatchEvent(event)
     return {handled:event.defaultPrevented, plain:data['text/plain'], html:data['text/html']}
   }
+  const confirmPaste = async (required = true) => {
+    const button = document.querySelector('.modal-actions .confirm-action')
+    if (required) ck(button?.textContent === '确认粘贴', '非空覆盖或扩展先确认')
+    button?.click()
+    await Promise.resolve()
+  }
   const grid = () => [...editorState.v.nodeAt(1).querySelectorAll('tr')].map(r =>
     [...r.cells].map(c => c.innerText).join('/'))
   const select = (r0,c0,r1,c1) => {
@@ -65,6 +71,7 @@ export async function run({ ck, wait, activate, read, reset, type }) {
     key('ArrowLeft')
     ck(ta.selectionStart === table.indexOf('裁剪')+2,'左键从格首进入上一格末尾')
     const pasted = clip('paste','检验\t小李\t上午\r\n包装\t小王\t下午\r\n发货\t小林\t次日\r\n')
+    await confirmPaste()
     ck(pasted.handled,'接管表格内多列粘贴')
     await expect(full,'三行三列粘贴补行且保留对齐、列宽和上下段')
     ck(grid().join('|')==='工序/负责人/备注|检验/小李/上午|包装/小王/下午|发货/小林/次日','真实表格内容顺序',grid())
@@ -89,6 +96,8 @@ export async function run({ ck, wait, activate, read, reset, type }) {
     await activate(1,ta.value.indexOf('次日'))
     clip('paste','A|B\t"上海\n杭州"\n\t尾部')
     await settle()
+    await confirmPaste()
+    await settle()
     const expanded = await read()
     ck(expanded.includes('A\\|B | 上海<br>杭州') && expanded.endsWith(tail) && grid().length===5 &&
       grid()[3].includes('A|B') && grid()[4]==='///尾部','补列、单元格换行、竖线和末尾空格', [expanded,grid()])
@@ -99,6 +108,7 @@ export async function run({ ck, wait, activate, read, reset, type }) {
     await reset(sample)
     await activate(1,table.indexOf('小何'))
     clip('paste','','<table><tr><td>张三</td><td>下午</td></tr></table>')
+    await confirmPaste()
     await expect(sample.replace('小何 | 周二','张三 | 下午'),'纯 HTML 表格按格分发')
     await doUndo()
     await expect(sample,'撤销 HTML 表格粘贴后原文一致')
@@ -119,6 +129,8 @@ export async function run({ ck, wait, activate, read, reset, type }) {
     type('/表格')
     key('Enter')
     const immediate = clip('paste','工序\t负责人\t备注\n裁剪\t小周\t周一')
+    await settle()
+    await confirmPaste(false)
     await settle()
     ck(immediate.handled && grid().join('|')==='工序/负责人/备注|裁剪/小周/周一','斜杠建表后不等待直接粘贴',await read())
     const src='本周**交付**安排'

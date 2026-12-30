@@ -5,7 +5,7 @@ import { readOnly } from './modes'
 import { clearSpan } from './selection'
 import { queueCaretEdit } from './replace-selection'
 import { docState, tid } from '../documents/session'
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from './document-channel.ts'
 import type { EditOut } from '../app/types'
 import { applyEdit } from './patch'
 import { syncSourceView, sourceState } from './source'
@@ -39,8 +39,8 @@ async function replayHistory(action: 'undo' | 'redo') {
     // 空栈没有变更，重新拉取全文会覆盖等待期间输入的内容。
     if (!out) return
     applyEdit(out, false, tab)
-    await syncSourceView(tab)
-    if (tab === docState.curId && editingSource()) {
+    await syncSourceView(tab, out, action)
+    if (tab === docState.curId && editingSource() && !srcMode.pages?.active) {
       const range = out.restored_selection
       if (range) {
         srcMode.setSelectionRange(rawToNorm(sourceState.srcRaw, range.start), rawToNorm(sourceState.srcRaw, range.end),

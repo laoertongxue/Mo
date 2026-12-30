@@ -174,6 +174,7 @@ export async function runSelfTest(): Promise<string> {
   await Promise.resolve()
 
   await editTail.get(tid())
+  const preeditNode = preeditEl.firstChild
   // --- T4b 组字预编辑幽灵：update 出现；value 未变时 end 后应清空（无 pending）---
   overlayState.paintBaseRaw = editorState.activeRaw
   ta.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
@@ -184,6 +185,8 @@ export async function runSelfTest(): Promise<string> {
   await Promise.resolve()
   const t4bClear = !!preeditEl.hidden || (preeditEl.textContent ?? '') === '' || !imeHasOverlay()
   assert('T4b 组字结束且 value 未变时预编辑清空', t4bClear)
+  assert('T4b 组字结束后保留同一文字节点', preeditNode?.nodeType === Node.TEXT_NODE &&
+    preeditEl.firstChild === preeditNode && preeditEl.childNodes.length === 1)
 
   // --- T5 代理 textarea 定位到渲染层 caret（偏差 < 1 px）---
   editorState.caretRaw = Math.min(2, editorState.activeRaw.length)

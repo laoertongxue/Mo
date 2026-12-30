@@ -273,3 +273,24 @@ button.status-chip.on {
   background: transparent;
   border: 0;
 }
+
+#document-alerts > [hidden] { display: none; }
+#document-alerts.both-failed::before {
+  content: "文件与草稿都未保存，请勿关闭窗口。请另存或复制全文。";
+  display: block;
+  background: var(--bg-panel);
+  color: var(--danger);
+  padding: 8px 14px;
+  font-size: 13px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+}
+#save-info { width: min(590px, 94vw); }
+#save-info h2 { font-size: 16px; margin: 0 0 12px; }
+#save-info dl { display: grid; grid-template-columns: 7em 1fr; gap: 8px; }
+#save-info dt { color: var(--fg-dim); }
+#save-info dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
+#save-info pre { font: 13px/1.5 var(--md-mono); white-space: pre-wrap; user-select: text; }
+#save-info [role=status] { max-height: 35vh; overflow: auto; }
+#save-info .modal-actions { flex-wrap: wrap; margin-top: 18px; }
+#status-details, #status-saved { cursor: pointer; }

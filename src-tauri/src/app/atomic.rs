@@ -54,6 +54,22 @@ pub fn atomic_write_checked(
     bytes: &[u8],
     check: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
+    atomic_write_with_commit(
+        path,
+        |file| file.write_all(bytes),
+        |(), replace| {
+            check()?;
+            replace()
+        },
+    )
+}
+
+/// 准备和同步临时文件均不持有编辑锁。由提交方把最终替换和会话版本更新放在一起。
+pub(crate) fn atomic_write_with_commit<W, T>(
+    path: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<W>,
+    commit: impl FnOnce(W, &dyn Fn() -> Result<(), String>) -> Result<T, String>,
+) -> Result<T, String> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -73,25 +89,24 @@ pub fn atomic_write_checked(
                 let _ = file.set_permissions(meta.permissions());
             }
         }
-        file.write_all(bytes)?;
+        let written = write(&mut file)?;
         file.sync_all()?;
-        Ok::<(), std::io::Error>(())
+        Ok::<W, std::io::Error>(written)
     })();
     drop(file);
-    if let Err(e) = write_tmp {
+    let written = write_tmp.map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
-        return Err(format!("写入 {} 失败：{e}", tmp.display()));
-    }
-    if let Err(e) = check() {
+        format!("写入 {} 失败：{e}", tmp.display())
+    })?;
+    let result = commit(written, &|| {
+        replace_file(&tmp, path).map_err(|e| format!("写入 {} 失败：{e}", path.display()))
+    });
+    if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
-        return Err(e);
+    } else {
+        sync_parent_dir(parent);
     }
-    if let Err(e) = replace_file(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("写入 {} 失败：{e}", path.display()));
-    }
-    sync_parent_dir(parent);
-    Ok(())
+    result
 }
 
 fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
