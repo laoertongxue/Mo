@@ -63,10 +63,11 @@ async function main() {
 
   const mountedIdx = () => [...content.querySelectorAll('.blk')].map((el) => Number(el.dataset.index)).sort((a, b) => a - b)
   // 不同系统的中文字体、行高与折行会改变每屏段数。逐块核对实际像素区间，
-  // 既不能漏掉屏内或下方 1500px 预加载区的块，也不能把区间外的块留在 DOM。
+  // 停稳后下方保留一屏（640–1500px）。根据视口独立推导，不读取渲染器内部状态。
+  const expectedBuffer = () => Math.min(1500, Math.max(640, scroller.clientHeight))
   function coversWindow(ids) {
     const top = scroller.scrollTop
-    const limit = top + scroller.clientHeight + 1500
+    const limit = top + scroller.clientHeight + expectedBuffer()
     const expected = []
     for (let i = 0; i < N; i++) {
       const frame = v.blockFrame(i)
@@ -241,8 +242,8 @@ async function main() {
   // ---- round-4：标定重试（首屏只有短段 → 靠近文首出现更长段落时允许再标一次） ----
   scroller.scrollTop = 0
   content.innerHTML = ''
-  // 短段至少盖住首屏和 1500px 预挂载区。滚动 900px 才看到足够的英文样本。
-  const shortN = Math.ceil((scroller.clientHeight + 1500) / 34) + 2
+  // 短段覆盖首屏与预挂载区。用真实节点确认英文样本只在滚动后才进入测量。
+  const shortN = Math.ceil((scroller.clientHeight + expectedBuffer()) / 34) + 2
   const calMetas = [
     ...Array.from({ length: shortN }, (_, i) => ({ kind: KIND.PARAGRAPH, lines: 1, chars: 12, est_chars: 12, u16_start: i * 40, start_line: i * 2 + 1 })),
     ...Array.from({ length: 6 }, (_, i) => ({ kind: KIND.PARAGRAPH, lines: 1, chars: 420, est_chars: 420, u16_start: 5000 + i * 500, start_line: 100 + i * 2 })),
@@ -272,10 +273,12 @@ async function main() {
   const calInitial = vCal.calibratedCharsPerLine()
   await settle(vCal, 220)
   const calExpected = expectedCpl()
+  ok('calibration: initial buffer contains only short paragraphs', !vCal.nodeAt(shortN))
   ok('calibration: short-only first screen keeps initial cpl', Math.abs(vCal.calibratedCharsPerLine() - calInitial) < 0.2 && nearExpected(vCal.calibratedCharsPerLine(), calExpected), `cpl=${vCal.calibratedCharsPerLine().toFixed(2)} initial=${calInitial.toFixed(2)} expected=${calExpected.toFixed(2)}`)
   vCal.resetDrift()
   await vCal.scrollTo(900)
   await settle(vCal, 220)
+  ok('calibration: first long paragraph enters buffer after scroll', vCal.nodeAt(shortN)?.textContent.startsWith('hello world'))
   ok('calibration: long English paragraphs near top trigger one re-calibration', vCal.calibratedCharsPerLine() > calInitial * 1.45 && vCal.calibratedCharsPerLine() <= calInitial * 2, `cpl=${vCal.calibratedCharsPerLine().toFixed(2)}`)
   ok('calibration re-run near top does not jump visible content', vCal.driftPx() <= 2, `drift=${vCal.driftPx().toFixed(1)}px ${vCal.driftDetail()}`)
   vCal.setBlocks([])
