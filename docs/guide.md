@@ -1,8 +1,8 @@
 # 墨 · 使用指南
 
-[返回首页](../README.md) · [v0.7.0 源码更新](releases/v0.7.0.md) · [v0.6.1 正式版说明](releases/v0.6.1.md) · [下载与校验](https://github.com/laoertongxue/Mo/releases)
+[返回首页](../README.md) · [v0.7.0 正式版说明](releases/v0.7.0.md) · [下载与校验](https://github.com/laoertongxue/Mo/releases/tag/v0.7.0)
 
-本指南对应 `main` 分支的 v0.7.0 源码。正式版 v0.6.1 用户可查看[随该版本发布的指南](https://github.com/laoertongxue/Mo/blob/v0.6.1/docs/guide.md)。文中的截图取自 v0.6.1，按钮文字和位置可能略有不同。
+本指南适用于 **墨 v0.7.0 正式版**。部分界面截图沿用上一版，实际版本号可在「关于墨」中查看。
 
 ## 第一次交付带图的文稿
 
@@ -84,7 +84,7 @@
 - 打印任务清单时，已完成项使用深色勾号，即使不打印背景也能辨认。
 - macOS 打印和存储为 PDF 时，短首段、短列表或短引用会尽量与小标题留在同一页。长段和媒体仍可独立分页。
 
-macOS 安装包尚未公证，系统可能阻止首次打开。安装前请阅读[发布页](https://github.com/laoertongxue/Mo/releases/tag/v0.6.1)的签名说明并备份文稿。
+macOS 安装包尚未公证，系统可能阻止首次打开。安装前请阅读[发布页](https://github.com/laoertongxue/Mo/releases/tag/v0.7.0)的签名说明并备份文稿。
 
 ## 第一次使用
 
@@ -260,7 +260,7 @@ EXE 安装器提供桌面快捷方式、关联 .md、加入右键菜单和注册
 
 在「关于墨」中查看本机版本，选择「查看版本说明与下载」可打开 GitHub 发布页。
 
-[![墨 0.6.1 的关于窗口](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@29ba0ceb88ec2d44d6d09b3550a6720bf29f3fb4/docs/screenshots/about.png)](screenshots/about.png)
+[![关于墨窗口示例](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@29ba0ceb88ec2d44d6d09b3550a6720bf29f3fb4/docs/screenshots/about.png)](screenshots/about.png)
 
 ## 使用限制
 

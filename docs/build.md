@@ -4,11 +4,11 @@
 
 ## 版本与发布
 
-当前源码版本为 **0.7.0**，已发布的正式版为 [v0.6.1](https://github.com/laoertongxue/Mo/releases/tag/v0.6.1)。应用版本同时记录在 package.json、package-lock.json、src-tauri/Cargo.toml、src-tauri/Cargo.lock 和 src-tauri/tauri.conf.json。推送版本标签前请确保五处一致。
+当前正式版为 [v0.7.0](https://github.com/laoertongxue/Mo/releases/tag/v0.7.0)。应用版本同时记录在 package.json、package-lock.json、src-tauri/Cargo.toml、src-tauri/Cargo.lock 和 src-tauri/tauri.conf.json。推送版本标签前请确保五处一致。
 
 发布标签采用 v 加完整版本号。带连字符的预发布标签生成 GitHub Pre-release，保留稳定版的 Latest 指向。操作前将说明写入 `docs/releases/<标签>.md`。工作流校验六个安装包并生成 SHA256SUMS.txt，签名状态随构建结果写入发布页。推送 main 和标签均会触发 CI。发布工作流在标签推送时创建 Release，正式标签会更新 Latest。
 
-本次[源码更新说明](releases/v0.7.0.md)和[使用指南](guide.md)对应 `main`。推送分支只触发 CI，发布时另行推送版本标签。macOS 分别构建 Apple Silicon 和 Intel 磁盘映像。Windows 生成 MSI 和自定义 NSIS 两种安装器。Linux 生成 DEB 与 AppImage。
+本版[发布说明](releases/v0.7.0.md)和[使用指南](guide.md)对应标签 `v0.7.0`。推送分支只触发 CI，发布时另行推送版本标签。macOS 分别构建 Apple Silicon 和 Intel 磁盘映像。Windows 生成 MSI 和自定义 NSIS 两种安装器。Linux 生成 DEB 与 AppImage。
 
 介绍页的截图保存在 `docs/screenshot.png` 和 `docs/screenshots/`。更新时先提交原图，再在 README、指南和本版发布说明中引用对应的完整提交号，保留 GitHub 仓库原图链接。推送后检查 GitHub 渲染出的图片链接，并将下载内容和本地 PNG 逐字节比对。
 

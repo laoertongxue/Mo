@@ -4,13 +4,13 @@
 
 墨是为中文写作设计的开源 Markdown 编辑器，支持 macOS、Windows 和 Linux。打开本地 `.md` 文件就能开始写，无需注册。你可以直接在正文里排图表、调段落，也可以打开分栏，对照源码改稿。
 
-[下载正式版 v0.6.1](https://github.com/laoertongxue/Mo/releases/tag/v0.6.1) · [查看 v0.7.0 源码更新](docs/releases/v0.7.0.md) · [使用指南](docs/guide.md) · [体验文稿](docs/写作体验试用稿.md) · [反馈问题](https://github.com/laoertongxue/Mo/issues)
+[下载正式版 v0.7.0](https://github.com/laoertongxue/Mo/releases/tag/v0.7.0) · [本次更新](docs/releases/v0.7.0.md) · [使用指南](docs/guide.md) · [体验文稿](docs/写作体验试用稿.md) · [反馈问题](https://github.com/laoertongxue/Mo/issues)
 
-[![墨 0.6.1 写作窗口，正文、表格和待办清单](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@8fb9a24d7f918d29d39ca6a3a3fac98523fcfdef/docs/screenshot.png)](docs/screenshot.png)
+[![墨的写作窗口，正文、表格和待办清单](https://cdn.jsdelivr.net/gh/laoertongxue/Mo@8fb9a24d7f918d29d39ca6a3a3fac98523fcfdef/docs/screenshot.png)](docs/screenshot.png)
 
 ## 从改完最后一句，到发出一份带图的稿件
 
-以下功能已在 `main` 分支的 **v0.7.0 源码**中提供。当前可下载的正式版为 [v0.6.1](docs/releases/v0.6.1.md)。
+交稿前，花一分钟核对三件事。最后的修改存进文件了吗？换个文件夹，图片还能打开吗？文中的占位符都替换了吗？
 
 1. **确认刚改的字存在哪儿。** 点击底部保存状态，核对文件位置、当前修改和本机草稿。文件在别处改过时，先比较两份内容，再决定是否另存。
 2. **换个文件夹，配图一起带走。** 将已有文稿另存到新目录时，墨会复制相对路径引用的本地图片。遇到同名但内容不同的图片，可以新建副本文件夹，保留原图。
@@ -41,7 +41,7 @@
 
 ## 从一篇文章开始
 
-下载[写作体验试用稿](https://raw.githubusercontent.com/laoertongxue/Mo/v0.6.1/docs/写作体验试用稿.md)，在墨中打开副本。试试写下第一段、整理排版，再把文章导出给朋友。
+下载[写作体验试用稿](https://raw.githubusercontent.com/laoertongxue/Mo/v0.7.0/docs/写作体验试用稿.md)，在墨中打开副本。试试写下第一段、整理排版，再把文章导出给朋友。
 
 - **写作**　初次打开普通文稿时，正文居中，顶部保留一行常用工具。输入 `/` 选择表格、公式或 Mermaid 图表。需要查找章节时展开大纲。
 - **改稿**　把网址粘贴到选中文字上可生成链接。插入脚注后，一次撤销可以同时移除正文编号和文末定义。在表格中框选多格即可复制或清空。要改单格内容，先点击目标格。
@@ -83,13 +83,13 @@
 
 ## 下载与安装
 
-| 平台 | v0.6.1 正式版安装包 |
+| 平台 | v0.7.0 正式版安装包 |
 | --- | --- |
-| macOS | [Apple Silicon](https://github.com/laoertongxue/Mo/releases/download/v0.6.1/Mo_0.6.1_macOS_aarch64.dmg) · [Intel](https://github.com/laoertongxue/Mo/releases/download/v0.6.1/Mo_0.6.1_macOS_x64.dmg) |
-| Windows x64 | [EXE 自定义安装](https://github.com/laoertongxue/Mo/releases/download/v0.6.1/Mo_0.6.1_x64-setup.exe) · [MSI](https://github.com/laoertongxue/Mo/releases/download/v0.6.1/Mo_0.6.1_x64.msi) |
-| Linux amd64 | [Debian / Ubuntu](https://github.com/laoertongxue/Mo/releases/download/v0.6.1/Mo_0.6.1_amd64.deb) · [AppImage](https://github.com/laoertongxue/Mo/releases/download/v0.6.1/Mo_0.6.1_amd64.AppImage) |
+| macOS | [Apple Silicon](https://github.com/laoertongxue/Mo/releases/download/v0.7.0/Mo_0.7.0_macOS_aarch64.dmg) · [Intel](https://github.com/laoertongxue/Mo/releases/download/v0.7.0/Mo_0.7.0_macOS_x64.dmg) |
+| Windows x64 | [EXE 自定义安装](https://github.com/laoertongxue/Mo/releases/download/v0.7.0/Mo_0.7.0_x64-setup.exe) · [MSI](https://github.com/laoertongxue/Mo/releases/download/v0.7.0/Mo_0.7.0_x64.msi) |
+| Linux amd64 | [Debian / Ubuntu](https://github.com/laoertongxue/Mo/releases/download/v0.7.0/Mo_0.7.0_amd64.deb) · [AppImage](https://github.com/laoertongxue/Mo/releases/download/v0.7.0/Mo_0.7.0_amd64.AppImage) |
 
-升级前，请先保存文稿并退出旧版。新旧版本共用本机数据位置。macOS 安装包未通过 Apple 公证，首次打开可能受到系统限制。请核对[发布说明与签名状态](https://github.com/laoertongxue/Mo/releases/tag/v0.6.1)和 [SHA-256 校验清单](https://github.com/laoertongxue/Mo/releases/download/v0.6.1/SHA256SUMS.txt)。
+升级前，请先保存文稿并退出旧版。新旧版本共用本机数据位置。首次打开时，系统可能提示你确认应用来源。请核对[发布说明与签名状态](https://github.com/laoertongxue/Mo/releases/tag/v0.7.0)和 [SHA-256 校验清单](https://github.com/laoertongxue/Mo/releases/download/v0.7.0/SHA256SUMS.txt)。
 
 ## 本地数据与长文
 
@@ -99,11 +99,11 @@
 
 ## 版本记录
 
-**[v0.7.0 源码更新](docs/releases/v0.7.0.md)**　新增保存详情、磁盘内容对比、带图另存与导出检查，长文源码和分栏改用分页编辑。
-
-**[v0.6.1 正式版](docs/releases/v0.6.1.md)**　重开文稿恢复阅读位置和光标，新增页宽切换、段落菜单、图片拖动与表格行列操作。修复查找后误写、连续输入撤销残留和粗体合段时标记外露。
+**[v0.7.0 正式版](docs/releases/v0.7.0.md)**　新增保存详情、磁盘内容对比、带图另存与导出检查，长文源码和分栏改用分页编辑。
 
 以下为历史记录。
+
+**[v0.6.1](docs/releases/v0.6.1.md)**　重开文稿恢复阅读位置和光标，新增页宽切换、段落菜单、图片拖动与表格行列操作。修复查找后误写、连续输入撤销残留和粗体合段时标记外露。
 
 [v0.5.1](docs/releases/v0.5.1.md) · [v0.5.0](docs/releases/v0.5.0.md) · [Beta 3](docs/releases/v0.5.0-beta.3.md) · [Beta 2](docs/releases/v0.5.0-beta.2.md) · [Beta 1](docs/releases/v0.5.0-beta.1.md) · [全部版本](https://github.com/laoertongxue/Mo/releases)
 
